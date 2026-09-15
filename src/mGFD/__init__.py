@@ -44,7 +44,7 @@ from mGFD.oop import (                                                          
 )                                                                                                                                       # End of OOP imports.
 
 ## Semantic version.
-__version__ = "0.12.0"                                                                                                          # Library semantic version.
+__version__ = "0.12.1"                                                                                                          # Library semantic version.
 
 __all__ = [                                                                                                                             # List of public symbols exported.
     '__version__',                                                                                                                      # Library semantic version.

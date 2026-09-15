@@ -45,12 +45,14 @@ Last Modification:
 import os                                                                                                                               # Operating system interfaces.
 
 import numpy as np                                                                                                                      # Core numerical operations.
+import shapely                                                                                                                          # Spatial predicates and geometric operations.
 
 from typing import Dict, Optional, Callable                                                                                             # Type hinting.
+from shapely.geometry import Polygon                                                                                                    # Planar geometry handling.
 
 from mGFD.cloud_generator.io.export import export_to_csv                                                                                # Import the CSV export function.
 from mGFD.cloud_generator.io.data_processing import load_regions                                                                        # Import load_regions function.
-from mGFD.cloud_generator.utils.utils import calculate_cloud_size                                                                       # Import cloud size calculator.
+from mGFD.cloud_generator.utils.utils import calculate_cloud_size, create_closed_contour                                                # Spacing and contour utils.
 from mGFD.cloud_generator.core.classification import classify_nodes                                                                     # Import classification function.
 from mGFD.cloud_generator.viz.visualization import create_visualization                                                                 # Import visualization function.
 from mGFD.cloud_generator.core.point_generation import (                                                                                # Import specific generation functions.
@@ -117,13 +119,30 @@ def _generate_cloud_core(csv_file: str, output_file: str, method_name: str,     
         all_points  = []                                                                                                                # List to hold all points across regions.
         all_regions = []                                                                                                                # List to hold region IDs.
         
+        # Build Shapely polygons for all hole regions to enforce strict separation
+        hole_polys = []                                                                                                                 # Geometries for interior voids/regions.
+        if hole_regions:                                                                                                                # If any sub-regions exist.
+            for hr in hole_regions:                                                                                                     # Iterate through sub-region contours.
+                hp = Polygon(create_closed_contour(hr))                                                                                 # Form closed polygon.
+                if not hp.is_valid:                                                                                                     # Validate topology.
+                    hp = hp.buffer(0)                                                                                                   # Fix self-intersections.
+                hole_polys.append(hp)                                                                                                   # Collect validated geometry.
+        
         for point in main_boundary:                                                                                                     # Iterate over boundary points.
             all_points.append(point)                                                                                                    # Append boundary point.
             all_regions.append(1)                                                                                                       # Assign region 1 ID.
         
-        for point in main_interior:                                                                                                     # Iterate over interior points.
-            all_points.append(point)                                                                                                    # Append interior point.
-            all_regions.append(1)                                                                                                       # Assign region 1 ID.
+        if len(main_interior) > 0:                                                                                                      # If interior points exist for region 1.
+            main_int_arr = np.array(main_interior)                                                                                      # Convert to coordinate array.
+            if hole_polys:                                                                                                              # Filter out points leaking into any hole.
+                valid_mask = np.ones(len(main_int_arr), dtype=bool)                                                                     # Initialize validity boolean mask.
+                for hp in hole_polys:                                                                                                   # Check against all hole geometries.
+                    valid_mask &= ~shapely.contains_xy(hp, main_int_arr[:, 0], main_int_arr[:, 1])                                      # Exclude points strictly inside hole.
+                main_int_arr = main_int_arr[valid_mask]                                                                                 # Filter to verified region 1 points.
+            
+            for point in main_int_arr:                                                                                                  # Iterate over verified interior points.
+                all_points.append(point)                                                                                                # Append interior point.
+                all_regions.append(1)                                                                                                   # Assign region 1 ID.
         
         # 6. Interior regions generation
         if inside_regions and len(regions) > 1:                                                                                         # Check if interior regions should be processed.
@@ -134,9 +153,19 @@ def _generate_cloud_core(csv_file: str, output_file: str, method_name: str,     
                 for point in boundary_points:                                                                                           # Iterate over sub-region boundaries.
                     all_points.append(point)                                                                                            # Append boundary point.
                     all_regions.append(region_id)                                                                                       # Assign current region ID.
-                for point in interior_points:                                                                                           # Iterate over sub-region interiors.
-                    all_points.append(point)                                                                                            # Append interior point.
-                    all_regions.append(region_id)                                                                                       # Assign current region ID.
+                
+                if len(interior_points) > 0:                                                                                            # Check if interior points exist.
+                    int_arr         = np.array(interior_points)                                                                         # Convert to coordinate array.
+                    curr_region_pts = regions[region_id - 1]                                                                            # Retrieve contour of current region.
+                    curr_poly       = Polygon(create_closed_contour(curr_region_pts))                                                   # Construct closed polygon.
+                    if not curr_poly.is_valid:                                                                                          # Validate geometry.
+                        curr_poly = curr_poly.buffer(0)                                                                                 # Clean self-intersections.
+                    in_mask = shapely.contains_xy(curr_poly, int_arr[:, 0], int_arr[:, 1])                                              # Test containment within current region.
+                    int_arr = int_arr[in_mask]                                                                                          # Keep only points inside region.
+                    
+                    for point in int_arr:                                                                                               # Iterate over sub-region interiors.
+                        all_points.append(point)                                                                                        # Append interior point.
+                        all_regions.append(region_id)                                                                                   # Assign current region ID.
 
         # 7. Classification and export
         all_points_arr  = np.array(all_points)                                                                                          # Convert total list to NumPy array.

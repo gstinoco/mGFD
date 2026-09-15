@@ -41,17 +41,21 @@ import numpy as np                                                              
 import numba as nb                                                                                                                      # JIT compilation.
 
 from scipy.spatial import Voronoi                                                                                                       # Voronoi diagram computation.
-from shapely.geometry import Polygon                                                                                                    # Geometric objects and operations.
+from shapely.geometry import Polygon, MultiPolygon                                                                                      # Geometric objects and operations.
+from typing import Union, Any                                                                                                           # Type hinting.
 
-from mGFD.cloud_generator.core.point_generation.jit_geometry import _is_point_in_polygon_jit                                            # Fast JIT geometric operations.
+from mGFD.cloud_generator.core.point_generation.jit_geometry import _is_point_in_multipoly_with_holes_jit                               # Multi-contour JIT checker.
+from mGFD.cloud_generator.core.point_generation.geometry import extract_poly_contours                                                   # Contour decomposition helper.
 
 @nb.njit(cache=True, fastmath=True, parallel=True)                                                                                      # Decorator for JIT compilation.
 def _compute_relaxation_step_jit(int_pts: np.ndarray, point_region: np.ndarray,                                                         # JIT relaxation step kernel.
                                  flat_regions: np.ndarray, offsets: np.ndarray,                                                         # CSR region vertices data.
-                                 vertices: np.ndarray, poly_coords: np.ndarray) -> tuple:                                               # Fast Lloyd relaxation step.
+                                 vertices: np.ndarray, flat_ext: np.ndarray,                                                            # Voronoi vertices & exterior coords.
+                                 ext_offsets: np.ndarray, flat_holes: np.ndarray,                                                       # Exterior CSR offsets & hole coords.
+                                 hole_offsets: np.ndarray) -> tuple:                                                                    # Fast Lloyd relaxation step.
     """
     _compute_relaxation_step_jit
-    Numba JIT-compiled helper to compute centroids and update node positions efficiently.
+    Numba JIT-compiled helper to compute centroids and update node positions efficiently, respecting all boundaries and holes.
     
     Input:
         int_pts         m x 2 ndarray   Current interior points.
@@ -59,7 +63,10 @@ def _compute_relaxation_step_jit(int_pts: np.ndarray, point_region: np.ndarray, 
         flat_regions    n ndarray       Flattened CSR-like array of region vertices indices.
         offsets         k ndarray       Offsets for each region in the flat array.
         vertices        v x 2 ndarray   Voronoi vertices coordinates.
-        poly_coords     p x 2 ndarray   Domain polygon coordinates for inclusion check.
+        flat_ext        e x 2 ndarray   Flattened exterior domain coordinates.
+        ext_offsets     x ndarray       Offsets for exterior polygons in flat_ext.
+        flat_holes      h x 2 ndarray   Flattened hole coordinates.
+        hole_offsets    y ndarray       Offsets for hole contours in flat_holes.
         
     Output:
         new_int_pts     m x 2 ndarray   Updated interior points.
@@ -99,19 +106,20 @@ def _compute_relaxation_step_jit(int_pts: np.ndarray, point_region: np.ndarray, 
                 cx = sum_x / count                                                                                                      # Compute centroid X.
                 cy = sum_y / count                                                                                                      # Compute centroid Y.
                 
-                if _is_point_in_polygon_jit(cx, cy, poly_coords):                                                                       # Check if centroid is inside polygon.
+                if _is_point_in_multipoly_with_holes_jit(cx, cy, flat_ext, ext_offsets, flat_holes, hole_offsets):                      # Ensure centroid is inside domain.
                     new_int_pts[i, 0] = cx                                                                                              # Update point X.
                     new_int_pts[i, 1] = cy                                                                                              # Update point Y.
                     dist              = np.sqrt((cx - int_pts[i, 0])**2 + (cy - int_pts[i, 1])**2)                                      # Calculate movement.
                     movements[i]      = dist                                                                                            # Store movement for later max reduction.
-                else:                                                                                                                   # If centroid is outside polygon.
+                else:                                                                                                                   # If centroid is outside or in a hole.
                     new_int_pts[i] = int_pts[i]                                                                                         # Keep original position.
                     
     max_movement = np.max(movements)                                                                                                    # Safely extract maximum movement outside prange.
     return new_int_pts, max_movement                                                                                                    # Return updated points and tracker.
 
 def lloyd_relaxation(interior_points: np.ndarray, boundary_points: np.ndarray,                                                          # Lloyd relaxation method.
-                     polygon: Polygon, iterations: int = 5, tolerance: float = 1e-4) -> np.ndarray:                                     # Smooth interior points.
+                     polygon: Union[Polygon, MultiPolygon, Any], iterations: int = 5,                                                   # Domain geometry.
+                     tolerance: float = 1e-4) -> np.ndarray:                                                                            # Smooth interior points.
     """
     lloyd_relaxation
     Apply Lloyd's relaxation using Voronoi diagrams to regularize the point cloud into a honeycomb-like pattern.
@@ -120,7 +128,7 @@ def lloyd_relaxation(interior_points: np.ndarray, boundary_points: np.ndarray,  
     Input:
         interior_points     m x 2 ndarray       Array of interior (x, y) points.
         boundary_points     m x 2 ndarray       Array of boundary (x, y) points.
-        polygon             Polygon             Shapely polygon to restrict the points.
+        polygon             Polygon/MultiPoly   Shapely polygon to restrict the points.
         iterations          int                 Number of relaxation steps. Default is 5.
         tolerance           float               Minimum movement threshold for early stopping. Default is 1e-4.
     
@@ -138,9 +146,9 @@ def lloyd_relaxation(interior_points: np.ndarray, boundary_points: np.ndarray,  
         [maxx + dx, maxy + dy], [minx - dx, maxy + dy]                                                                                  # Top-right and Top-left.
     ])                                                                                                                                  # 
     
-    int_pts     = np.array(interior_points, dtype=np.float64)                                                                           # Copy interior points array.
-    bnd_pts     = np.array(boundary_points, dtype=np.float64) if len(boundary_points) > 0 else np.empty((0, 2))                         # Ensure boundary is a valid array.
-    poly_coords = np.array(polygon.exterior.coords, dtype=np.float64)                                                                   # Extract polygon exterior coordinates.
+    int_pts                                        = np.array(interior_points, dtype=np.float64)                                        # Copy interior points array.
+    bnd_pts                                        = np.array(boundary_points, dtype=np.float64) if len(boundary_points) > 0 else np.empty((0, 2)) # Ensure boundary is a valid array.
+    flat_ext, ext_offsets, flat_holes, hole_offsets = extract_poly_contours(polygon)                                                    # Decompose polygon with holes for JIT.
     
     for step in range(iterations):                                                                                                      # Relaxation loop over iterations.
         # 2. Combine all points                                                                                                         #
@@ -164,7 +172,9 @@ def lloyd_relaxation(interior_points: np.ndarray, boundary_points: np.ndarray,  
         point_region = np.array(vor.point_region[:len(int_pts)], dtype=np.int32)                                                        # Slice point regions for interior points only.
         
         # 4. JIT Accelerated Centroid Calculation                                                                                       #
-        int_pts, max_movement = _compute_relaxation_step_jit(int_pts, point_region, flat_regions, offsets, vor.vertices, poly_coords)   # Delegate to Numba helper.
+        int_pts, max_movement = _compute_relaxation_step_jit(                                                                           # Delegate to Numba helper with hole check.
+            int_pts, point_region, flat_regions, offsets, vor.vertices, flat_ext, ext_offsets, flat_holes, hole_offsets                 # Pass CSR domain & hole coordinates.
+        )                                                                                                                               # Complete centroid evaluation.
         
         if max_movement < tolerance:                                                                                                    # Check early termination condition.
             break                                                                                                                       # Exit relaxation loop early.

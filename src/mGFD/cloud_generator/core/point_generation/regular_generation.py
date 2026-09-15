@@ -37,31 +37,40 @@ Last Modification:
 
 ## Library importation.
 import os                                                                                                                               # Operating system interfaces.
-import cv2                                                                                                                              # OpenCV for fast rasterization and masking.
 import numpy as np                                                                                                                      # Core numerical operations.
 import numba as nb                                                                                                                      # JIT compilation.
+import shapely                                                                                                                          # Vectorized geometric checks.
 
-from shapely.geometry import Polygon                                                                                                    # Geometric objects and operations.
+from shapely.geometry import Polygon, MultiPolygon                                                                                      # Geometric objects and operations.
 from typing import List, Tuple, Optional, Any                                                                                           # Type hinting.
 from concurrent.futures import ProcessPoolExecutor                                                                                      # Parallel execution.
 
 from mGFD.cloud_generator.utils.utils import calculate_cloud_size, create_closed_contour                                                # Utility functions.
 from mGFD.cloud_generator.core.point_generation.boundary import generate_boundary_points                                                # Boundary generation.
-from mGFD.cloud_generator.core.point_generation.jit_geometry import _is_point_in_polygon_jit                                            # Fast JIT geometric operations.
+from mGFD.cloud_generator.core.point_generation.jit_geometry import (                                                                   # JIT geometric operations.
+    _is_point_in_polygon_jit,                                                                                                           # Ray casting for single polygon.
+    _is_point_in_multipoly_with_holes_jit                                                                                               # Ray casting for multi-contour with holes.
+)                                                                                                                                       # Execute statement.
+from mGFD.cloud_generator.core.point_generation.geometry import extract_poly_contours                                                   # Contour decomposition helper.
 
 @nb.njit(cache=True, fastmath=True, parallel=True)                                                                                      # Decorator for JIT compilation.
-def _generate_interior_fallback_jit(x_range: np.ndarray, y_range: np.ndarray, poly_coords: np.ndarray) -> np.ndarray:                   # Fast JIT interior fallback generator.
+def _generate_interior_fallback_jit(x_range: np.ndarray, y_range: np.ndarray,                                                           # Grid point coordinates ranges.
+                                    flat_ext: np.ndarray, ext_offsets: np.ndarray,                                                      # Flattened exterior coordinates.
+                                    flat_holes: np.ndarray, hole_offsets: np.ndarray) -> np.ndarray:                                    # Flattened hole coordinates.
     """
     _generate_interior_fallback_jit
-    Numba JIT-compiled grid point generator using Ray-Casting.
+    Numba JIT-compiled grid point generator using Ray-Casting respecting exterior and hole boundaries.
     
     Input:
         x_range         nx ndarray      Range of X coordinates.
         y_range         ny ndarray      Range of Y coordinates.
-        poly_coords     p x 2 ndarray   Coordinates defining the polygon boundary.
+        flat_ext        e x 2 ndarray   Coordinates defining exterior polygon boundaries.
+        ext_offsets     x ndarray       Offsets defining slices of exterior boundaries in flat_ext.
+        flat_holes      h x 2 ndarray   Coordinates defining hole boundaries.
+        hole_offsets    y ndarray       Offsets defining slices of hole boundaries in flat_holes.
         
     Output:
-        points          m x 2 ndarray   Array of (x, y) generated points.
+        points          m x 2 ndarray   Array of (x, y) generated points strictly inside domain.
     """
     nx       = len(x_range)                                                                                                             # Number of X coordinates.
     ny       = len(y_range)                                                                                                             # Number of Y coordinates.
@@ -76,7 +85,7 @@ def _generate_interior_fallback_jit(x_range: np.ndarray, y_range: np.ndarray, po
             y   = y_range[j]                                                                                                            # Extract y coordinate.
             idx = i * ny + j                                                                                                            # Global index.
             
-            if _is_point_in_polygon_jit(x, y, poly_coords):                                                                             # Check if point is inside.
+            if _is_point_in_multipoly_with_holes_jit(x, y, flat_ext, ext_offsets, flat_holes, hole_offsets):                            # Check multi-contour inclusion.
                 out[idx, 0] = x                                                                                                         # Store x coordinate.
                 out[idx, 1] = y                                                                                                         # Store y coordinate.
                 valid[idx]  = True                                                                                                      # Mark index as valid.
@@ -100,12 +109,10 @@ def _generate_interior_fallback_jit(x_range: np.ndarray, y_range: np.ndarray, po
 def generate_interior_points(polygon: Any, cloud_size: float) -> np.ndarray:                                                            # Generate interior points on grid.
     """
     generate_interior_points
-    Generate points inside a polygon using a vectorized grid-based approach.
-    
-    Optimized using OpenCV mask for fast point-in-polygon checks (replacing Matplotlib Path).
+    Generate points inside a polygon using a vectorized grid-based approach with exact mathematical point-in-polygon verification.
     
     Input:
-        polygon             Polygon             The polygon to fill with points.
+        polygon             Polygon/MultiPoly   The polygon to fill with points.
         cloud_size          float               Desired spacing between points.
     
     Output:
@@ -122,63 +129,23 @@ def generate_interior_points(polygon: Any, cloud_size: float) -> np.ndarray:    
         if len(x_range) == 0 or len(y_range) == 0:                                                                                      # Check if grids are valid.
             return np.empty((0, 2))                                                                                                     # Return empty array if not.
             
-        xx, yy      = np.meshgrid(x_range, y_range)                                                                                     # Create 2D mesh grid.
-        grid_points = np.vstack((xx.ravel(), yy.ravel())).T                                                                             # Flatten and stack into point list.
+        xx, yy   = np.meshgrid(x_range, y_range)                                                                                        # Create 2D mesh grid.
+        grid_x   = xx.ravel()                                                                                                           # Flatten x coordinates.
+        grid_y   = yy.ravel()                                                                                                           # Flatten y coordinates.
         
-        # 2. Create a mask using OpenCV
-        width  = len(x_range)                                                                                                           # Mask width in pixels.
-        height = len(y_range)                                                                                                           # Mask height in pixels.
-        mask   = np.zeros((height, width), dtype=np.uint8)                                                                              # Initialize the mask array.
-        
-        # 3. Function to convert world coords to pixel coords
-        def to_pixel_coords(coords: List[Tuple[float, ...]]) -> np.ndarray:                                                             # Convert world to pixel coordinates.
-            """
-            to_pixel_coords
-            
-            Transforms geographic coordinates to OpenCV image pixel coordinates.
-            
-            Input:
-                coords      n x 2           List[Tuple[float, ...]]         List of world coordinates (x, y).
-                
-            Output:
-                pts         n x 1 x 2       ndarray                         Pixel coordinates array formatted for OpenCV.
-            """
-            pixel_coords = []                                                                                                           # List for pixel coordinates.
-            
-            for pt in coords:                                                                                                           # Iterate over world coordinates.
-                px = round((pt[0] - x_min) / cloud_size)                                                                                # Map x to pixel index.
-                py = round((pt[1] - y_min) / cloud_size)                                                                                # Map y to pixel index.
-                pixel_coords.append([px, py])                                                                                           # Add to pixel list.
-            
-            return np.array(pixel_coords, dtype=np.int32)                                                                               # Return as integer NumPy array.
-
-        # 4. Draw exterior
-        ext_coords = list(polygon.exterior.coords)                                                                                      # Extract exterior coordinates.
-        ext_pixels = to_pixel_coords(ext_coords)                                                                                        # Convert to pixel coordinates.
-        cv2.fillPoly(mask, [ext_pixels], 1)                                                                                             # type: ignore
-        
-        # Exclude exterior boundary (set to 0) to avoid overlapping with explicit boundary nodes
-        cv2.polylines(mask, [ext_pixels], isClosed=True, color=0, thickness=1)                                                          # type: ignore
-        
-        # 5. Draw interiors (holes)
-        for interior in polygon.interiors:                                                                                              # Iterate over hole geometries.
-            int_coords = list(interior.coords)                                                                                          # Extract hole coordinates.
-            int_pixels = to_pixel_coords(int_coords)                                                                                    # Convert to pixel coordinates.
-            cv2.fillPoly(mask, [int_pixels], 0)                                                                                         # type: ignore
-            
-        # 6. Select points
-        selected_mask = mask.astype(bool).ravel()                                                                                       # Flatten mask and convert to boolean.
-        points        = grid_points[selected_mask]                                                                                      # Filter grid points using the mask.
+        # 2. Vectorized exact geometric containment check using GEOS
+        in_poly  = shapely.contains_xy(polygon, grid_x, grid_y)                                                                         # Exact point-in-polygon test.
+        points   = np.column_stack((grid_x[in_poly], grid_y[in_poly]))                                                                  # Extract strictly interior points.
         
         return points if len(points) > 0 else np.empty((0, 2))                                                                          # Return points or empty array.
         
-    except Exception as e:                                                                                                              # Fallback on OpenCV error.
-        # 7. Fallback to JIT Ray-Casting method                                                                                         #
-        x_range     = np.arange(x_min, x_max + cloud_size, cloud_size, dtype=np.float64)                                                # Re-create x range.
-        y_range     = np.arange(y_min, y_max + cloud_size, cloud_size, dtype=np.float64)                                                # Re-create y range.
-        poly_coords = np.array(polygon.exterior.coords, dtype=np.float64)                                                               # Extract polygon exterior coordinates.
+    except Exception as e:                                                                                                              # Fallback on GEOS error.
+        # 3. Fallback to JIT Ray-Casting method respecting holes
+        x_range = np.arange(x_min, x_max + cloud_size, cloud_size, dtype=np.float64)                                                    # Re-create x range.
+        y_range = np.arange(y_min, y_max + cloud_size, cloud_size, dtype=np.float64)                                                    # Re-create y range.
         
-        points = _generate_interior_fallback_jit(x_range, y_range, poly_coords)                                                         # Use JIT compiled generation.
+        flat_ext, ext_offsets, flat_holes, hole_offsets = extract_poly_contours(polygon)                                                # Extract multi-contour data.
+        points = _generate_interior_fallback_jit(x_range, y_range, flat_ext, ext_offsets, flat_holes, hole_offsets)                     # Use JIT compiled generation.
         
         return points if len(points) > 0 else np.empty((0, 2))                                                                          # Return array of points.
 
@@ -296,6 +263,13 @@ def generate_region_cloud_with_holes(main_region_points: List[Tuple[float, float
         # 7. Generate interior points avoiding holes
         interior_points = generate_interior_points(polygon_with_holes, cloud_size)                                                      # Fill the remaining space using grid points.
 
+        # 8. Strict secondary verification against all hole polygons
+        if hole_polygons and len(interior_points) > 0:                                                                                  # Ensure no points leaked into any hole.
+            clean_mask = np.ones(len(interior_points), dtype=bool)                                                                      # Initialize validity mask.
+            for hp in hole_polygons:                                                                                                    # Iterate over hole geometries.
+                clean_mask &= ~shapely.contains_xy(hp, interior_points[:, 0], interior_points[:, 1])                                    # Exclude any points inside hole.
+            interior_points = interior_points[clean_mask]                                                                               # Filter strictly to non-hole points.
+
         return boundary_points, interior_points, cloud_size                                                                             # Return generated data.
         
     except Exception as e:                                                                                                              # If execution fails.
@@ -359,26 +333,12 @@ def generate_interior_regions_clouds(regions: List[List[Tuple[float, float]]],  
     """
     interior_clouds = []                                                                                                                # Initialize the results container.
     
-    # 1. Process regions 2 onwards (skip region 1 which is index 0)
-    # Using ProcessPoolExecutor for parallelization
-    
-    # 2. Determine max workers (leave one core free or use all if few)
-    max_workers = max(1, (os.cpu_count() or 1) - 1)                                                                                     # Determine optimal thread count.
-    
-    with ProcessPoolExecutor(max_workers=max_workers) as executor:                                                                      # Start multiprocessing pool.
-        futures = []                                                                                                                    # List to track running tasks.
-        
-        for i in range(1, len(regions)):                                                                                                # Iterate over inner regions only.
-            region_points = regions[i]                                                                                                  # Extract contour.
-            region_id     = i + 1                                                                                                       # Compute region ID.
-            futures.append(executor.submit(generate_region_task, region_points, region_id, main_cloud_size))                            # Submit job.
-        
-        for future in futures:                                                                                                          # Wait and collect all task results.
-            try:                                                                                                                        # Process individual task result.
-                result = future.result()                                                                                                # Fetch the job output.
-                if result:                                                                                                              # Ensure valid result.
-                    interior_clouds.append(result)                                                                                      # Add it to the main collection.
-            except Exception as e:                                                                                                      # Handle task crashes.
-                pass                                                                                                                    # Ignored error.
+    # 1. Process regions 2 onwards sequentially (avoids OpenMP fork safety issues)
+    for i in range(1, len(regions)):                                                                                                    # Iterate over inner regions only.
+        region_points = regions[i]                                                                                                      # Extract contour.
+        region_id     = i + 1                                                                                                           # Compute region ID.
+        result        = generate_region_task(region_points, region_id, main_cloud_size)                                                 # Generate sub-region cloud.
+        if result:                                                                                                                      # Ensure valid result.
+            interior_clouds.append(result)                                                                                              # Add to collection.
     
     return interior_clouds                                                                                                              # Return compiled results.

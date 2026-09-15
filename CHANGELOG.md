@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.12.1] - 2026-09-14
+
+### Fixed
+- **Multi-Region Boundary Leak & Interior Node Invasion in Cloud Generator**:
+  - **Multi-Contour Point-in-Polygon Ray Casting (`jit_geometry.py`, `geometry.py`)**: Implemented JIT-compiled multi-contour ray casting functions `_is_point_in_polygon_with_holes_jit` and `_is_point_in_multipoly_with_holes_jit` utilizing CSR flat-array representation (`flat_ext, ext_offsets, flat_holes, hole_offsets`). Decomposed complex geometries (`Polygon` and `MultiPolygon`) to ensure candidate points are strictly inside exterior contours and strictly outside all hole contours.
+  - **Lloyd Relaxation Voronoi Boundary Drift Prevention (`relaxation.py`)**: Enhanced `_compute_relaxation_step_jit` and `lloyd_relaxation` to constrain Voronoi centroid updates against hole boundaries via multi-contour containment checks. Bounded regions now retain hole boundaries in `constraint_boundary`, preventing relaxed centroids from crossing into interior voids or adjacent sub-regions.
+  - **Vectorized Spatial Filtering & Polygon Masking (`regular_generation.py`, `poisson_generation.py`)**: Replaced OpenCV pixel rasterization with exact vectorized `shapely.contains_xy` evaluations across both regular grid and Poisson-disk distributions. Eliminates scanline aliasing, integer discretization artifacts, and `MultiPolygon` decomposition crashes. Added secondary containment filtering against all hole geometries.
+  - **Strict Mutual Exclusivity and Region Isolation in Cloud Orchestration (`generator.py`)**: Enforced explicit geometric filtering in `_generate_cloud_core` ensuring Region 1 interior points never invade hole/sub-region interiors, and interior points of sub-regions $k \ge 2$ strictly reside within region $k$.
+  - **GNU OpenMP Fork Safety in Subregion Generation (`regular_generation.py`, `poisson_generation.py`)**: Replaced `ProcessPoolExecutor` with sequential processing in `generate_interior_regions_clouds` and `generate_interior_regions_clouds_poisson`. Resolves POSIX/libgomp fork crashes (`Terminating: fork() called from a process already using GNU OpenMP, this is unsafe`) and silent task failure when generating multi-region point clouds with Numba JIT active.
+  - **Unit Tests for Multi-Region Mutual Exclusivity (`tests/test_cloud_generator.py`)**: Added `test_multi_region_regular_exclusivity`, `test_multi_region_natural_exclusivity`, and `test_multi_contour_jit_containment`, asserting 100% boundary compliance and 0 leaked interior nodes across regions.
+
+---
+
 ## [0.12.0] - 2026-09-07
 
 ### Added
@@ -77,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mGFD.solvers.results` module defining `SolverResult` dataclass to standardize PDE solver outputs.
 - `mGFD.utils.adapters` for native Pandas DataFrames and Xarray DataArrays support.
 
+[0.12.1]: https://github.com/gstinoco/mGFD/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/gstinoco/mGFD/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/gstinoco/mGFD/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/gstinoco/mGFD/compare/v0.10.0...v0.11.0

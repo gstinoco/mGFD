@@ -37,14 +37,14 @@ Last Modification:
 
 ## Library importation.
 import os                                                                                                                               # Operating system interfaces.
-import cv2                                                                                                                              # OpenCV for fast rasterization and masking.
 import numpy as np                                                                                                                      # Core numerical operations.
+import shapely                                                                                                                          # Vectorized geometric checks.
 
 from scipy.spatial import cKDTree                                                                                                       # Import KDTree for distance checks.
-from shapely.geometry import Polygon                                                                                                    # Geometric objects and operations.
+from shapely.geometry import Polygon, MultiPolygon                                                                                      # Geometric objects and operations.
 from scipy.stats.qmc import PoissonDisk                                                                                                 # Import SciPy Poisson Disk generator.
 from concurrent.futures import ProcessPoolExecutor                                                                                      # Parallel execution.
-from typing import List, Tuple, Optional, Any, cast                                                                                     # Type hinting.
+from typing import List, Tuple, Optional, Any, Union, cast                                                                              # Type hinting.
 
 from mGFD.cloud_generator.core.point_generation.relaxation import lloyd_relaxation                                                      # Node relaxation.
 from mGFD.cloud_generator.utils.utils import calculate_cloud_size, create_closed_contour                                                # Utility functions.
@@ -56,20 +56,21 @@ from mGFD.cloud_generator.core.point_generation.regular_generation import (     
     generate_region_cloud_with_holes                                                                                                    # Execute statement.
 )                                                                                                                                       # Execute statement.
 
-def poisson_disk_sampling(polygon: Polygon, radius: float, k: int = 30,                                                                 # Poisson-disk sampling method.
-                           boundary_points: Optional[List[Tuple[float, float]]] = None) -> List[Tuple[float, float]]:                   # Sample Poisson points.
+def poisson_disk_sampling(polygon: Union[Polygon, MultiPolygon, Any], radius: float,                                                    # Poisson-disk sampling method.
+                          k: int = 30,                                                                                                  # Sample candidates parameter.
+                          boundary_points: Optional[List[Tuple[float, float]]] = None) -> List[Tuple[float, float]]:                    # Sample Poisson points.
     """
     poisson_disk_sampling
-    Generate points using Poisson Disk Sampling algorithm via SciPy QMC engine for extreme speed.
+    Generate points using Poisson Disk Sampling algorithm via SciPy QMC engine for extreme speed with exact geometric verification.
     
     Input:
-        polygon             Polygon     Target polygon to fill with points.
-        radius              float       Minimum distance between any two generated points.
-        k                   int         Ignored in SciPy version, kept for API compatibility. Default is 30.
-        boundary_points     List        Pre-existing boundary points to check distances against.
+        polygon             Polygon/MultiPoly   Target polygon to fill with points.
+        radius              float               Minimum distance between any two generated points.
+        k                   int                 Ignored in SciPy version, kept for API compatibility. Default is 30.
+        boundary_points     List                Pre-existing boundary points to check distances against.
     
     Output:
-        final_points        List        List of (x, y) coordinate tuples representing generated points.
+        final_points        List                List of (x, y) coordinate tuples representing generated points.
     """
     minx, miny, maxx, maxy = polygon.bounds                                                                                             # Get bounding box limits.
     
@@ -98,64 +99,15 @@ def poisson_disk_sampling(polygon: Polygon, radius: float, k: int = 30,         
     samples[:, 0] = samples[:, 0] * scale_factor + minx                                                                                 # Scale and shift x coordinates.
     samples[:, 1] = samples[:, 1] * scale_factor + miny                                                                                 # Scale and shift y coordinates.
     
-    # 4. Filter points inside polygon using vectorized OpenCV mask for extreme speed
-    try:                                                                                                                                # Attempt fast masking.
-        # Create a mask with a resolution high enough to capture the polygon accurately
-        resolution = max(radius * 0.1, (maxx - minx) / 2000.0)                                                                          # Calculate optimal pixel resolution.
-        if resolution <= 0: resolution = 1.0                                                                                            # Prevent zero or negative resolution.
+    # 4. Filter points inside polygon using vectorized GEOS containment for exact mathematical precision
+    try:                                                                                                                                # Attempt exact containment check.
+        in_polygon      = shapely.contains_xy(polygon, samples[:, 0], samples[:, 1])                                                    # Exact point-in-polygon test.
+        interior_points = samples[in_polygon].tolist()                                                                                  # Extract samples inside polygon.
+        interior_points = [(p[0], p[1]) for p in interior_points]                                                                       # Convert to list of coordinate tuples.
         
-        width_px  = int(np.ceil((maxx - minx) / resolution)) + 1                                                                        # Calculate mask width in pixels.
-        height_px = int(np.ceil((maxy - miny) / resolution)) + 1                                                                        # Calculate mask height in pixels.
-        
-        mask = np.zeros((height_px, width_px), dtype=np.uint8)                                                                          # Initialize the OpenCV mask array.
-        
-        def to_pixel_coords(coords: List[Tuple[float, ...]]) -> np.ndarray:                                                             # Coordinate transformation helper.
-            """
-            to_pixel_coords
-            
-            Transforms geographic coordinates to OpenCV image pixel coordinates.
-            
-            Input:
-                coords      n x 2           List[Tuple[float, ...]]         List of world coordinates (x, y).
-                
-            Output:
-                pts         n x 1 x 2       ndarray                         Pixel coordinates array formatted for OpenCV.
-            """
-            pixel_coords = []                                                                                                           # List to store pixel coordinates.
-            for pt in coords:                                                                                                           # Iterate over world coordinates.
-                px = round((pt[0] - minx) / resolution)                                                                                 # Convert x to pixel index.
-                py = round((pt[1] - miny) / resolution)                                                                                 # Convert y to pixel index.
-                pixel_coords.append([px, py])                                                                                           # Add to list.
-            return np.array(pixel_coords, dtype=np.int32)                                                                               # Return integer array.
-            
-        # Draw exterior
-        ext_pixels = to_pixel_coords(list(polygon.exterior.coords))                                                                     # Convert exterior to pixels.
-        cv2.fillPoly(mask, [ext_pixels], 1)                                                                                             # type: ignore
-        # Exclude exterior boundary to avoid overlapping
-        cv2.polylines(mask, [ext_pixels], isClosed=True, color=0, thickness=1)                                                          # type: ignore
-        
-        # Draw holes
-        for interior in polygon.interiors:                                                                                              # Iterate over internal holes.
-            int_pixels = to_pixel_coords(list(interior.coords))                                                                         # Convert hole to pixels.
-            cv2.fillPoly(mask, [int_pixels], 0)                                                                                         # type: ignore
-            
-        # Map samples to pixel coordinates and check mask
-        sample_px = np.round((samples[:, 0] - minx) / resolution).astype(int)                                                           # Get pixel x for samples.
-        sample_py = np.round((samples[:, 1] - miny) / resolution).astype(int)                                                           # Get pixel y for samples.
-        
-        # Filter bounds to avoid IndexError
-        valid_idx = (sample_px >= 0) & (sample_px < width_px) & (sample_py >= 0) & (sample_py < height_px)                              # Mask bounds check.
-        
-        # Of the valid indices, check the mask
-        in_polygon            = np.zeros(len(samples), dtype=bool)                                                                      # Initialize boolean inclusion mask.
-        in_polygon[valid_idx] = mask[sample_py[valid_idx], sample_px[valid_idx]] > 0                                                    # Check pixel values.
-        
-        interior_points = samples[in_polygon].tolist()                                                                                  # Select samples inside the mask.
-        interior_points = [(p[0], p[1]) for p in interior_points]                                                                       # Convert to list of tuples.
-        
-    except Exception as e:                                                                                                              # If fast masking fails.
-        # 5. Fallback if fast masking fails
-        fast_contains   = create_fast_polygon_checker(polygon)                                                                          # Create path checker.
+    except Exception as e:                                                                                                              # If GEOS check fails.
+        # 5. Fallback if GEOS check fails
+        fast_contains   = create_fast_polygon_checker(polygon)                                                                          # Create fast path checker.
         interior_points = [                                                                                                             # List comprehension for fallback filtering.
             (x, y) for x, y in samples                                                                                                  # Iterate over samples.
             if fast_contains(x, y)                                                                                                      # Check inclusion.
@@ -242,6 +194,10 @@ def generate_region_cloud_poisson(region_points: List[Tuple[float, float]], clou
         # 5. Apply Lloyd's relaxation
         if len(interior_points) > 0:                                                                                                    # Check if any interior points exist.
             interior_points = lloyd_relaxation(np.array(interior_points), np.array(boundary_points), polygon, iterations=5).tolist()    # Apply smoothing.
+            if len(interior_points) > 0:                                                                                                # Ensure strict polygon containment.
+                int_arr         = np.array(interior_points)                                                                             # Convert to array.
+                in_poly         = shapely.contains_xy(polygon, int_arr[:, 0], int_arr[:, 1])                                            # Vectorized containment test.
+                interior_points = [(p[0], p[1]) for p in int_arr[in_poly]]                                                              # Keep strictly interior points.
 
         return boundary_points, interior_points, cloud_size                                                                             # Return the generated data.
         
@@ -287,17 +243,21 @@ def generate_region_cloud_with_holes_poisson(main_region_points: List[Tuple[floa
             main_polygon = main_polygon.buffer(0)                                                                                       # Clean geometry.
         
         # 5. Create hole polygons and generate boundary points for holes
-        hole_polygons       = []                                                                                                        # List to store inner void geometries.
-        hole_boundary_count = 0                                                                                                         # Counter for hole boundary nodes.
+        hole_polygons            = []                                                                                                   # List to store inner void geometries.
+        hole_boundary_count      = 0                                                                                                    # Counter for hole boundary nodes.
+        all_hole_boundary_points = []                                                                                                   # Store all hole boundary coordinates.
         
         for hole_region in hole_regions_list:                                                                                           # Iterate over each hole definition.
             hole_contour = create_closed_contour(hole_region)                                                                           # Create closed path for the hole.
+            hole_points  = generate_boundary_points(hole_contour, cloud_size)                                                           # Generate nodes along the hole border.
             
+            if len(hole_points) > 0:                                                                                                    # If hole points generated.
+                all_hole_boundary_points.append(hole_points)                                                                            # Keep for generation and relaxation constraints.
+                
             # Generate boundary points for this hole (it is an interior boundary)
             # Only if inside_regions is False (meaning we are NOT filling the holes with other regions)
             # If inside_regions is True, these boundaries belong to the interior regions (regions 2, 3, etc.)
             if not inside_regions:                                                                                                      # If holes are empty spaces.
-                hole_points = generate_boundary_points(hole_contour, cloud_size)                                                        # Generate nodes along the hole border.
                 if len(hole_points) > 0:                                                                                                # Ensure valid points were generated.
                     boundary_points      = np.vstack((boundary_points, hole_points))                                                    # Add them to the main boundary array.
                     hole_boundary_count += len(hole_points)                                                                             # Increment the tracking counter.
@@ -309,27 +269,40 @@ def generate_region_cloud_with_holes_poisson(main_region_points: List[Tuple[floa
         
         if hole_boundary_count > 0:                                                                                                     # If hole boundaries were generated.
             pass                                                                                                                        # No action needed.
-                                                                                                                                        # Log count.
         
         # 6. Create polygon with holes
         if hole_polygons:                                                                                                               # If there are any holes.
-            # Create a polygon with holes
             polygon_with_holes = main_polygon                                                                                           # Start with the main body.
             for hole in hole_polygons:                                                                                                  # Iterate over the holes.
-                # Subtract each hole from the main polygon
                 polygon_with_holes = polygon_with_holes.difference(hole)                                                                # Cut the hole out of the main shape.
         else:                                                                                                                           # If no holes exist.
             polygon_with_holes = main_polygon                                                                                           # Proceed with the solid main polygon.
         
-        # 7. Generate interior points avoiding holes using Poisson Disk Sampling
-        boundary_tuples = [(bp[0], bp[1]) for bp in boundary_points] if len(boundary_points) > 0 else None                              # Convert boundary array to list of tuples.
+        # 7. Define constraint boundaries for Poisson distance checks and Voronoi relaxation
+        # Must include all hole perimeters so nodes don't cluster on or cross hole edges
+        if all_hole_boundary_points:                                                                                                    # If any hole boundaries exist.
+            constraint_boundary = np.vstack([boundary_points] + all_hole_boundary_points)                                               # Merge exterior and all hole perimeters.
+        else:                                                                                                                           # If domain has no holes.
+            constraint_boundary = boundary_points                                                                                       # Use exterior boundary only.
+            
+        boundary_tuples = [(bp[0], bp[1]) for bp in constraint_boundary] if len(constraint_boundary) > 0 else None                      # Convert to list of coordinate tuples.
         interior_points = generate_interior_points_poisson(                                                                             # Call Poisson interior point generation.
-            cast(Polygon, polygon_with_holes), cloud_size, boundary_points=boundary_tuples)                                             # Fill space with Poisson sampling & boundary check.
+            cast(Polygon, polygon_with_holes), cloud_size, boundary_points=boundary_tuples                                              # Fill space with Poisson sampling & distance check.
+        )                                                                                                                               # Execute statement.
         
-        # Apply Lloyd's relaxation
+        # 8. Apply Lloyd's relaxation with constraint boundary
         if len(interior_points) > 0:                                                                                                    # Check if any interior points exist.
             interior_points = lloyd_relaxation(                                                                                         # Smooth point distribution via Lloyd.
-                np.array(interior_points), np.array(boundary_points), cast(Polygon, polygon_with_holes), iterations=5).tolist()         # Apply Lloyd relaxation iterations.
+                np.array(interior_points), constraint_boundary, polygon_with_holes, iterations=5                                        # Apply Lloyd relaxation iterations.
+            ).tolist()                                                                                                                  # Convert relaxed array to list.
+
+        # 9. Strict secondary verification against all hole polygons
+        if hole_polygons and len(interior_points) > 0:                                                                                  # Ensure no points leaked into any hole.
+            int_arr    = np.array(interior_points)                                                                                      # Convert interior points to array.
+            clean_mask = np.ones(len(int_arr), dtype=bool)                                                                              # Initialize boolean validity mask.
+            for hp in hole_polygons:                                                                                                    # Iterate through all hole polygons.
+                clean_mask &= ~shapely.contains_xy(hp, int_arr[:, 0], int_arr[:, 1])                                                    # Exclude points inside any hole.
+            interior_points = [(p[0], p[1]) for p in int_arr[clean_mask]]                                                               # Keep only verified non-hole points.
 
         return boundary_points, interior_points, cloud_size                                                                             # Return generated data.
         
@@ -386,19 +359,13 @@ def generate_interior_regions_clouds_poisson(regions: List[List[Tuple[float, flo
         interior_clouds     List        List of tuples with results.
     """
     interior_clouds = []                                                                                                                # Initialize the results container.
-    max_workers     = max(1, (os.cpu_count() or 1) - 1)                                                                                 # Determine optimal thread count.
     
-    with ProcessPoolExecutor(max_workers=max_workers) as executor:                                                                      # Start multiprocessing pool.
-        futures = []                                                                                                                    # List to track running tasks.
-        for i in range(1, len(regions)):                                                                                                # Iterate over inner regions only.
-            futures.append(executor.submit(generate_region_task_poisson, regions[i], i + 1, main_cloud_size))                           # Submit job.
-        
-        for future in futures:                                                                                                          # Wait and collect all task results.
-            try:                                                                                                                        # Process individual task result.
-                result = future.result()                                                                                                # Fetch the job output.
-                if result:                                                                                                              # Ensure valid result.
-                    interior_clouds.append(result)                                                                                      # Add it to the main collection.
-            except Exception as e:                                                                                                      # Handle task crashes.
-                pass                                                                                                                    # Ignored error.
+    # 1. Process regions 2 onwards sequentially (avoids OpenMP fork safety issues)
+    for i in range(1, len(regions)):                                                                                                    # Iterate over inner regions only.
+        region_points = regions[i]                                                                                                      # Extract contour.
+        region_id     = i + 1                                                                                                           # Compute region ID.
+        result        = generate_region_task_poisson(region_points, region_id, main_cloud_size)                                         # Generate sub-region cloud.
+        if result:                                                                                                                      # Ensure valid result.
+            interior_clouds.append(result)                                                                                              # Add to collection.
     
     return interior_clouds                                                                                                              # Return compiled results.
