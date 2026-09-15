@@ -38,14 +38,28 @@ Last Modification:
 """
 
 ## Library importation.
+import csv                                                                                                                              # Standard library CSV parsing.
 import numpy as np                                                                                                                      # Core numerical operations.
-import pandas as pd                                                                                                                     # Data table manipulation.
 import shapely                                                                                                                          # Vectorized spatial predicates.
 from shapely.geometry import Polygon                                                                                                    # Planar geometry handling.
 
 from mGFD.cloud_generator.core.generator import generate_cloud_regular, generate_cloud_natural                                          # Cloud generation pipelines.
 from mGFD.cloud_generator.core.point_generation.boundary import generate_boundary_points                                                # Boundary generation module.
 from mGFD.cloud_generator.core.point_generation.jit_geometry import _is_point_in_multipoly_with_holes_jit                               # Multi-contour ray-casting.
+
+def _read_interior_points(csv_path: str):                                                                                               # Helper to parse interior nodes.
+    """Read interior nodes grouped by region without external pandas dependency."""
+    r1_int, r2_int = [], []                                                                                                             # Initialize coordinate lists.
+    with open(csv_path, "r", encoding="utf-8") as f:                                                                                    # Open generated CSV file.
+        reader = csv.DictReader(f)                                                                                                      # Instantiate dictionary reader.
+        for row in reader:                                                                                                              # Iterate across all point rows.
+            if row["classification"] == "interior":                                                                                     # Filter only interior points.
+                pt = (float(row["x"]), float(row["y"]))                                                                                 # Extract coordinates tuple.
+                if int(row["region"]) == 1:                                                                                             # Check region 1 assignment.
+                    r1_int.append(pt)                                                                                                   # Append to region 1 container.
+                elif int(row["region"]) == 2:                                                                                           # Check region 2 assignment.
+                    r2_int.append(pt)                                                                                                   # Append to region 2 container.
+    return np.array(r1_int), np.array(r2_int)                                                                                           # Return coordinate arrays.
 
 def test_boundary_generation() -> None:
     """
@@ -90,9 +104,7 @@ def test_multi_region_regular_exclusivity(tmp_path) -> None:
     assert res["success"] is True                                                                                                       # Pipeline execution must succeed.
 
     # 3. Assertions
-    df     = pd.read_csv(csv_out)                                                                                                       # Read output CSV.
-    r1_int = df[(df["region"] == 1) & (df["classification"] == "interior")][["x", "y"]].to_numpy()                                      # Region 1 interior coordinates.
-    r2_int = df[(df["region"] == 2) & (df["classification"] == "interior")][["x", "y"]].to_numpy()                                      # Region 2 interior coordinates.
+    r1_int, r2_int = _read_interior_points(csv_out)                                                                                     # Parse interior nodes per region.
 
     assert len(r1_int) > 0                                                                                                              # Must contain region 1 interior points.
     assert len(r2_int) > 0                                                                                                              # Must contain region 2 interior points.
@@ -123,9 +135,7 @@ def test_multi_region_natural_exclusivity(tmp_path) -> None:
     assert res["success"] is True                                                                                                       # Pipeline execution must succeed.
 
     # 3. Assertions
-    df     = pd.read_csv(csv_out)                                                                                                       # Read output CSV.
-    r1_int = df[(df["region"] == 1) & (df["classification"] == "interior")][["x", "y"]].to_numpy()                                      # Region 1 interior coordinates.
-    r2_int = df[(df["region"] == 2) & (df["classification"] == "interior")][["x", "y"]].to_numpy()                                      # Region 2 interior coordinates.
+    r1_int, r2_int = _read_interior_points(csv_out)                                                                                     # Parse interior nodes per region.
 
     assert len(r1_int) > 0                                                                                                              # Must contain region 1 interior points.
     assert len(r2_int) > 0                                                                                                              # Must contain region 2 interior points.
