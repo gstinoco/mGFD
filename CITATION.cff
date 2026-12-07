@@ -4,6 +4,14 @@ message: "If you use this software in academic work, please cite both the softwa
 type: software
 version: "0.13.0"
 date-released: "2026-12-06"
+doi: "10.5281/zenodo.24913006"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.15658571"
+    description: "Zenodo concept DOI representing all versions of mGFD"
+  - type: doi
+    value: "10.5281/zenodo.24913006"
+    description: "Zenodo archival snapshot for mGFD v0.13.0"
 license: MIT
 repository-code: "https://github.com/gstinoco/mGFD"
 url: "https://pypi.org/project/mGFD/"

@@ -15,6 +15,7 @@
 [![NumPy](https://img.shields.io/badge/NumPy-Scientific%20Computing-013243.svg?style=for-the-badge&logo=numpy)](https://numpy.org/) 
 [![SciPy](https://img.shields.io/badge/SciPy-Numerical%20Algorithms-8CAAE6.svg?style=for-the-badge&logo=scipy&logoColor=white)](https://scipy.org/) 
 [![CI Tests](https://img.shields.io/github/actions/workflow/status/gstinoco/mGFD/python-tests.yml?style=for-the-badge&label=CI%20Tests)](https://github.com/gstinoco/mGFD/actions/workflows/python-tests.yml)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.15658571-007ec6.svg?style=for-the-badge)](https://doi.org/10.5281/zenodo.15658571)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
 A Python library for point cloud generation and partial differential equation solving on irregular domains using Generalized Finite Differences.
@@ -640,7 +641,7 @@ At Scale 5, `O(h^4)` with `wendland_c4` cuts median RMSE by `1.95Mx` on `Poisson
   <sub>Scale 5 median speedup of CPU NativeAMG and CUDA NativeAMG relative to CPU spsolve across all 20 lakes and 9 PDE families.</sub>
 </div>
 
-In [gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research), [METHODOLOGY.md](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md) details the single-index Taylor formulations, radial weight kernels, fourth-order Lebesgue cascade, operator-split upwinding, conservative wave symmetrization, $h$-adaptivity, and `NativeAMG`; [DATASETS.md](https://github.com/gstinoco/mGFD-research/blob/main/DATASETS.md) catalogs all 100 clouds with exact node counts and spacings; and [RESULTS.md](https://github.com/gstinoco/mGFD-research/blob/main/RESULTS.md) presents all 7 analytical figures, convergence tables, and Zenodo archive links for the pre-generated lake clouds and Scale 2 visual media.
+In [gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research), [METHODOLOGY.md](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md) details the single-index Taylor formulations, radial weight kernels, fourth-order Lebesgue cascade, operator-split upwinding, conservative wave symmetrization, $h$-adaptivity, and `NativeAMG`; [DATASETS.md](https://github.com/gstinoco/mGFD-research/blob/main/DATASETS.md) catalogs all 100 clouds with exact node counts and spacings; and [RESULTS.md](https://github.com/gstinoco/mGFD-research/blob/main/RESULTS.md) presents all 7 analytical figures, convergence tables, and the Zenodo dataset archive ([DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)) containing the 100 pre-generated lake clouds and Scale 2 visual media.
 
 ## Repository Structure
 
@@ -710,7 +711,7 @@ Contributions are welcome under the [Code of Conduct](https://github.com/gstinoc
 4. Open a pull request using the repository template.
 
 ### Citation
-This project is released under the MIT License. Machine-readable citation metadata is available in [CITATION.cff](https://github.com/gstinoco/mGFD/blob/main/CITATION.cff) (also accessible via GitHub's "Cite this repository" button). If you use `mGFD` in academic work, cite the reference paper:
+This project is released under the MIT License. Software releases are archived on Zenodo ([all versions DOI: 10.5281/zenodo.15658571](https://doi.org/10.5281/zenodo.15658571); [v0.13.0 DOI: 10.5281/zenodo.24913006](https://doi.org/10.5281/zenodo.24913006)), and machine-readable metadata is available in [CITATION.cff](https://github.com/gstinoco/mGFD/blob/main/CITATION.cff) (also accessible via GitHub's "Cite this repository" button). If you use `mGFD` in academic work, cite the reference paper:
 
 ```bibtex
 @article{tinoco2025mgfd,
