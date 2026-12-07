@@ -387,7 +387,13 @@ def refine_cloud(p: np.ndarray,                                                 
     if len(inner_idx) == 0 or m < 3:                                                                                                    # Nothing to refine.
         return p_np.copy()                                                                                                              # Return unmodified copy.
 
-    order_desc  = inner_idx[np.argsort(eta_np[inner_idx])[::-1]]                                                                        # Interior indices sorted by descending error.
+    order_desc = np.array(                                                                                                              # Interior indices sorted by descending error (deterministic ties).
+        sorted(                                                                                                                         # Deterministic geometric tie-breaker.
+            inner_idx.tolist(),                                                                                                         # Eligible interior indices.
+            key=lambda idx: (-round(float(eta_np[idx]), 11), round(float(p_np[idx, 0]), 11), round(float(p_np[idx, 1]), 11)),           # Sort by (-eta, x, y).
+        ),                                                                                                                              # End deterministic sort.
+        dtype=np.int64,                                                                                                                 # Integer index array.
+    )                                                                                                                                   # Sorted eligible interior indices.
     if dorfler_theta is not None:                                                                                                       # Dörfler bulk marking criterion.
         eta_sq   = eta_np[order_desc] ** 2                                                                                              # Squared error contributions.
         total_sq = float(np.sum(eta_sq))                                                                                                # Total squared error indicator.
@@ -427,7 +433,13 @@ def refine_cloud(p: np.ndarray,                                                 
                 marked_set.add(j_nbr)                                                                                                   # Add to marked set.
                 queue.append(j_nbr)                                                                                                     # Continue BFS propagation.
 
-    marked_idx = np.array(sorted(marked_set, key=lambda idx: -float(eta_np[idx])), dtype=np.int64)                                      # Process highest-error marked nodes first.
+    marked_idx = np.array(                                                                                                              # Process highest-error marked nodes first (deterministic ties).
+        sorted(                                                                                                                         # Deterministic geometric tie-breaker.
+            marked_set,                                                                                                                 # Marked interior node set.
+            key=lambda idx: (-round(float(eta_np[idx]), 11), round(float(pts_xy[idx, 0]), 11), round(float(pts_xy[idx, 1]), 11)),       # Sort by (-eta, x, y).
+        ),                                                                                                                              # End deterministic sort.
+        dtype=np.int64,                                                                                                                 # Integer index array.
+    )                                                                                                                                   # Deterministic processing order.
 
     boun_mask = (p_np[:, 2] != 0.0)                                                                                                     # Boundary node boolean mask.
     has_boun  = bool(np.any(boun_mask))                                                                                                 # Detect presence of boundary nodes.

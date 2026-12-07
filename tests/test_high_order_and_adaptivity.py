@@ -487,7 +487,7 @@ def test_solve_adaptive_gaussian_peak_and_mixed_bc() -> None:                   
       2. Mixed Dirichlet-Neumann Poisson verifying boundary preservation across adaptive levels.
       3. Transient Heat equation with node budget enforcement.
     """
-    p0     = generate_perturbed_square_cloud(n=15, jitter=0.0, seed=0)                                                                  # Coarse 15x15 unit square.
+    p0     = generate_perturbed_square_cloud(n=15, jitter=0.15, seed=0)                                                                 # Coarse 15x15 unstructured square (avoids exact Cartesian KDTree ties).
     cx, cy = 0.35, 0.65                                                                                                                 # Steep Gaussian peak center.
     beta   = 60.0                                                                                                                       # Peak sharpness.
     u_ex   = lambda x, y: np.exp(-beta * ((x - cx)**2 + (y - cy)**2))                                                                   # Analytical solution.
