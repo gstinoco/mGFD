@@ -31,7 +31,7 @@ Python library for 2D unstructured point cloud generation and partial differenti
 
 ## Core capabilities
 
-`mGFD` solves stationary elliptic, transient parabolic, and transient hyperbolic PDEs directly on unstructured point clouds without polygonal meshing.
+`mGFD` solves stationary elliptic, transient parabolic, and transient hyperbolic PDEs directly on unstructured point clouds without polygonal meshing. Outer shorelines and interior island contours can be traced graphically in the [mGFD CloudGenerator](https://malla.umich.mx/CloudGenerator/) web interface or loaded from CSV and GeoJSON files.
 
 - **Fourth-order spatial accuracy and radial kernels:** `spatial_order=4` builds 14-monomial Taylor stencils with a spectral Lebesgue cascade ($O(h^4) \to O(h^3) \to O(h^2)$) and six radial weight kernels (`wendland_c4`, `wendland_c2`, splines, inverse distance, and unweighted). Direct 14- and 15-term fourth-order operators (such as the Biharmonic operator $\nabla^4 u + \sigma u$) assemble without auxiliary variables.
 - **Dirichlet, Neumann, and mixed boundaries:** PCA outward unit normal estimation (`estimate_normals`), zero-sum directional flux stencils, automatic pure-Neumann gauge pinning, and spatial boundary selectors (`where=...`).

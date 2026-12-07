@@ -33,6 +33,10 @@ cloud_reg = Cloud.generate_regular(
 - **CSV contours:** columns `x, y` for a single closed boundary, or multi-region/hole polygons separated by blank rows or a region-ID column.
 - **GeoJSON / JSON:** `Polygon` and `MultiPolygon` features (outer rings and interior island holes are parsed directly into Shapely polygons).
 
+## Graphical contour editor (`mGFD CloudGenerator`)
+
+Contours for irregular shapes, geographic basins, and multi-island domains can be created visually in the [mGFD CloudGenerator](https://malla.umich.mx/CloudGenerator/) web application. The browser interface lets you load a reference image or map, trace outer boundaries and interior holes interactively, and download formatted CSV contour files directly compatible with `Cloud.generate_natural()`, `Cloud.generate_regular()`, and `mgfd-cloud generate`. For implementation details, see Pedraza-Jiménez et al. (2025) in *Software Impacts* ([DOI: 10.1016/j.simpa.2024.100721](https://doi.org/10.1016/j.simpa.2024.100721)).
+
 ## Boundary preservation and automatic spacing guard
 
 - `preserve_boundary=True` retains the exact input boundary vertices in cyclic order without resampling, removes duplicate closing vertices automatically, and warns when the ratio $h_{\text{interior}} / h_{\text{boundary}}$ exceeds `3.0`.

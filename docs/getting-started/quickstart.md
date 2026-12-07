@@ -6,6 +6,9 @@ This walkthrough follows a complete meshless PDE pipeline on Lake Pátzcuaro (a 
 
 Starting from outer shoreline and island polygons (`.csv` or `.geojson`), `Cloud.generate_natural()` builds an area-calibrated Poisson-disk point cloud with Lloyd relaxation while preserving interior holes.
 
+!!! tip "Graphical contour creation with mGFD CloudGenerator"
+    Boundary and island contours can be traced directly in the [mGFD CloudGenerator](https://malla.umich.mx/CloudGenerator/) web interface over satellite imagery or custom geometry sketches, then exported as CSV files ready for `Cloud.generate_natural()` and `Cloud.generate_regular()`.
+
 <figure class="mgfd-figure" markdown="block">
 <div class="mgfd-figure-grid" markdown="span">
 ![Lake Pátzcuaro satellite view](../Patzcuaro/Patzcuaro.png)
