@@ -1,0 +1,54 @@
+# Point Cloud Generation
+
+`mGFD.cloud_generator` builds structured regular grids and organic Poisson-disk point clouds inside arbitrary 2D polygons, multi-region domains, and basins with interior islands or voids. Every generated cloud uses the standard `(N, 3)` array format `[x, y, flag]` (`flag = 0` interior, `flag = 1` boundary).
+
+## Python API (`Cloud` and functional interface)
+
+Use `Cloud.generate_natural` for isotropic unstructured clouds (Poisson-disk sampling plus Lloyd-Voronoi relaxation) or `Cloud.generate_regular` for Cartesian interior grids clipped to irregular boundaries:
+
+```python
+from mGFD.oop import Cloud
+
+# Natural Poisson-disk cloud with Lloyd relaxation
+cloud_nat = Cloud.generate_natural(
+    boundary_file="lake_contours.csv",
+    save_file="lake_cloud.csv",
+    cloud_size=0.015,
+    preserve_boundary=False,
+    visualize=True,
+)
+
+# Regular Cartesian interior grid clipped to the same polygon
+cloud_reg = Cloud.generate_regular(
+    boundary_file="lake_contours.csv",
+    save_file="lake_regular.csv",
+    cloud_size=0.015,
+)
+```
+
+## Input geometry formats
+
+`load_regions` accepts both tabular contour CSVs and GIS GeoJSON/JSON polygons:
+
+- **CSV contours:** columns `x, y` for a single closed boundary, or multi-region/hole polygons separated by blank rows or a region-ID column.
+- **GeoJSON / JSON:** `Polygon` and `MultiPolygon` features (outer rings and interior island holes are parsed directly into Shapely polygons).
+
+## Boundary preservation and automatic spacing guard
+
+- `preserve_boundary=True` retains the exact input boundary vertices in cyclic order without resampling, removes duplicate closing vertices automatically, and warns when the ratio $h_{\text{interior}} / h_{\text{boundary}}$ exceeds `3.0`.
+- When `cloud_size=None`, `calculate_cloud_size()` estimates spacing from the boundary vertices while enforcing a domain-scale lower bound $h_{\text{safe\_min}} = \max(\Delta x, \Delta y) / 250.0$ so ultra-dense CAD/GIS contours never trigger out-of-memory node explosions.
+
+## Command-line interface (`mgfd-cloud`)
+
+Installing `mGFD` exposes the `mgfd-cloud` CLI with two subcommands (`generate` and `reduce`):
+
+```bash
+# Generate a natural point cloud from a CSV or GeoJSON boundary
+mgfd-cloud generate -i lake_contours.csv -o lake_cloud.csv -t natural -s 0.015
+
+# Preserve exact raw boundary vertices
+mgfd-cloud generate -i basin.geojson -o basin_cloud.csv -t natural --preserve-boundary
+
+# Downsample an existing dense cloud by region
+mgfd-cloud reduce -i dense_cloud.csv -o coarse_cloud.csv -r 0.5
+```

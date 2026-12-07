@@ -1,0 +1,104 @@
+/* Brand tokens calibrated to the mGFD radial-stencil SVG identity */
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #0F172A;
+  --md-primary-fg-color--light: #1E293B;
+  --md-primary-fg-color--dark: #020617;
+  --md-primary-bg-color: #FFFFFF;
+  --md-accent-fg-color: #0284C7;
+  --md-typeset-a-color: #0284C7;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #0D1117;
+  --md-default-fg-color: #F8FAFC;
+  --md-primary-fg-color: #0F172A;
+  --md-primary-fg-color--light: #1E293B;
+  --md-primary-fg-color--dark: #020617;
+  --md-accent-fg-color: #38BDF8;
+  --md-typeset-a-color: #38BDF8;
+  --md-code-bg-color: #161B22;
+}
+
+/* Adaptive hero wordmark switching between Material light and dark themes */
+[data-md-color-scheme="default"] .logo-dark-only {
+  display: none;
+}
+
+[data-md-color-scheme="slate"] .logo-light-only {
+  display: none;
+}
+
+.mgfd-hero {
+  text-align: center;
+  padding: 1.25rem 0 1.5rem;
+}
+
+.mgfd-hero img.mgfd-wordmark {
+  max-width: 520px;
+  width: 90%;
+  height: auto;
+  margin: 0 auto 1rem;
+}
+
+.mgfd-hero-lead {
+  max-width: 720px;
+  margin: 0 auto 1.25rem;
+  font-size: 1.05rem;
+  opacity: 0.9;
+}
+
+.mgfd-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+  margin-bottom: 1.25rem;
+}
+
+.mgfd-badges img {
+  height: 24px;
+}
+
+.mgfd-figure {
+  text-align: center;
+  margin: 1.5rem 0;
+}
+
+.mgfd-figure img {
+  border-radius: 8px;
+  max-width: 100%;
+  height: auto;
+}
+
+.mgfd-figure figcaption {
+  font-size: 0.85rem;
+  opacity: 0.78;
+  margin-top: 0.5rem;
+}
+
+/* Partner strip on home page */
+.mgfd-partners {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+  text-align: center;
+}
+
+.mgfd-partner-card {
+  padding: 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.mgfd-partner-card img {
+  height: 58px;
+  width: auto;
+  margin-bottom: 0.5rem;
+}
+
+.mgfd-partner-card p {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+}

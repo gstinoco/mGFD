@@ -9,6 +9,7 @@
 </picture>
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-black.svg?style=for-the-badge)](https://github.com/gstinoco/mGFD) 
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-0284C7.svg?style=for-the-badge)](https://gstinoco.github.io/mGFD/)
 [![Research Lab](https://img.shields.io/badge/Research-mGFD--research-6D28D9.svg?style=for-the-badge)](https://github.com/gstinoco/mGFD-research)
 [![PyPI](https://img.shields.io/pypi/v/mGFD?style=for-the-badge&logo=pypi&logoColor=white&color=blue)](https://pypi.org/project/mGFD/)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/downloads/) 
@@ -647,7 +648,8 @@ In [gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research), [METHODO
 
 ```text
 mGFD/
-├── docs/                     # Brand kit (SVG/PNG/HTML gallery), Pátzcuaro tutorial media, summary figures, partners
+├── docs/                     # MkDocs Material portal, brand kit (SVG/PNG/HTML), Pátzcuaro media, figures, partners
+├── mkdocs.yml                # Material for MkDocs and mkdocstrings configuration (GitHub Pages)
 ├── src/mGFD/                 # Core Python library (published to PyPI, requires Python >= 3.10)
 │   ├── oop/                  # Object-Oriented API (Cloud, BoundaryCondition, Domain, PDE, Solver)
 │   ├── cloud_generator/      # Flat 10-module point cloud generator & CLI (mgfd-cloud)

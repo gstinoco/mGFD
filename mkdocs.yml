@@ -1,0 +1,126 @@
+site_name: mGFD
+site_description: Python library for 2D unstructured point cloud generation and PDE solving on irregular domains using Meshless Generalized Finite Differences.
+site_author: Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres
+site_url: https://gstinoco.github.io/mGFD/
+
+repo_name: gstinoco/mGFD
+repo_url: https://github.com/gstinoco/mGFD
+edit_uri: edit/main/docs/
+
+copyright: MIT License - Universidad Michoacana de San Nicolás de Hidalgo (UMSNH)
+
+theme:
+  name: material
+  language: en
+  logo: logo/icon-dark.svg
+  favicon: logo/icon.svg
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - toc.follow
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/gstinoco/mGFD
+      name: mGFD on GitHub
+    - icon: fontawesome/solid/flask
+      link: https://github.com/gstinoco/mGFD-research
+      name: mGFD Research Laboratory
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/mGFD/
+      name: mGFD on PyPI
+
+extra_css:
+  - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+
+plugins:
+  - search
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            docstring_section_style: list
+            show_root_heading: true
+            show_root_full_path: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+            merge_init_into_class: true
+            show_source: true
+            heading_level: 2
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: getting-started/installation.md
+      - Quickstart (Lake Pátzcuaro): getting-started/quickstart.md
+      - Runnable Examples: examples/index.md
+  - User Guide:
+      - Mathematical Model: guide/mathematical-model.md
+      - Point Cloud Generation: guide/cloud-generation.md
+      - Solvers, AMG, and GPU: guide/solvers-and-gpu.md
+      - Multi-Format I/O and Visualization: guide/io-and-visualization.md
+  - API Reference:
+      - Overview: api/index.md
+      - Object-Oriented API (mGFD.oop): api/oop.md
+      - Solvers and NativeAMG (mGFD.solvers): api/solvers.md
+      - Spatial Operators and Adaptivity (mGFD.spatial): api/spatial.md
+      - Cloud Generator (mGFD.cloud_generator): api/cloud-generator.md
+      - I/O, Visualization, and Utilities: api/io-viz-utils.md
+  - Benchmarks: benchmarks.md
+  - Contributing & Citation: contributing.md

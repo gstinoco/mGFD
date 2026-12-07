@@ -1,0 +1,99 @@
+---
+title: Home
+hide:
+  - navigation
+  - toc
+---
+
+<div class="mgfd-hero" markdown>
+
+<img src="logo/logo-light.svg" alt="mGFD logo" class="mgfd-wordmark logo-light-only">
+<img src="logo/logo-dark.svg" alt="mGFD logo" class="mgfd-wordmark logo-dark-only">
+
+<p class="mgfd-hero-lead">
+Python library for 2D unstructured point cloud generation and partial differential equation solving on irregular domains with interior islands using Meshless Generalized Finite Differences.
+</p>
+
+<div class="mgfd-badges">
+  <a href="https://pypi.org/project/mGFD/"><img src="https://img.shields.io/pypi/v/mGFD?color=0284C7&style=flat-square" alt="PyPI"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.10+-0F172A?style=flat-square" alt="Python 3.10+"></a>
+  <a href="https://github.com/gstinoco/mGFD/actions/workflows/python-tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/gstinoco/mGFD/python-tests.yml?style=flat-square&label=CI%20Tests" alt="CI Tests"></a>
+  <a href="https://doi.org/10.5281/zenodo.15658571"><img src="https://img.shields.io/badge/Software%20DOI-10.5281%2Fzenodo.15658571-007ec6?style=flat-square" alt="Software DOI"></a>
+  <a href="https://doi.org/10.5281/zenodo.24913186"><img src="https://img.shields.io/badge/Dataset%20DOI-10.5281%2Fzenodo.24913186-2E8B57?style=flat-square" alt="Dataset DOI"></a>
+  <a href="https://github.com/gstinoco/mGFD-research"><img src="https://img.shields.io/badge/Research-mGFD--research-6D28D9?style=flat-square" alt="Research Lab"></a>
+</div>
+
+[Get Started](getting-started/installation.md){ .md-button .md-button--primary }
+[Lake Pátzcuaro Quickstart](getting-started/quickstart.md){ .md-button }
+[API Reference](api/index.md){ .md-button }
+
+</div>
+
+## Core capabilities
+
+`mGFD` solves stationary elliptic, transient parabolic, and transient hyperbolic PDEs directly on unstructured point clouds without polygonal meshing.
+
+- **Fourth-order spatial accuracy and radial kernels:** `spatial_order=4` builds 14-monomial Taylor stencils with a spectral Lebesgue cascade ($O(h^4) \to O(h^3) \to O(h^2)$) and six radial weight kernels (`wendland_c4`, `wendland_c2`, splines, inverse distance, and unweighted). Direct 14- and 15-term fourth-order operators (such as the Biharmonic operator $\nabla^4 u + \sigma u$) assemble without auxiliary variables.
+- **Dirichlet, Neumann, and mixed boundaries:** PCA outward unit normal estimation (`estimate_normals`), zero-sum directional flux stencils, automatic pure-Neumann gauge pinning, and spatial boundary selectors (`where=...`).
+- **Meshless $h$-adaptivity:** `Solver.solve_adaptive()` pairs gradient, curvature, hierarchical residual, and combined error indicators with Dörfler bulk marking and interior-certified node insertion around non-convex shorelines and islands.
+- **CPU and CUDA `NativeAMG` scalability:** direct `spsolve` alongside preconditioned Krylov (`cg`, `bicgstab`, `gmres`) and zero-dependency Aggregation AMG (`NativeAMG`) on Numba CPU and CUDA VRAM, plus an optional `PyAMG` bridge and matrix-free `compute_K_matvec`.
+- **Multi-format I/O and boundary-aware triangulation:** unified ingestion and export across `.csv`, `.npy`/`.npz`, VTK/PLY/STL/OBJ, GeoJSON, Parquet, and NetCDF, paired with island-preserving Delaunay triangulation for Matplotlib and ParaView `.vtp`/`.pvd`.
+
+## Quick install
+
+```bash
+pip install mGFD
+```
+
+Optional extras cover `PyAMG` (`pip install "mGFD[amg]"`), tabular and scientific file formats (`pip install "mGFD[io]"`), and CUDA acceleration via a toolkit-matched `cupy` wheel. See [Installation](getting-started/installation.md) for platform instructions.
+
+## Minimal example
+
+```python
+import numpy as np
+from mGFD.oop import Cloud, Dirichlet, Domain, PDE, Solver
+
+cloud = Cloud.from_file("cloud.csv")
+domain = Domain(
+    cloud,
+    Dirichlet(lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)),
+)
+pde = PDE(
+    operator=[0, 0, 2, 0, 2, 0],
+    order=0,
+    source=lambda x, y: -2.0 * (np.pi**2) * np.sin(np.pi * x) * np.sin(np.pi * y),
+)
+solver = Solver(
+    domain,
+    pde,
+    spatial_order=4,
+    weight_kernel="wendland_c4",
+    linear_solver="amg",
+    preconditioner="amg",
+    backend="cpu",
+)
+result = solver.solve()
+```
+
+## Institutional support
+
+`mGFD` is developed at the Universidad Michoacana de San Nicolás de Hidalgo (UMSNH) with research and industry partners.
+
+<div class="mgfd-partners">
+  <div class="mgfd-partner-card">
+    <img src="partners/umsnh.webp" alt="UMSNH">
+    <p>Universidad Michoacana de San Nicolás de Hidalgo</p>
+  </div>
+  <div class="mgfd-partner-card">
+    <img src="partners/secihti.webp" alt="SECIHTI">
+    <p>SECIHTI</p>
+  </div>
+  <div class="mgfd-partner-card">
+    <img src="partners/cimne.webp" alt="Aula CIMNE-Morelia">
+    <p>Aula CIMNE-Morelia</p>
+  </div>
+  <div class="mgfd-partner-card">
+    <img src="partners/siiia.webp" alt="SIIIA-MATH">
+    <p>SIIIA-MATH</p>
+  </div>
+</div>

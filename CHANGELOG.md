@@ -5,6 +5,16 @@ All notable changes to the `mGFD` core Python library are documented in this fil
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Official documentation portal (`mkdocs.yml`, `docs/`, `.github/workflows/docs.yml`):
+  - Configured Material for MkDocs with automatic light/dark switching tied to the `mGFD` SVG brand kit, MathJax equation rendering, and automated NumPy-docstring API extraction via `mkdocstrings[python]` across all public subpackages (`mGFD.oop`, `mGFD.solvers`, `mGFD.spatial`, `mGFD.cloud_generator`, `mGFD.io`, `mGFD.viz`, `mGFD.utils`, `mGFD.temporal`, `mGFD.exceptions`).
+  - Added optional `[docs]` dependency extra in `pyproject.toml` and automated GitHub Pages deployment on pushes to `main` with strict link and build validation (`mkdocs build --strict`) on pull requests.
+- Multi-OS CI/CD and Trusted Publishing workflows (`.github/workflows/python-tests.yml`, `.github/workflows/publish-pypi.yml`):
+  - Expanded CI testing to Linux (Python 3.10 to 3.13), Windows (Python 3.11 and 3.13), and macOS (Python 3.11 and 3.13) with headless Matplotlib/PyVista env guards, `pytest-cov` coverage reports, and automated `python -m build` + `twine check --strict` validation.
+  - Added an OIDC Trusted Publishing workflow (`publish-pypi.yml`) triggered automatically on published GitHub Releases.
+
 ## [0.13.0] - 2026-12-06
 
 ### Added
