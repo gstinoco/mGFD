@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="512" height="512">
+  <g id="mgfd-emblem">
+    <path d="M 126.571 26.029 A 94.200 94.200 0 0 1 204.666 161.295" fill="none" stroke="#0F172A" stroke-width="11.600" stroke-linecap="butt"/>
+    <path d="M 198.095 172.676 A 94.200 94.200 0 0 1 41.905 172.676" fill="none" stroke="#0F172A" stroke-width="11.600" stroke-linecap="butt"/>
+    <path d="M 35.334 161.295 A 94.200 94.200 0 0 1 113.429 26.029" fill="none" stroke="#0F172A" stroke-width="11.600" stroke-linecap="butt"/>
+    <line x1="120.000" y1="120.000" x2="74.392" y2="74.392" stroke="#0F172A" stroke-width="8.400" stroke-linecap="round"/>
+    <line x1="120.000" y1="120.000" x2="165.608" y2="74.392" stroke="#0F172A" stroke-width="8.400" stroke-linecap="round"/>
+    <line x1="120.000" y1="120.000" x2="184.500" y2="120.000" stroke="#0F172A" stroke-width="8.400" stroke-linecap="round"/>
+    <line x1="120.000" y1="120.000" x2="120.000" y2="184.500" stroke="#0F172A" stroke-width="8.400" stroke-linecap="round"/>
+    <line x1="120.000" y1="120.000" x2="74.392" y2="165.608" stroke="#0F172A" stroke-width="8.400" stroke-linecap="round"/>
+    <circle cx="74.392" cy="74.392" r="15.000" fill="#0284C7"/>
+    <circle cx="165.608" cy="74.392" r="15.000" fill="#0F172A"/>
+    <circle cx="184.500" cy="120.000" r="15.000" fill="#0284C7"/>
+    <circle cx="120.000" cy="184.500" r="15.000" fill="#0284C7"/>
+    <circle cx="74.392" cy="165.608" r="15.000" fill="#0F172A"/>
+    <circle cx="120.000" cy="120.000" r="18.200" fill="#DC2626"/>
+  </g>
+</svg>

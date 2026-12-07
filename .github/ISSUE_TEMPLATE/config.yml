@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Reproducible research laboratory and lake datasets
+    url: https://github.com/gstinoco/mGFD-research
+    about: Methodology, 20-lake contours, benchmark scripts, and study results for published mGFD papers.
+  - name: PyPI package releases
+    url: https://pypi.org/project/mGFD/
+    about: Stable releases and installation metadata on PyPI.

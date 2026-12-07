@@ -1,0 +1,227 @@
+"""
+TimeDerivative1 - CUDA Backend for First-order Transient PDEs
+
+Overview:
+    CUDA implementation for solving parabolic PDEs (like the Heat equation) via pre-factorized direct cuSOLVER sparse solvers.
+
+Public API:
+    solve_cuda                  Core CUDA execution routine for the parabolic solver.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
+        Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
+        Aula CIMNE-Morelia. México.
+        SIIIA-MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres, 
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    May, 2024.
+Last Modification:
+    August, 2026.
+"""
+
+## Library importation.
+import logging                                                                                                                          # Standard logging module.
+import numpy as np                                                                                                                      # Core numerical operations.
+
+from scipy.sparse import diags, eye                                                                                                     # SciPy sparse matrices.
+from typing import Any, Callable, Dict, Optional, Tuple, List, Union                                                                    # Type hinting.
+
+import mGFD.spatial.gammas as Gammas                                                                                                    # Gammas calculation and sparse matrix builder.
+from mGFD.solvers._backends._common import (                                                                                            # Shared transient evaluation helpers.
+    classify_nodes,                                                                                                                     # Interior/Dirichlet/Neumann masks.
+    enforce_explicit_neumann,                                                                                                           # Explicit Neumann row update.
+    evaluate_dirichlet_history,                                                                                                         # Space-time Dirichlet boundary evaluation.
+    evaluate_initial_condition,                                                                                                         # Initial state evaluation.
+    evaluate_neumann_history,                                                                                                           # Space-time Neumann flux evaluation.
+    evaluate_source_history,                                                                                                            # Space-time source forcing evaluation.
+)                                                                                                                                       # End shared backend imports.
+from mGFD.solvers.linear_solvers import LinearSystemSolver, _parse_linear_solver, _parse_preconditioner                                 # Iterative Krylov & AMG solvers.
+
+logger = logging.getLogger(__name__)                                                                                                    # Module level logger.
+
+def solve_cuda(p: np.ndarray,                                                                                                           # Function definition.
+               f: Optional[Union[Callable, np.ndarray, float, int]],                                                                    # Execute statement.
+               t: int,                                                                                                                  # Execute statement.
+               coef: List[float],                                                                                                       # Execute statement.
+               operator: np.ndarray,                                                                                                    # Execute statement.
+               upwind: bool,                                                                                                            # Execute statement.
+               vec: Optional[np.ndarray],                                                                                               # Execute statement.
+               nvec: int,                                                                                                               # Execute statement.
+               implicit: bool,                                                                                                          # Execute statement.
+               lam: float,                                                                                                              # Execute statement.
+               verbose: bool = True,                                                                                                    # Assign verbose: bool.
+               ic: Optional[Union[Callable, np.ndarray, float, int]] = None,                                                            # Assign ic: Optional[Union[Callable, np.ndarray, float, int]].
+               bc: Optional[Union[Callable, np.ndarray, float, int]] = None,                                                            # Assign bc: Optional[Union[Callable, np.ndarray, float, int]].
+               source: Optional[Union[Callable, np.ndarray, float, int]] = None,                                                        # Assign source: Optional[Union[Callable, np.ndarray, float, int]].
+               t_span: Tuple[float, float] = (0.0, 1.0),                                                                                # Assign t_span: Tuple[float, float].
+               bc_types: Optional[np.ndarray] = None,                                                                                   # Boundary condition classification.
+               normals: Optional[np.ndarray] = None,                                                                                    # Unit outward normal vectors.
+               neumann_val: Optional[Union[Callable, np.ndarray, float, int]] = None,                                                   # Neumann boundary flux values.
+               weight_kernel: str = "unweighted",                                                                                       # Radial weight kernel name.
+               spatial_order: int = 2,                                                                                                  # Spatial Taylor reconstruction order (2 or 4).
+               linear_solver: str = "spsolve",                                                                                          # Linear solver ('spsolve', 'cg', 'bicgstab', 'gmres', 'amg').
+               preconditioner: Optional[str] = None,                                                                                    # Preconditioner ('none', 'jacobi', 'ilu', 'amg').
+               tol: float = 1e-10,                                                                                                      # Relative residual tolerance for iterative solvers.
+               max_iter: Optional[int] = None,                                                                                          # Maximum iterations per step for Krylov/AMG solvers.
+               amg_backend: str = "auto",                                                                                               # AMG backend ('auto', 'pyamg', 'native').
+               stats: Optional[Dict[str, Any]] = None) -> Tuple[np.ndarray, np.ndarray, bool]:                                          # Optional mutable dict for solver diagnostics.
+    """
+    solve_cuda
+    GPU backend for TimeDerivative1 solver (CuPy BiCGSTAB, preconditioned Krylov, or VRAM AMG).
+
+    Input:
+        p               m x 3           ndarray         Point cloud coordinate array [x, y, flag].
+        f               1 or m          Union           Source term function or vector.
+        t               1               int             Number of discrete time steps.
+        coef            2               List[float]     Time integration weights [theta, 1 - theta].
+        operator        6 x 1           ndarray         Differential operator coefficients.
+        upwind          1               bool            Enable direction-dependent upwind stencils.
+        vec             m x nvec        Optional        Pre-computed neighbor indices.
+        nvec            1               int             Maximum number of neighbors per node.
+        implicit        1               bool            Use implicit time-stepping scheme.
+        lam             1               float           Relaxation or CFL parameter.
+        verbose         1               bool            Enable detailed runtime logging.
+        ic              1 or m          Optional        Initial condition values.
+        bc              1 or m          Optional        Boundary condition Dirichlet values.
+        source          1 or m          Optional        Time-dependent external source term.
+        t_span          2               Tuple[float]    Temporal interval (t_0, t_end).
+        bc_types        m               Optional        Boundary node classification flags.
+        normals         m x 2           Optional        Unit outward boundary normals.
+        neumann_val     1 or m          Optional        Neumann boundary condition values.
+        weight_kernel   1               str             Radial weight kernel for GFD stencils (default: 'unweighted').
+        spatial_order   1               int             Spatial Taylor reconstruction order (2 or 4, default: 2).
+        linear_solver   1               str             Linear solver ('spsolve', 'cg', 'bicgstab', 'gmres', 'amg').
+        preconditioner  1               Optional[str]   Preconditioner ('none', 'jacobi', 'ilu', 'amg').
+        tol             1               float           Iterative solver relative tolerance (default: 1e-10).
+        max_iter        1               Optional[int]   Maximum Krylov/AMG iterations per step (default: auto).
+        amg_backend     1               str             AMG backend ('auto', 'pyamg', 'native').
+        stats           1               Optional[dict]  Optional output dict populated with iteration telemetry.
+
+    Output:
+        u               m x (t + 1)     ndarray         Transient solution history across all time steps.
+        p               m x 3           ndarray         Point cloud coordinate array.
+        flag            1               bool            Execution success and convergence flag.
+    """
+
+    try:                                                                                                                                # Attempt CuPy import.
+        import cupy as cp                                                                                                               # CuPy GPU array operations.
+        from cupyx.scipy.sparse import csr_matrix as cp_csr_matrix, csc_matrix as cp_csc_matrix                                         # CuPy sparse matrices.
+        from cupyx.scipy.sparse.linalg import factorized as cp_factorized                                                               # CuPy direct sparse factorized solver.
+    except ImportError:                                                                                                                 # Catch missing CuPy.
+        raise ImportError("CuPy is not installed. Please install it with 'pip install mGFD[gpu]'.")                                     # Friendly error message.
+
+    m      = p.shape[0]                                                                                                                 # Total number of nodes.
+    if verbose: logger.info(f"Solving Transient problem ({t} steps) for {m} nodes on CUDA...")                                          # Evaluate condition.
+        
+    T      = np.linspace(t_span[0], t_span[1], t)                                                                                       # Physical time discretization array across t_span.
+    dt     = T[1] - T[0]                                                                                                                # Time step size.
+    u_ap   = np.zeros([m, t])                                                                                                           # Numerical approximation matrix.
+    _, _, has_neumann, is_diri, is_neu, is_inner = classify_nodes(p, bc_types)                                                          # Classify interior/Dirichlet/Neumann nodes.
+
+    neu_idx = np.where(is_neu)[0]                                                                                                       # Integer index array for Neumann nodes.
+
+    ic_use = f if ic is None else ic                                                                                                    # Initial condition fallback to f.
+    bc_use = f if bc is None else bc                                                                                                    # Boundary condition fallback to f.
+
+    # 1. Evaluate initial condition, boundary histories, and source forcing
+    u_ap[:, 0] = evaluate_initial_condition(p, T[0], coef, ic_use)                                                                      # Evaluate initial state u(x, y, t_0).
+    evaluate_dirichlet_history(p, T, coef, is_diri, bc_use, u_ap)                                                                       # Populate Dirichlet values for t > t_0.
+    g_N_mat    = evaluate_neumann_history(p, T, coef, is_neu, has_neumann, neumann_val, normals)                                        # Evaluate Neumann flux history.
+    F_mat      = evaluate_source_history(p, T, coef, source)                                                                            # Evaluate space-time forcing term.
+    
+    L              = operator.flatten()                                                                                                 # Flatten operator coefficients (5 or 6 elements).
+    K_spatial, vec = Gammas.assemble_operator_matrix(                                                                                   # Build operator (split upwind when mixed).
+        p, L, nvec, vec=vec, upwind=upwind, vel_sign=-1.0, bc_types=bc_types, normals=normals,                                          # Transient velocity sign -1, BCs, normals.
+        weight_kernel=weight_kernel, spatial_order=spatial_order,                                                                       # Forward weight kernel and spatial order.
+    )                                                                                                                                   # Assemble sparse spatial operator.
+    K              = dt * K_spatial                                                                                                     # Scale by time step.
+    
+    u_ap_gpu     = cp.asarray(u_ap)                                                                                                     # Transfer solution matrix to VRAM.
+    F_mat_gpu    = cp.asarray(F_mat) if F_mat is not None else None                                                                     # Transfer source matrix to VRAM.
+    diri_idx_gpu = cp.where(cp.asarray(is_diri))[0]                                                                                     # Integer index array for Dirichlet nodes on GPU.
+    neu_idx_gpu  = cp.where(cp.asarray(is_neu))[0] if has_neumann else None                                                             # Integer index array for Neumann nodes on GPU.
+    inne_idx_gpu = cp.where(cp.asarray(is_inner))[0]                                                                                    # Integer index array for interior nodes on GPU.
+    
+    all_converged = True                                                                                                                # Track global convergence across time steps.
+    total_iters   = 0                                                                                                                   # Cumulative iteration counter.
+
+    if not implicit:                                                                                                                    # Explicit Time Integration.
+        K2_gpu = cp_csr_matrix(eye(m) + K)                                                                                              # Transfer LHS explicit matrix to GPU.
+        for k in range(1, t):                                                                                                           # Loop over all time steps.
+            un = K2_gpu.dot(u_ap_gpu[:, k-1])                                                                                           # Explicit matrix-vector multiplication in VRAM.
+            if F_mat_gpu is not None:                                                                                                   # Evaluate condition.
+                un[inne_idx_gpu] += dt * F_mat_gpu[inne_idx_gpu, k-1]                                                                   # Inject GPU source term F^(k-1).
+            u_ap_gpu[inne_idx_gpu, k] = un[inne_idx_gpu]                                                                                # Update interior nodes on GPU.
+            if neu_idx_gpu is not None and len(neu_idx_gpu) > 0:                                                                        # If Neumann nodes present in explicit scheme.
+                u_curr = cp.asnumpy(u_ap_gpu[:, k])                                                                                     # Copy current state to host.
+                enforce_explicit_neumann(u_curr, K_spatial.tocsr(), neu_idx, g_N_mat[:, k])                                             # Solve explicit Neumann boundary rows.
+                u_ap_gpu[:, k] = cp.asarray(u_curr)                                                                                     # Transfer updated values back to VRAM.
+    else:                                                                                                                               # Implicit GPU Iterative / AMG Solver with Warm Start.
+        from cupyx.scipy.sparse.linalg import bicgstab as cp_bicgstab                                                                   # GPU iterative BiCGSTAB solver.
+
+        Id_inner = diags(is_inner.astype(float))                                                                                        # Diagonal mask for inner nodes.
+        Id_diri  = diags(is_diri.astype(float))                                                                                         # Diagonal mask for Dirichlet nodes.
+        Id_neu   = diags(is_neu.astype(float))                                                                                          # Diagonal mask for Neumann nodes.
+        
+        A        = Id_inner @ (eye(m) - lam * K) + Id_diri + Id_neu @ K_spatial                                                         # LHS Matrix.
+        B_gpu    = cp_csr_matrix(Id_inner @ (eye(m) + (1 - lam) * K))                                                                   # Transfer RHS matrix to GPU CSR.
+
+        solver_name = _parse_linear_solver(linear_solver)                                                                               # Normalize linear solver identifier.
+        precond_val = _parse_preconditioner(preconditioner)                                                                             # Normalize preconditioner identifier.
+        use_legacy  = (solver_name == "spsolve" and precond_val == "none")                                                              # Default unpreconditioned GPU BiCGSTAB path.
+
+        if use_legacy:                                                                                                                  # Legacy fast GPU BiCGSTAB setup.
+            A_gpu                                    = cp_csr_matrix(A)                                                                 # Transfer LHS matrix to GPU CSR.
+            lin_solver: Optional[LinearSystemSolver] = None                                                                             # Legacy path active.
+        else:                                                                                                                           # Preconditioned Krylov / VRAM AMG path.
+            A_gpu      = None                                                                                                           # Managed internally by LinearSystemSolver.
+            eff_method = "bicgstab" if solver_name == "spsolve" else solver_name                                                        # Use BiCGSTAB when only preconditioner set.
+            lin_solver = LinearSystemSolver(                                                                                            # Build GPU preconditioner / AMG ONCE in VRAM.
+                A, method=eff_method, preconditioner=precond_val, device="cuda",                                                        # Pass LHS matrix, method, preconditioner.
+                tol=tol, max_iter=max_iter, amg_backend=amg_backend, verbose=verbose,                                                   # Pass tolerances and AMG backend.
+            )                                                                                                                           # VRAM-resident reusable solver.
+        
+        g_N_gpu  = cp.asarray(g_N_mat) if has_neumann else None                                                                         # Transfer Neumann flux matrix to GPU.
+        x_iter   = cp.copy(u_ap_gpu[:, 0])                                                                                              # Initialize warm start solution vector.
+            
+        for k in range(1, t):                                                                                                           # Loop over all time steps in VRAM.
+            RHS                      = B_gpu.dot(u_ap_gpu[:, k-1])                                                                      # RHS product in VRAM.
+            if F_mat_gpu is not None:                                                                                                   # Evaluate condition.
+                RHS[inne_idx_gpu]   += dt * (lam * F_mat_gpu[inne_idx_gpu, k] + (1 - lam) * F_mat_gpu[inne_idx_gpu, k-1])               # Inject theta-weighted GPU source term.
+            if len(diri_idx_gpu) > 0:                                                                                                   # If Dirichlet nodes present.
+                RHS[diri_idx_gpu]    = u_ap_gpu[diri_idx_gpu, k]                                                                        # Inject Dirichlet boundary condition.
+            if g_N_gpu is not None and neu_idx_gpu is not None and len(neu_idx_gpu) > 0:                                                # If Neumann nodes present.
+                RHS[neu_idx_gpu]     = g_N_gpu[neu_idx_gpu, k]                                                                          # Inject Neumann flux condition.
+            if use_legacy:                                                                                                              # Legacy unpreconditioned GPU BiCGSTAB.
+                x_iter, info = cp_bicgstab(A_gpu, RHS, x0=x_iter, rtol=tol, atol=tol, maxiter=50 if max_iter is None else max_iter)     # GPU BiCGSTAB iterative solve with warm start.
+                all_converged = all_converged and (int(info) == 0)                                                                      # Track convergence.
+            else:                                                                                                                       # VRAM-resident preconditioned Krylov / AMG.
+                assert lin_solver is not None                                                                                           # Guaranteed by else branch.
+                x_iter, step_ok, n_it = lin_solver.solve(RHS, x0=x_iter)                                                                # Solve in VRAM with warm start.
+                all_converged         = all_converged and step_ok                                                                       # Track convergence.
+                total_iters          += n_it                                                                                            # Accumulate iterations.
+            u_ap_gpu[:, k]           = x_iter                                                                                           # Direct update across all nodes.
+
+    if stats is not None:                                                                                                               # Record solver telemetry when requested.
+        stats["iterations"] = int(total_iters)                                                                                          # Store cumulative iteration count.
+            
+    u_ap = u_ap_gpu.get()                                                                                                               # Pull final result array to CPU RAM.
+    cp.get_default_memory_pool().free_all_blocks()                                                                                      # Free CuPy VRAM blocks to prevent pool fragmentation across dataset sweeps.
+    
+    if verbose: logger.info("\tCUDA Solver finished successfully.")                                                                     # Evaluate condition.
+    
+    return u_ap, vec, all_converged                                                                                                     # Return output values.

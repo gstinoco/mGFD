@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>mGFD - Galería de identidad visual</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-muted: #F1F5F9;
+      --ink: #0F172A;
+      --ink-secondary: #475569;
+      --border: #E2E8F0;
+      --accent: #0284C7;
+      --accent-hover: #0369A1;
+      --focal: #DC2626;
+      --ring-focus: #0284C7;
+      --radius: 12px;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0D1117;
+      --surface: #161B22;
+      --surface-muted: #1E293B;
+      --ink: #F8FAFC;
+      --ink-secondary: #94A3B8;
+      --border: #30363D;
+      --accent: #38BDF8;
+      --accent-hover: #7DD3FC;
+      --focal: #FB7185;
+      --ring-focus: #38BDF8;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background-color: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--ring-focus);
+      outline-offset: 2px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background-color: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-bar img {
+      width: 32px;
+      height: 32px;
+      display: block;
+    }
+
+    .brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0;
+    }
+
+    .version-pill {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background-color: var(--surface-muted);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      text-decoration: none;
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+    }
+
+    .btn:hover {
+      background-color: var(--surface-muted);
+      border-color: var(--accent);
+    }
+
+    .btn.active {
+      background-color: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+    }
+
+    html[data-theme="dark"] .btn.active {
+      color: #0D1117;
+    }
+
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 36px 24px 72px;
+    }
+
+    .intro {
+      max-width: 780px;
+      margin-bottom: 36px;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      font-size: clamp(26px, 4vw, 38px);
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+      margin: 0 0 12px;
+    }
+
+    .lead {
+      font-size: 16px;
+      color: var(--ink-secondary);
+      margin: 0;
+    }
+
+    section {
+      margin-top: 48px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+
+    h2 {
+      font-size: 20px;
+      letter-spacing: -0.02em;
+      margin: 0;
+    }
+
+    .section-note {
+      font-size: 13px;
+      color: var(--ink-secondary);
+      margin: 0;
+    }
+
+    /* Interactive Stage */
+    .stage-card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .stage-controls {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .control-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    .slider-wrap input[type="range"] {
+      width: 140px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .mono-val {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      min-width: 52px;
+      color: var(--ink);
+    }
+
+    .stage-canvas {
+      min-height: 320px;
+      padding: 48px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 220ms ease;
+      position: relative;
+      overflow-x: auto;
+    }
+
+    .clearspace-box {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      transition: padding 180ms ease;
+    }
+
+    .clearspace-box.show-grid {
+      padding: 40px;
+      border: 1px dashed #0EA5E9;
+      background-image:
+        linear-gradient(to right, rgba(14, 165, 233, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(14, 165, 233, 0.14) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .clearspace-tag {
+      display: none;
+      position: absolute;
+      top: 8px;
+      left: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #0284C7;
+      background-color: rgba(255, 255, 255, 0.9);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .clearspace-box.show-grid .clearspace-tag {
+      display: inline-block;
+    }
+
+    .stage-meta {
+      padding: 12px 20px;
+      border-top: 1px solid var(--border);
+      background-color: var(--surface-muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    .stage-meta code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    /* Asset Grid */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .asset-card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .asset-preview {
+      padding: 36px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 170px;
+    }
+
+    .asset-preview.stacked {
+      min-height: 250px;
+    }
+
+    .asset-preview.icon-box {
+      min-height: 140px;
+      padding: 24px;
+    }
+
+    .bg-white { background-color: #FFFFFF; }
+    .bg-paper { background-color: #F8FAFC; }
+    .bg-github { background-color: #0D1117; }
+    .bg-navy { background-color: #0F172A; }
+
+    .asset-preview img {
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .asset-footer {
+      padding: 14px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .asset-name {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      margin: 0;
+    }
+
+    .asset-desc {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin: 2px 0 0;
+    }
+
+    .link-sm {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .link-sm:hover {
+      text-decoration: underline;
+    }
+
+    /* Favicon stress strip */
+    .favicon-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .favicon-panel {
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      padding: 24px;
+    }
+
+    .favicon-panel.dark-panel {
+      background-color: #0D1117;
+      border-color: #30363D;
+      color: #F8FAFC;
+    }
+
+    .favicon-panel.light-panel {
+      background-color: #FFFFFF;
+      color: #0F172A;
+    }
+
+    .favicon-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-top: 20px;
+    }
+
+    .size-sample {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .size-sample span {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      opacity: 0.72;
+    }
+
+    .browser-tab-sim {
+      margin-top: 24px;
+      padding: 10px 14px;
+      border-radius: 10px 10px 0 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .light-panel .browser-tab-sim {
+      background-color: #F1F5F9;
+      border: 1px solid #E2E8F0;
+      color: #0F172A;
+    }
+
+    .dark-panel .browser-tab-sim {
+      background-color: #161B22;
+      border: 1px solid #30363D;
+      color: #F8FAFC;
+    }
+
+    /* Palette swatches */
+    .swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 14px;
+    }
+
+    .swatch {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      cursor: pointer;
+      text-align: left;
+      padding: 0;
+      font-family: inherit;
+      color: inherit;
+      transition: transform 160ms ease, border-color 160ms ease;
+    }
+
+    .swatch:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
+    }
+
+    .swatch-color {
+      height: 76px;
+      width: 100%;
+    }
+
+    .swatch-body {
+      padding: 12px 14px;
+    }
+
+    .swatch-hex {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .swatch-role {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-top: 4px;
+    }
+
+    .specs-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .spec-box {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+    }
+
+    .spec-box h3 {
+      font-size: 15px;
+      margin: 0 0 12px;
+    }
+
+    .spec-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    .spec-list li {
+      margin-bottom: 6px;
+    }
+
+    .spec-list code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background-color: #0F172A;
+      color: #F8FAFC;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+    }
+
+    .toast.visible {
+      opacity: 1;
+    }
+
+    @media (max-width: 960px) {
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2, .favicon-grid, .specs-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-bar">
+        <img id="nav-icon" src="icon.svg" alt="Isotipo mGFD">
+        <p class="brand-title">mGFD / Identidad visual</p>
+        <span class="version-pill">v0.13.0</span>
+      </div>
+      <div class="nav-actions">
+        <button type="button" class="btn" id="theme-toggle" aria-label="Cambiar tema de la página">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <span id="theme-label">Modo oscuro</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="intro">
+      <p class="eyebrow">Sistema vectorial de marca</p>
+      <h1>Esténcil radial geométrico de mGFD</h1>
+      <p class="lead">
+        Paquete vectorial construido con geometría exacta (tres arcos de soporte compacto de 112°, cinco nodos asimétricos y punto focal central) y tipografía Inter Display trazada a curvas. Todos los archivos operan sin dependencias de fuentes y mantienen lectura en monocromo y en favicons de 16 px.
+      </p>
+    </div>
+
+    <section aria-labelledby="stage-heading">
+      <div class="section-head">
+        <h2 id="stage-heading">Banco de pruebas interactivo</h2>
+        <p class="section-note">Cambia fondo, tamaño en píxeles y retícula de resguardo.</p>
+      </div>
+      <div class="stage-card">
+        <div class="stage-controls">
+          <div class="control-group" role="group" aria-label="Superficie de prueba">
+            <button type="button" class="btn active" data-surface="light">Claro #FFFFFF</button>
+            <button type="button" class="btn" data-surface="github">GitHub #0D1117</button>
+            <button type="button" class="btn" data-surface="slate">Pizarra #1E293B</button>
+            <button type="button" class="btn" data-surface="mono-dark">Monocromo negro</button>
+            <button type="button" class="btn" data-surface="mono-light">Monocromo blanco</button>
+          </div>
+          <div class="control-group">
+            <div class="slider-wrap">
+              <label for="scale-range">Ancho</label>
+              <input id="scale-range" type="range" min="120" max="760" step="10" value="560">
+              <span class="mono-val" id="scale-out">560 px</span>
+            </div>
+            <button type="button" class="btn" id="grid-toggle" aria-pressed="false">Zona de resguardo</button>
+          </div>
+        </div>
+
+        <div class="stage-canvas bg-white" id="stage-canvas">
+          <div class="clearspace-box" id="clearspace-box">
+            <span class="clearspace-tag">Resguardo mínimo = altura del isotipo</span>
+            <img id="stage-logo" src="logo-light.svg" alt="Vista previa del logotipo de mGFD" style="width: 560px; max-width: 100%; height: auto;">
+          </div>
+        </div>
+
+        <div class="stage-meta">
+          <span>Archivo activo: <code id="stage-file">logo-light.svg</code></span>
+          <span>Ancho mínimo digital recomendado: <code>120 px</code></span>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="lockups-heading">
+      <div class="section-head">
+        <h2 id="lockups-heading">Variantes horizontales y apiladas</h2>
+        <p class="section-note">Archivos SVG en <code>docs/logo/</code> y <code>research/docs/logo/</code>.</p>
+      </div>
+      <div class="grid-2">
+        <article class="asset-card">
+          <div class="asset-preview bg-white">
+            <img src="logo-light.svg" alt="Logotipo horizontal claro de mGFD" width="440">
+          </div>
+          <div class="asset-footer">
+            <div>
+              <p class="asset-name">logo-light.svg</p>
+              <p class="asset-desc">Principal sobre blanco y fondos claros (912 × 248, 13 KB)</p>
+            </div>
+            <a class="link-sm" href="logo-light.svg" target="_blank">Abrir SVG</a>
+          </div>
+        </article>
+
+        <article class="asset-card">
+          <div class="asset-preview bg-github">
+            <img src="logo-dark.svg" alt="Logotipo horizontal oscuro de mGFD" width="440">
+          </div>
+          <div class="asset-footer">
+            <div>
+              <p class="asset-name">logo-dark.svg</p>
+              <p class="asset-desc">Invertido para GitHub oscuro y diapositivas oscuras (13 KB)</p>
+            </div>
+            <a class="link-sm" href="logo-dark.svg" target="_blank">Abrir SVG</a>
+          </div>
+        </article>
+
+        <article class="asset-card">
+          <div class="asset-preview bg-paper">
+            <img src="logo-mono-dark.svg" alt="Logotipo monocromo oscuro de mGFD" width="440">
+          </div>
+          <div class="asset-footer">
+            <div>
+              <p class="asset-name">logo-mono-dark.svg</p>
+              <p class="asset-desc">Tinta única #0F172A para artículos en LaTeX e impresión (13 KB)</p>
+            </div>
+            <a class="link-sm" href="logo-mono-dark.svg" target="_blank">Abrir SVG</a>
+          </div>
+        </article>
+
+        <article class="asset-card">
+          <div class="asset-preview bg-navy">
+            <img src="logo-mono-light.svg" alt="Logotipo monocromo blanco de mGFD" width="440">
+          </div>
+          <div class="asset-footer">
+            <div>
+              <p class="asset-name">logo-mono-light.svg</p>
+              <p class="asset-desc">Tinta única #FFFFFF sobre fotografías o franjas sólidas (13 KB)</p>
+            </div>
+            <a class="link-sm" href="logo-mono-light.svg" target="_blank">Abrir SVG</a>
+          </div>
+        </article>
+
+        <article class="asset-card">
+          <div class="asset-preview stacked bg-white">
+            <img src="logo-stacked.svg" alt="Logotipo apilado claro de mGFD" width="290">
+          </div>
+          <div class="asset-footer">
+            <div>
+              <p class="asset-name">logo-stacked.svg</p>
+              <p class="asset-desc">Composición vertical para portadas y tarjetas cuadradas (680 × 438)</p>
+            </div>
+            <a class="link-sm" href="logo-stacked.svg" target="_blank">Abrir SVG</a>
+          </div>
+        </article>
+
+        <article class="asset-card">
+          <div class="asset-preview stacked bg-github">
+            <img src="logo-stacked-dark.svg" alt="Logotipo apilado oscuro de mGFD" width="290">
+          </div>
+          <div class="asset-footer">
+            <div>
+              <p class="asset-name">logo-stacked-dark.svg</p>
+              <p class="asset-desc">Composición vertical para pantallas y presentaciones oscuras</p>
+            </div>
+            <a class="link-sm" href="logo-stacked-dark.svg" target="_blank">Abrir SVG</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="icons-heading">
+      <div class="section-head">
+        <h2 id="icons-heading">Isotipos y prueba real de favicon (128 a 16 px)</h2>
+        <p class="section-note">1.6 KB por archivo SVG; respaldo raster en <code>icon.png</code> (512 × 512 px).</p>
+      </div>
+      <div class="grid-4" style="margin-bottom: 20px;">
+        <article class="asset-card">
+          <div class="asset-preview icon-box bg-white">
+            <img src="icon.svg" alt="Isotipo color claro" width="84" height="84">
+          </div>
+          <div class="asset-footer">
+            <p class="asset-name">icon.svg</p>
+            <a class="link-sm" href="icon.svg" target="_blank">SVG</a>
+          </div>
+        </article>
+        <article class="asset-card">
+          <div class="asset-preview icon-box bg-github">
+            <img src="icon-dark.svg" alt="Isotipo color oscuro" width="84" height="84">
+          </div>
+          <div class="asset-footer">
+            <p class="asset-name">icon-dark.svg</p>
+            <a class="link-sm" href="icon-dark.svg" target="_blank">SVG</a>
+          </div>
+        </article>
+        <article class="asset-card">
+          <div class="asset-preview icon-box bg-paper">
+            <img src="icon-mono-dark.svg" alt="Isotipo monocromo negro" width="84" height="84">
+          </div>
+          <div class="asset-footer">
+            <p class="asset-name">icon-mono-dark.svg</p>
+            <a class="link-sm" href="icon-mono-dark.svg" target="_blank">SVG</a>
+          </div>
+        </article>
+        <article class="asset-card">
+          <div class="asset-preview icon-box bg-navy">
+            <img src="icon-mono-light.svg" alt="Isotipo monocromo blanco" width="84" height="84">
+          </div>
+          <div class="asset-footer">
+            <p class="asset-name">icon-mono-light.svg</p>
+            <a class="link-sm" href="icon-mono-light.svg" target="_blank">SVG</a>
+          </div>
+        </article>
+      </div>
+
+      <div class="favicon-grid">
+        <div class="favicon-panel light-panel">
+          <p class="asset-name" style="color: #0F172A;">Escalado sobre fondo claro</p>
+          <div class="favicon-row">
+            <div class="size-sample"><img src="icon.svg" alt="128 px" width="128" height="128"><span>128 px</span></div>
+            <div class="size-sample"><img src="icon.svg" alt="64 px" width="64" height="64"><span>64 px</span></div>
+            <div class="size-sample"><img src="icon.svg" alt="48 px" width="48" height="48"><span>48 px</span></div>
+            <div class="size-sample"><img src="icon.svg" alt="32 px" width="32" height="32"><span>32 px</span></div>
+            <div class="size-sample"><img src="icon.svg" alt="24 px" width="24" height="24"><span>24 px</span></div>
+            <div class="size-sample"><img src="icon.svg" alt="16 px" width="16" height="16"><span>16 px</span></div>
+          </div>
+          <div class="browser-tab-sim">
+            <img src="icon.svg" alt="" width="16" height="16" aria-hidden="true">
+            <span>gstinoco/mGFD · GitHub</span>
+          </div>
+        </div>
+
+        <div class="favicon-panel dark-panel">
+          <p class="asset-name" style="color: #F8FAFC;">Escalado sobre GitHub oscuro (#0D1117)</p>
+          <div class="favicon-row">
+            <div class="size-sample"><img src="icon-dark.svg" alt="128 px oscuro" width="128" height="128"><span>128 px</span></div>
+            <div class="size-sample"><img src="icon-dark.svg" alt="64 px oscuro" width="64" height="64"><span>64 px</span></div>
+            <div class="size-sample"><img src="icon-dark.svg" alt="48 px oscuro" width="48" height="48"><span>48 px</span></div>
+            <div class="size-sample"><img src="icon-dark.svg" alt="32 px oscuro" width="32" height="32"><span>32 px</span></div>
+            <div class="size-sample"><img src="icon-dark.svg" alt="24 px oscuro" width="24" height="24"><span>24 px</span></div>
+            <div class="size-sample"><img src="icon-dark.svg" alt="16 px oscuro" width="16" height="16"><span>16 px</span></div>
+          </div>
+          <div class="browser-tab-sim">
+            <img src="icon-dark.svg" alt="" width="16" height="16" aria-hidden="true">
+            <span>gstinoco/mGFD · GitHub</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="palette-heading">
+      <div class="section-head">
+        <h2 id="palette-heading">Paleta oficial (clic para copiar HEX)</h2>
+        <p class="section-note">Contrastes verificados para WCAG AA sobre #FFFFFF y #0D1117.</p>
+      </div>
+      <div class="swatch-grid">
+        <button type="button" class="swatch" data-hex="#0F172A">
+          <div class="swatch-color" style="background-color: #0F172A;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#0F172A</span><span>17.8:1</span></div>
+            <div class="swatch-role">Marino base (claro): GFD, arcos y radios</div>
+          </div>
+        </button>
+        <button type="button" class="swatch" data-hex="#0284C7">
+          <div class="swatch-color" style="background-color: #0284C7;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#0284C7</span><span>4.5:1</span></div>
+            <div class="swatch-role">Cobalto científico (claro): letra m y vecinos</div>
+          </div>
+        </button>
+        <button type="button" class="swatch" data-hex="#DC2626">
+          <div class="swatch-color" style="background-color: #DC2626;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#DC2626</span><span>4.8:1</span></div>
+            <div class="swatch-role">Carmesí focal (claro): nodo central</div>
+          </div>
+        </button>
+        <button type="button" class="swatch" data-hex="#475569">
+          <div class="swatch-color" style="background-color: #475569;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#475569</span><span>7.6:1</span></div>
+            <div class="swatch-role">Pizarra secundaria (claro): subtítulo</div>
+          </div>
+        </button>
+        <button type="button" class="swatch" data-hex="#F8FAFC">
+          <div class="swatch-color" style="background-color: #F8FAFC; border-bottom: 1px solid #E2E8F0;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#F8FAFC</span><span>18.3:1</span></div>
+            <div class="swatch-role">Blanco frío (oscuro): GFD y trazos</div>
+          </div>
+        </button>
+        <button type="button" class="swatch" data-hex="#38BDF8">
+          <div class="swatch-color" style="background-color: #38BDF8;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#38BDF8</span><span>9.7:1</span></div>
+            <div class="swatch-role">Celeste (oscuro): letra m y vecinos</div>
+          </div>
+        </button>
+        <button type="button" class="swatch" data-hex="#FB7185">
+          <div class="swatch-color" style="background-color: #FB7185;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#FB7185</span><span>7.2:1</span></div>
+            <div class="swatch-role">Coral focal (oscuro): nodo central</div>
+          </div>
+        </button>
+        <button type="button" class="swatch" data-hex="#94A3B8">
+          <div class="swatch-color" style="background-color: #94A3B8;"></div>
+          <div class="swatch-body">
+            <div class="swatch-hex"><span>#94A3B8</span><span>6.6:1</span></div>
+            <div class="swatch-role">Gris técnico (oscuro): subtítulo</div>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <section aria-labelledby="specs-heading">
+      <div class="section-head">
+        <h2 id="specs-heading">Especificación geométrica y reglas de uso</h2>
+        <p class="section-note">Construcción paramétrica normalizada a radio exterior R = 100.</p>
+      </div>
+      <div class="specs-grid">
+        <div class="spec-box">
+          <h3>Geometría del isotipo</h3>
+          <ul class="spec-list">
+            <li>Anillo de soporte compacto: 3 arcos de <code>112°</code> con cortes radiales de <code>8°</code> centrados en <code>270°</code>, <code>30°</code> y <code>150°</code> (radio medio <code>94.2</code>, trazo <code>11.6</code>).</li>
+            <li>Estrella local sin malla: 5 nodos de radio <code>15.0</code> a distancia <code>64.5</code> en ángulos <code>-135°</code>, <code>-45°</code>, <code>0°</code>, <code>90°</code> y <code>135°</code>.</li>
+            <li>Conexiones radiales de grosor <code>8.4</code> convergentes en un núcleo focal de radio <code>18.2</code>.</li>
+            <li>Tipografía: <code>Inter Display</code> (400 en <code>m</code>, 800 en <code>GFD</code>) e <code>Inter</code> 500 en el subtítulo, todo convertido a trazados vectoriales.</li>
+          </ul>
+        </div>
+        <div class="spec-box">
+          <h3>Reglas de aplicación</h3>
+          <ul class="spec-list">
+            <li>Usa <code>&lt;picture&gt;</code> con <code>prefers-color-scheme</code> en GitHub para alternar entre <code>logo-light.svg</code> y <code>logo-dark.svg</code>.</li>
+            <li>Conserva un margen libre alrededor del logotipo igual a la altura del isotipo en encabezados y diapositivas.</li>
+            <li>No apliques sombras, degradados, rotación ni distorsión de aspecto; usa <code>logo-mono-dark.svg</code> o <code>logo-mono-light.svg</code> cuando el soporte sea de una sola tinta.</li>
+            <li>Respaldo raster disponible en <code>logo.png</code> (2000 × 544 px, fondo transparente) e <code>icon.png</code> (512 × 512 px).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const SURFACES = {
+      light: { bg: "#FFFFFF", file: "logo-light.svg" },
+      github: { bg: "#0D1117", file: "logo-dark.svg" },
+      slate: { bg: "#1E293B", file: "logo-dark.svg" },
+      "mono-dark": { bg: "#F8FAFC", file: "logo-mono-dark.svg" },
+      "mono-light": { bg: "#0F172A", file: "logo-mono-light.svg" }
+    };
+
+    const stageCanvas = document.getElementById("stage-canvas");
+    const stageLogo = document.getElementById("stage-logo");
+    const stageFile = document.getElementById("stage-file");
+    const surfaceButtons = document.querySelectorAll("[data-surface]");
+
+    surfaceButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.surface;
+        const cfg = SURFACES[key];
+        surfaceButtons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        stageCanvas.style.backgroundColor = cfg.bg;
+        stageLogo.src = cfg.file;
+        stageFile.textContent = cfg.file;
+      });
+    });
+
+    const scaleRange = document.getElementById("scale-range");
+    const scaleOut = document.getElementById("scale-out");
+    scaleRange.addEventListener("input", () => {
+      const px = scaleRange.value;
+      stageLogo.style.width = `${px}px`;
+      scaleOut.textContent = `${px} px`;
+    });
+
+    const gridToggle = document.getElementById("grid-toggle");
+    const clearspaceBox = document.getElementById("clearspace-box");
+    gridToggle.addEventListener("click", () => {
+      const active = clearspaceBox.classList.toggle("show-grid");
+      gridToggle.classList.toggle("active", active);
+      gridToggle.setAttribute("aria-pressed", String(active));
+    });
+
+    const themeToggle = document.getElementById("theme-toggle");
+    const themeLabel = document.getElementById("theme-label");
+    const navIcon = document.getElementById("nav-icon");
+    themeToggle.addEventListener("click", () => {
+      const html = document.documentElement;
+      const next = html.dataset.theme === "dark" ? "light" : "dark";
+      html.dataset.theme = next;
+      themeLabel.textContent = next === "dark" ? "Modo claro" : "Modo oscuro";
+      navIcon.src = next === "dark" ? "icon-dark.svg" : "icon.svg";
+    });
+
+    const toast = document.getElementById("toast");
+    let toastTimer = null;
+    document.querySelectorAll(".swatch").forEach((swatch) => {
+      swatch.addEventListener("click", async () => {
+        const hex = swatch.dataset.hex;
+        try {
+          await navigator.clipboard.writeText(hex);
+          toast.textContent = `Copiado: ${hex}`;
+        } catch {
+          toast.textContent = `Color: ${hex}`;
+        }
+        toast.classList.add("visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("visible"), 1800);
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Core runtime dependencies (synchronized with pyproject.toml [project.dependencies])
+# Requires Python >= 3.10
+imageio-ffmpeg
+matplotlib
+numba
+numpy
+pyvista
+scipy
+shapely
+
+# Optional: Algebraic Multigrid CPU backend (pip install mGFD[amg])
+# NativeAMG works out of the box without PyAMG.
+# pyamg>=5.0
+
+# Optional: Research benchmark suite & tabular/scientific I/O adapters (pip install mGFD[io] or mGFD[benchmark])
+# pandas
+# xarray
+# pyarrow
+# openpyxl
+# netCDF4
+
+# Optional: NVIDIA CUDA GPU acceleration (install the build matching your CUDA toolkit)
+# cupy-cuda12x
+# cupy-cuda11x
+
+# Optional: Testing and static analysis (pip install mGFD[test])
+# pytest
+# mypy
+# flake8

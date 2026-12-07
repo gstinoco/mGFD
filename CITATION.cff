@@ -1,0 +1,56 @@
+cff-version: 1.2.0
+title: "mGFD: Meshless Generalized Finite Differences"
+message: "If you use this software in academic work, please cite both the software release and the reference paper below."
+type: software
+version: "0.13.0"
+license: MIT
+repository-code: "https://github.com/gstinoco/mGFD"
+url: "https://pypi.org/project/mGFD/"
+abstract: >-
+  Python library for unstructured 2D point cloud generation and partial
+  differential equation solving on irregular domains with interior islands
+  using Meshless Generalized Finite Differences (mGFD), supporting O(h^2) and
+  O(h^4) stencils, smooth compact radial weight kernels, Dörfler h-adaptivity,
+  conservative wave symmetrization, and CPU/CUDA NativeAMG linear solvers.
+keywords:
+  - meshless methods
+  - generalized finite differences
+  - partial differential equations
+  - scientific computing
+  - algebraic multigrid
+  - point clouds
+authors:
+  - family-names: Tinoco-Guerrero
+    given-names: Gerardo
+    email: gerardo.tinoco@umich.mx
+    affiliation: Universidad Michoacana de San Nicolás de Hidalgo
+  - family-names: Domínguez-Mota
+    given-names: Francisco Javier
+    email: francisco.mota@umich.mx
+    affiliation: Universidad Michoacana de San Nicolás de Hidalgo
+  - family-names: Guzmán-Torres
+    given-names: José Alberto
+    email: jose.alberto.guzman@umich.mx
+    affiliation: Universidad Michoacana de San Nicolás de Hidalgo
+preferred-citation:
+  type: article
+  title: "mGFD: A meshless generalized finite difference method"
+  journal: "Computers & Mathematics with Applications"
+  volume: 195
+  start: 396
+  end: 418
+  year: 2025
+  publisher:
+    name: Elsevier
+  doi: "10.1016/j.camwa.2025.07.034"
+  authors:
+    - family-names: Tinoco-Guerrero
+      given-names: Gerardo
+    - family-names: Domínguez-Mota
+      given-names: Francisco Javier
+    - family-names: Guzmán-Torres
+      given-names: José Alberto
+    - family-names: Pedraza-Jiménez
+      given-names: Gabriela
+    - family-names: Tinoco-Ruiz
+      given-names: José Gerardo

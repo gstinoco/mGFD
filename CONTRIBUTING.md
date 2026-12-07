@@ -1,0 +1,44 @@
+# Contributing to mGFD
+
+We welcome bug reports, numerical improvements, documentation updates, and pull requests from the scientific computing community. All contributors and maintainers follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Scope of this repository
+
+This repository (`gstinoco/mGFD`) holds the installable Python library (`src/mGFD/`), its unit test suite (`tests/`), self-contained tutorial scripts (`examples/`), and core user documentation. Full multi-lake benchmark pipelines, convergence studies, and dataset scripts live in the companion research repository at [gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research).
+
+## Development setup
+
+`mGFD` requires Python 3.10 or newer. Fork the repository on GitHub, clone your fork locally, and install the package in editable mode with testing tools:
+
+```bash
+git clone https://github.com/<your-username>/mGFD.git
+cd mGFD
+pip install -e ".[test]"
+```
+
+Optional extras can be installed when working on specific subsystems: `pip install -e ".[test,io,amg]"` adds `pandas`, `xarray`, `pyarrow`, `openpyxl`, `netCDF4`, and `pyamg`, while GPU contributors need a CUDA-matched `cupy` build (for example, `cupy-cuda12x`).
+
+## Code conventions
+
+Consistency keeps numerical kernels readable across CPU and CUDA backends. Before opening a pull request, follow these project standards:
+
+1. Use PEP-8 naming, clean type annotations across public functions and classes, and NumPy-style docstrings.
+2. Keep trailing inline `#` comments aligned at column 136 (0-indexed) in `src/mGFD/`, `tests/`, and `examples/`.
+3. Never leave bare `print()` calls inside `src/mGFD/`; guard diagnostic console output behind `if verbose:` and propagate `verbose` down helper calls.
+4. Keep unit tests fast and self-contained; store any small geometry fixture inside `tests/fixtures/` so tests run without external datasets.
+
+## Validation before submitting
+
+Run the syntax, static type, and unit test checks locally before pushing your branch:
+
+```bash
+python3 -m py_compile $(find src/mGFD tests examples -name "*.py")
+mypy src/mGFD/ --config-file mypy.ini
+pytest tests/
+```
+
+If your pull request modifies public behavior, solver parameters, or I/O formats, add a concise entry under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) and update the corresponding section of [README.md](README.md).
+
+## Pull request workflow
+
+Create a dedicated branch from `main` (`git checkout -b fix/neumann-corner-normal` or `git checkout -b feat/robin-bc`). Keep commits focused on one logical change with descriptive Conventional Commit messages (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`). Open a pull request against `main`, fill out the PR checklist, and link any related issue.

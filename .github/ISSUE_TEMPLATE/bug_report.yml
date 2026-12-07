@@ -1,0 +1,45 @@
+name: Bug report
+description: Report an error, numerical instability, or unexpected behavior in mGFD
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. A minimal reproducible example helps us diagnose numerical and API bugs quickly.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: State clearly what happened and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproducible example
+      description: Paste a short self-contained Python snippet (and point cloud parameters or PDE setup).
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Error output or numerical metrics
+      description: Paste the full traceback or observed error values.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: mGFD version
+      placeholder: "0.13.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Python, OS, and backend
+      description: Include Python version, OS, and whether you ran on CPU or CUDA (with CuPy version).
+      placeholder: "Python 3.12, Ubuntu 24.04, CPU"
+    validations:
+      required: true

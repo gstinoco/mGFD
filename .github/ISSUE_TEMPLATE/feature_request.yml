@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a new PDE operator, boundary condition, solver option, or I/O adapter
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation and mathematical or workflow context
+      description: Describe the numerical problem, boundary condition, or engineering workflow this capability addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or behavior
+      description: Sketch how you would expect to call or configure this feature in mGFD.
+      render: python
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or references
+      description: Mention any reference paper, existing workaround, or compatibility constraints.
