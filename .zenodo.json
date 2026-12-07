@@ -1,0 +1,49 @@
+{
+  "title": "mGFD: Meshless Generalized Finite Differences",
+  "upload_type": "software",
+  "description": "Python library for 2D unstructured point cloud generation and partial differential equation solving on irregular domains with interior islands using Meshless Generalized Finite Differences (mGFD), featuring O(h^2) and O(h^4) stencils, smooth compact radial weight kernels, Dorfler h-adaptivity, conservative wave symmetrization, and CPU/CUDA NativeAMG linear solvers.",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Tinoco-Guerrero, Gerardo",
+      "affiliation": "Universidad Michoacana de San Nicolás de Hidalgo",
+      "orcid": "0000-0003-3119-770X"
+    },
+    {
+      "name": "Domínguez-Mota, Francisco Javier",
+      "affiliation": "Universidad Michoacana de San Nicolás de Hidalgo",
+      "orcid": "0000-0001-6837-172X"
+    },
+    {
+      "name": "Guzmán-Torres, José Alberto",
+      "affiliation": "Universidad Michoacana de San Nicolás de Hidalgo",
+      "orcid": "0000-0002-9309-9390"
+    }
+  ],
+  "keywords": [
+    "meshless methods",
+    "generalized finite differences",
+    "partial differential equations",
+    "scientific computing",
+    "algebraic multigrid",
+    "point clouds",
+    "Python"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.1016/j.camwa.2025.07.034",
+      "relation": "isSupplementTo",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "https://github.com/gstinoco/mGFD-research",
+      "relation": "isSupplementedBy",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://pypi.org/project/mGFD/",
+      "relation": "isIdenticalTo",
+      "scheme": "url"
+    }
+  ]
+}

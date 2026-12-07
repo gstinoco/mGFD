@@ -3,9 +3,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/logo/logo-light.svg">
-  <img src="docs/logo/logo.png" alt="mGFD logo" width="640" style="margin: 20px 0;">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/logo/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/logo/logo-light.svg">
+  <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/logo/logo.png" alt="mGFD logo" width="640" style="margin: 20px 0;">
 </picture>
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-black.svg?style=for-the-badge)](https://github.com/gstinoco/mGFD) 
@@ -147,8 +147,8 @@ Trace the outer coastline and island contours from satellite imagery and export 
       <td align="center"><b>Extracted Contours (CSV Plot)</b></td>
     </tr>
     <tr>
-      <td><img src="docs/Patzcuaro/Patzcuaro.png" alt="Lake Patzcuaro Satellite" width="350" style="border-radius: 8px;"></td>
-      <td><img src="docs/Patzcuaro/Patzcuaro_contours.png" alt="Lake Patzcuaro Contours" width="350" style="border-radius: 8px;"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Patzcuaro.png" alt="Lake Patzcuaro Satellite" width="350" style="border-radius: 8px;"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Patzcuaro_contours.png" alt="Lake Patzcuaro Contours" width="350" style="border-radius: 8px;"></td>
     </tr>
   </table>
 </div>
@@ -164,7 +164,7 @@ mgfd-cloud generate --input Patzcuaro_contours.csv --output Patzcuaro_cloud.csv 
 > Add `--preserve-boundary` to keep the exact input contour coordinates without resampling, or `--inside-regions` to populate interior islands as separate subdomains.
 
 <div align="center">
-  <img src="docs/Patzcuaro/Patzcuaro_cloud.png" alt="Lake Patzcuaro Point Cloud (1,694 nodes)" width="420" style="border-radius: 8px;">
+  <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Patzcuaro_cloud.png" alt="Lake Patzcuaro Point Cloud (1,694 nodes)" width="420" style="border-radius: 8px;">
 </div>
 
 ### Step 3: Solve in Python
@@ -225,7 +225,7 @@ df = adaptive_result.to_dataframe()
 ```
 
 <div align="center">
-  <img src="docs/Patzcuaro/Patzcuaro_h_adaptivity.png" alt="Lake Patzcuaro meshless h-adaptivity progression" width="840"><br/>
+  <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Patzcuaro_h_adaptivity.png" alt="Lake Patzcuaro meshless h-adaptivity progression" width="840"><br/>
   <sub>Four-level Dörfler meshless h-adaptivity on Lake Pátzcuaro (from 841 to 1,321 nodes) clustering points around a steep central peak while keeping all four islands intact.</sub>
 </div>
 
@@ -241,19 +241,19 @@ Calling `result.plot(save=True)` exports 3D perspective and top-view `.png` snap
       <td align="center"><b>Wave (Hyperbolic, O(h<sup>4</sup>))</b></td>
     </tr>
     <tr>
-      <td><img src="docs/Patzcuaro/Poisson_Approximation.png" alt="Patzcuaro Poisson Perspective" width="300"></td>
-      <td><img src="docs/Patzcuaro/Heat_Approximation.gif" alt="Patzcuaro Heat Perspective" width="300"></td>
-      <td><img src="docs/Patzcuaro/Wave_Approximation.gif" alt="Patzcuaro Wave Perspective" width="300"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Poisson_Approximation.png" alt="Patzcuaro Poisson Perspective" width="300"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Heat_Approximation.gif" alt="Patzcuaro Heat Perspective" width="300"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Wave_Approximation.gif" alt="Patzcuaro Wave Perspective" width="300"></td>
     </tr>
     <tr>
-      <td><img src="docs/Patzcuaro/Poisson_Approximation_top.png" alt="Patzcuaro Poisson Top View" width="300"></td>
-      <td><img src="docs/Patzcuaro/Heat_Approximation_top.gif" alt="Patzcuaro Heat Top View" width="300"></td>
-      <td><img src="docs/Patzcuaro/Wave_Approximation_top.gif" alt="Patzcuaro Wave Top View" width="300"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Poisson_Approximation_top.png" alt="Patzcuaro Poisson Top View" width="300"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Heat_Approximation_top.gif" alt="Patzcuaro Heat Top View" width="300"></td>
+      <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Wave_Approximation_top.gif" alt="Patzcuaro Wave Top View" width="300"></td>
     </tr>
   </table>
 </div>
 
-Additional standalone scripts live in `examples/`: [`01_stationary_poisson.py`](examples/01_stationary_poisson.py), [`02_transient_heat.py`](examples/02_transient_heat.py), [`03_wave_equation.py`](examples/03_wave_equation.py), [`04_high_performance_optimizers.py`](examples/04_high_performance_optimizers.py), and [`05_custom_pde_operator.py`](examples/05_custom_pde_operator.py).
+Additional standalone scripts live in `examples/`: [`01_stationary_poisson.py`](https://github.com/gstinoco/mGFD/blob/main/examples/01_stationary_poisson.py), [`02_transient_heat.py`](https://github.com/gstinoco/mGFD/blob/main/examples/02_transient_heat.py), [`03_wave_equation.py`](https://github.com/gstinoco/mGFD/blob/main/examples/03_wave_equation.py), [`04_high_performance_optimizers.py`](https://github.com/gstinoco/mGFD/blob/main/examples/04_high_performance_optimizers.py), and [`05_custom_pde_operator.py`](https://github.com/gstinoco/mGFD/blob/main/examples/05_custom_pde_operator.py).
 
 ## Python API Reference
 
@@ -629,14 +629,14 @@ Across **100 area-calibrated natural point clouds** (20 lakes $\times$ 5 refinem
 At Scale 5, `O(h^4)` with `wendland_c4` cuts median RMSE by `1.95Mx` on `Poisson` (`7.42e-11`, up to `29.32Mx` on `Malawi`), `599kx` on `Advection_Reaction_Diffusion` (`2.62e-10`), `446x` on `Heat` (`1.08e-07`), and `374x` on `Advection_Diffusion` (`1.49e-07`). On CUDA (`NVIDIA GeForce RTX 4060`), `NativeAMG` beats `CPU spsolve` on 8 of 9 PDE families at `O(h^4)` Scale 5 (up to `3.17x` on `Wave`, `2.22x` on `Advection_Reaction_Diffusion`, `1.88x` on `Wave_Neumann`, `1.87x` on `Advection_Diffusion`, and `1.64x` on `Poisson`). Focused studies reach `8.29e-11` RMSE on the coupled fourth-order Biharmonic problem (`28,450x` below `O(h^2)`), match uniform `O(h^2)` Scale 4 accuracy on Lake Pátzcuaro with `6.8x` fewer nodes via `Solver.solve_adaptive()`, and verify 100% unconditional stability of `O(h^2)` Conservative Laplacian Symmetrization on all 20 lakes and 5 scales.
 
 <div align="center">
-  <img src="docs/benchmarks/fig1_convergence_o2_vs_o4.png" alt="Spatial convergence across 20 lakes and 9 PDE families" width="840"><br/>
+  <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/benchmarks/fig1_convergence_o2_vs_o4.png" alt="Spatial convergence across 20 lakes and 9 PDE families" width="840"><br/>
   <sub>Median and IQR spatial error convergence across 20 real lakes and 9 PDE families (Scales 1 to 5, 5,490 benchmark runs).</sub>
 </div>
 
 <br/>
 
 <div align="center">
-  <img src="docs/benchmarks/fig7_cpu_vs_cuda_speedup.png" alt="Scale 5 NativeAMG speedup vs CPU spsolve" width="840"><br/>
+  <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/benchmarks/fig7_cpu_vs_cuda_speedup.png" alt="Scale 5 NativeAMG speedup vs CPU spsolve" width="840"><br/>
   <sub>Scale 5 median speedup of CPU NativeAMG and CUDA NativeAMG relative to CPU spsolve across all 20 lakes and 9 PDE families.</sub>
 </div>
 
@@ -675,19 +675,19 @@ This software and its theoretical foundation were developed at the Universidad M
   <table>
     <tr>
       <td align="center" width="25%">
-        <img src="docs/partners/umsnh.webp" alt="UMSNH" height="70"><br/>
+        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/umsnh.webp" alt="UMSNH" height="70"><br/>
         <b>Universidad Michoacana de San Nicolás de Hidalgo</b>
       </td>
       <td align="center" width="25%">
-        <img src="docs/partners/secihti.webp" alt="SECIHTI" height="70"><br/>
+        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/secihti.webp" alt="SECIHTI" height="70"><br/>
         <b>Secretaría de Ciencia, Humanidades, Tecnología e Innovación (SECIHTI)</b>
       </td>
       <td align="center" width="25%">
-        <img src="docs/partners/cimne.webp" alt="Aula CIMNE" height="70"><br/>
+        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/cimne.webp" alt="Aula CIMNE" height="70"><br/>
         <b>Aula CIMNE-Morelia</b>
       </td>
       <td align="center" width="25%">
-        <img src="docs/partners/siiia.webp" alt="SIIIA-MATH" height="70"><br/>
+        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/siiia.webp" alt="SIIIA-MATH" height="70"><br/>
         <b>SIIIA-MATH: Soluciones de Ingeniería</b>
       </td>
     </tr>
@@ -702,7 +702,7 @@ This software and its theoretical foundation were developed at the Universidad M
 ## Contributing and Citation
 
 ### Contributing
-Contributions are welcome under the [Code of Conduct](CODE_OF_CONDUCT.md). Full setup instructions, coding conventions, and pull request checks are documented in [CONTRIBUTING.md](CONTRIBUTING.md). To propose a change:
+Contributions are welcome under the [Code of Conduct](https://github.com/gstinoco/mGFD/blob/main/CODE_OF_CONDUCT.md). Full setup instructions, coding conventions, and pull request checks are documented in [CONTRIBUTING.md](https://github.com/gstinoco/mGFD/blob/main/CONTRIBUTING.md). To propose a change:
 
 1. Fork the repository and create a feature branch (`git checkout -b feat/new-capability`).
 2. Follow PEP-8 conventions (including trailing inline `#` comments aligned to column 136 and `if verbose:` console guards).
@@ -710,7 +710,7 @@ Contributions are welcome under the [Code of Conduct](CODE_OF_CONDUCT.md). Full 
 4. Open a pull request using the repository template.
 
 ### Citation
-This project is released under the MIT License. Machine-readable citation metadata is available in [CITATION.cff](CITATION.cff) (also accessible via GitHub's "Cite this repository" button). If you use `mGFD` in academic work, cite the reference paper:
+This project is released under the MIT License. Machine-readable citation metadata is available in [CITATION.cff](https://github.com/gstinoco/mGFD/blob/main/CITATION.cff) (also accessible via GitHub's "Cite this repository" button). If you use `mGFD` in academic work, cite the reference paper:
 
 ```bibtex
 @article{tinoco2025mgfd,
