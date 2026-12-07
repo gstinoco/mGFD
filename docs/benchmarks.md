@@ -13,18 +13,18 @@ Across **100 natural point clouds** (20 real-world lakes $\times$ 5 uniform refi
 
 At Scale 5, `spatial_order=4` with `wendland_c4` lowers median RMSE by **1.95Mx** on `Poisson` (`7.42e-11`, peaking at `29.32Mx` on `Malawi`), **599kx** on `Advection_Reaction_Diffusion` (`2.62e-10`), **446x** on `Heat` (`1.08e-07`), and **374x** on `Advection_Diffusion` (`1.49e-07`). On the coupled fourth-order Biharmonic BVP, `O(h^4)` reaches `8.29e-11` RMSE (`28,450x` below `O(h^2)`).
 
-<figure class="mgfd-figure">
-  <img src="benchmarks/fig1_convergence_o2_vs_o4.png" alt="Spatial convergence across 20 lakes and 9 PDE families">
-  <figcaption>Median and interquartile range spatial convergence over 20 real-world lake geometries and 9 PDE families (Scales 1 to 5, 5,490 runs).</figcaption>
+<figure class="mgfd-figure" markdown="block">
+![Spatial convergence across 20 lakes and 9 PDE families](benchmarks/fig1_convergence_o2_vs_o4.png)
+<figcaption markdown="span">Median and interquartile range spatial convergence over 20 real-world lake geometries and 9 PDE families (Scales 1 to 5, 5,490 runs).</figcaption>
 </figure>
 
 ## CPU and CUDA `NativeAMG` scaling
 
 At Scale 5 `O(h^4)`, `CUDA NativeAMG` runs faster than direct `CPU spsolve` on **8 of 9 PDE families**: up to **3.17x** on `Wave`, **2.22x** on `Advection_Reaction_Diffusion`, **1.88x** on `Wave_Neumann`, **1.87x** on `Advection_Diffusion`, and **1.64x** on `Poisson`. On strongly non-symmetric upwind `Perturbation` ($D = 10^{-5}$), `CPU BiCGSTAB + ILU` solves Scale 5 in 2 iterations (`3.08 s`).
 
-<figure class="mgfd-figure">
-  <img src="benchmarks/fig7_cpu_vs_cuda_speedup.png" alt="Scale 5 NativeAMG speedup vs CPU spsolve">
-  <figcaption>Scale 5 median speedup of CPU NativeAMG and CUDA NativeAMG relative to CPU spsolve across all 20 lakes and 9 PDE families.</figcaption>
+<figure class="mgfd-figure" markdown="block">
+![Scale 5 NativeAMG speedup vs CPU spsolve](benchmarks/fig7_cpu_vs_cuda_speedup.png)
+<figcaption markdown="span">Scale 5 median speedup of CPU NativeAMG and CUDA NativeAMG relative to CPU spsolve across all 20 lakes and 9 PDE families.</figcaption>
 </figure>
 
 ## Reproduce the experiments

@@ -64,10 +64,27 @@
   margin: 1.5rem 0;
 }
 
+.mgfd-figure-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .mgfd-figure-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .mgfd-figure img {
   border-radius: 8px;
   max-width: 100%;
   height: auto;
+}
+
+.mgfd-figure-grid img {
+  width: 100%;
 }
 
 .mgfd-figure figcaption {

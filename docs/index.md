@@ -5,10 +5,10 @@ hide:
   - toc
 ---
 
-<div class="mgfd-hero" markdown>
+<div class="mgfd-hero" markdown="block">
 
-<img src="logo/logo-light.svg" alt="mGFD logo" class="mgfd-wordmark logo-light-only">
-<img src="logo/logo-dark.svg" alt="mGFD logo" class="mgfd-wordmark logo-dark-only">
+![mGFD logo](logo/logo-light.svg){ .mgfd-wordmark .logo-light-only }
+![mGFD logo](logo/logo-dark.svg){ .mgfd-wordmark .logo-dark-only }
 
 <p class="mgfd-hero-lead">
 Python library for 2D unstructured point cloud generation and partial differential equation solving on irregular domains with interior islands using Meshless Generalized Finite Differences.
@@ -79,21 +79,25 @@ result = solver.solve()
 
 `mGFD` is developed at the Universidad Michoacana de San Nicolás de Hidalgo (UMSNH) with research and industry partners.
 
-<div class="mgfd-partners">
-  <div class="mgfd-partner-card">
-    <img src="partners/umsnh.webp" alt="UMSNH">
-    <p>Universidad Michoacana de San Nicolás de Hidalgo</p>
-  </div>
-  <div class="mgfd-partner-card">
-    <img src="partners/secihti.webp" alt="SECIHTI">
-    <p>SECIHTI</p>
-  </div>
-  <div class="mgfd-partner-card">
-    <img src="partners/cimne.webp" alt="Aula CIMNE-Morelia">
-    <p>Aula CIMNE-Morelia</p>
-  </div>
-  <div class="mgfd-partner-card">
-    <img src="partners/siiia.webp" alt="SIIIA-MATH">
-    <p>SIIIA-MATH</p>
-  </div>
+<div class="mgfd-partners" markdown="block">
+<div class="mgfd-partner-card" markdown="block">
+![UMSNH](partners/umsnh.webp)
+
+Universidad Michoacana de San Nicolás de Hidalgo
+</div>
+<div class="mgfd-partner-card" markdown="block">
+![SECIHTI](partners/secihti.webp)
+
+SECIHTI
+</div>
+<div class="mgfd-partner-card" markdown="block">
+![Aula CIMNE-Morelia](partners/cimne.webp)
+
+Aula CIMNE-Morelia
+</div>
+<div class="mgfd-partner-card" markdown="block">
+![SIIIA-MATH](partners/siiia.webp)
+
+SIIIA-MATH
+</div>
 </div>

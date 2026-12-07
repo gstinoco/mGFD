@@ -6,11 +6,13 @@ This walkthrough follows a complete meshless PDE pipeline on Lake Pátzcuaro (a 
 
 Starting from outer shoreline and island polygons (`.csv` or `.geojson`), `Cloud.generate_natural()` builds an area-calibrated Poisson-disk point cloud with Lloyd relaxation while preserving interior holes.
 
-<figure class="mgfd-figure">
-  <img src="../Patzcuaro/Patzcuaro.png" alt="Lake Patzcuaro satellite view" width="320">
-  <img src="../Patzcuaro/Patzcuaro_contours.png" alt="Lake Patzcuaro boundary contours" width="320">
-  <img src="../Patzcuaro/Patzcuaro_cloud.png" alt="Lake Patzcuaro point cloud with four islands" width="320">
-  <figcaption>Satellite silhouette, extracted boundary polygons, and natural point cloud on Lake Pátzcuaro (four interior islands preserved).</figcaption>
+<figure class="mgfd-figure" markdown="block">
+<div class="mgfd-figure-grid" markdown="span">
+![Lake Pátzcuaro satellite view](../Patzcuaro/Patzcuaro.png)
+![Lake Pátzcuaro boundary contours](../Patzcuaro/Patzcuaro_contours.png)
+![Lake Pátzcuaro point cloud with four islands](../Patzcuaro/Patzcuaro_cloud.png)
+</div>
+<figcaption markdown="span">Satellite silhouette, extracted boundary polygons, and natural point cloud on Lake Pátzcuaro (four interior islands preserved).</figcaption>
 </figure>
 
 ```python
@@ -117,11 +119,13 @@ Transient solvers accept `order=1` (parabolic Crank-Nicolson / $\theta$-method) 
     wave_res = solver.solve(t_span=(0.0, 1.0))
     ```
 
-<figure class="mgfd-figure">
-  <img src="../Patzcuaro/Poisson_Approximation.png" alt="Poisson approximation on Lake Patzcuaro" width="280">
-  <img src="../Patzcuaro/Heat_Approximation.gif" alt="Heat animation on Lake Patzcuaro" width="280">
-  <img src="../Patzcuaro/Wave_Approximation.gif" alt="Wave animation on Lake Patzcuaro" width="280">
-  <figcaption>Boundary-aware 3D visualizations on Lake Pátzcuaro (Poisson stationary field, transient Heat diffusion, and transient Wave propagation preserving all four islands).</figcaption>
+<figure class="mgfd-figure" markdown="block">
+<div class="mgfd-figure-grid" markdown="span">
+![Poisson approximation on Lake Pátzcuaro](../Patzcuaro/Poisson_Approximation.png)
+![Heat animation on Lake Pátzcuaro](../Patzcuaro/Heat_Approximation.gif)
+![Wave animation on Lake Pátzcuaro](../Patzcuaro/Wave_Approximation.gif)
+</div>
+<figcaption markdown="span">Boundary-aware 3D visualizations on Lake Pátzcuaro (Poisson stationary field, transient Heat diffusion, and transient Wave propagation preserving all four islands).</figcaption>
 </figure>
 
 ## 4. Meshless $h$-adaptivity around a sharp peak
@@ -148,9 +152,9 @@ for step in result.adaptive_history:
     print(f"Level {step['level']}: N={step['n_nodes']}")
 ```
 
-<figure class="mgfd-figure">
-  <img src="../Patzcuaro/Patzcuaro_h_adaptivity.png" alt="Meshless h-adaptivity on Lake Patzcuaro" width="760">
-  <figcaption>Dörfler $h$-adaptive refinement around an $\alpha = 80$ Gaussian peak on Lake Pátzcuaro, matching uniform second-order Scale 4 accuracy with 6.8x fewer nodes.</figcaption>
+<figure class="mgfd-figure" markdown="block">
+![Meshless h-adaptivity on Lake Pátzcuaro](../Patzcuaro/Patzcuaro_h_adaptivity.png)
+<figcaption markdown="span">Dörfler $h$-adaptive refinement around an $\alpha = 80$ Gaussian peak on Lake Pátzcuaro, matching uniform second-order Scale 4 accuracy with 6.8x fewer nodes.</figcaption>
 </figure>
 
 Next: inspect the five self-contained scripts in [Runnable Examples](../examples/index.md) or review the [Mathematical Model](../guide/mathematical-model.md).
