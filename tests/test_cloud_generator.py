@@ -22,7 +22,7 @@ Credits:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
         Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
         Aula CIMNE-Morelia. México.
-        SIIIA-MATH: Soluciones de Ingeniería. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
 
     Based on the theoretical concepts presented in:
         "mGFD: A meshless generalized finite difference method",

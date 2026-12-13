@@ -13,7 +13,7 @@ Credits
 -------
 Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
 and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA-MATH.
+Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
 """
 
 from typing import Any, Callable, Optional, Union

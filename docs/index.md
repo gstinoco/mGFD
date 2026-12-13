@@ -92,8 +92,8 @@ SECIHTI
 Aula CIMNE-Morelia
 </div>
 <div class="mgfd-partner-card" markdown="block">
-![SIIIA-MATH](partners/siiia.webp)
+![SIIIA MATH](partners/siiia.webp)
 
-SIIIA-MATH
+SIIIA MATH
 </div>
 </div>

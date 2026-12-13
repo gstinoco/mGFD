@@ -234,8 +234,8 @@ mGFD/
         <b>Aula CIMNE-Morelia</b>
       </td>
       <td align="center" width="25%">
-        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/siiia.webp" alt="SIIIA-MATH" height="65"><br/>
-        <b>SIIIA-MATH</b>
+        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/siiia.webp" alt="SIIIA MATH" height="65"><br/>
+        <b>SIIIA MATH</b>
       </td>
     </tr>
   </table>

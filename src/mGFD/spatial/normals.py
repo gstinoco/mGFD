@@ -21,7 +21,7 @@ Credits:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
         Aula CIMNE-Morelia. México.
-        SIIIA-MATH: Soluciones de Ingeniería. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
 
 Date:
     September, 2026.

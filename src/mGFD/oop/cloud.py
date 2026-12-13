@@ -10,7 +10,7 @@ Credits
 -------
 Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
 and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA-MATH.
+Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
 Based on Tinoco-Guerrero et al., Computers & Mathematics with Applications
 195 (2025) 396-418, https://doi.org/10.1016/j.camwa.2025.07.034.
 """
