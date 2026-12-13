@@ -40,7 +40,7 @@ Install optional extras depending on your workflow:
     # pip install cupy-cuda11x # CUDA 11.x
     ```
 
-    Activates `backend="cuda"` across all stationary, parabolic, hyperbolic, and `NativeAMG` VRAM solvers.
+    Activates `device="cuda"` across all stationary, parabolic, hyperbolic, and `NativeAMG` VRAM solvers.
 
 === "Development & Docs"
 

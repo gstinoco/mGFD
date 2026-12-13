@@ -22,17 +22,17 @@ Optional extras can be installed when working on specific subsystems: `pip insta
 
 Consistency keeps numerical kernels readable across CPU and CUDA backends. Before opening a pull request, follow these project standards:
 
-1. Use PEP-8 naming, clean type annotations across public functions and classes, and NumPy-style docstrings.
-2. Keep trailing inline `#` comments aligned at column 136 (0-indexed) in `src/mGFD/`, `tests/`, and `examples/`.
+1. Follow standard PEP-8 formatting (`black` and `isort` with `line-length = 100`), clean type annotations across public functions and classes, and NumPy-style docstrings (`Parameters` / `Returns`).
+2. Write concise block comments where mathematical derivations or non-obvious control flow benefit from context; avoid redundant per-line comments.
 3. Never leave bare `print()` calls inside `src/mGFD/`; guard diagnostic console output behind `if verbose:` and propagate `verbose` down helper calls.
 4. Keep unit tests fast and self-contained; store any small geometry fixture inside `tests/fixtures/` so tests run without external datasets.
 
 ## Validation before submitting
 
-Run the syntax, static type, and unit test checks locally before pushing your branch:
+Run linting, static typing, and unit tests locally before pushing your branch:
 
 ```bash
-python3 -m py_compile $(find src/mGFD tests examples -name "*.py")
+flake8 src/mGFD/ --max-line-length=120 --extend-ignore=E203,W503
 mypy src/mGFD/ --config-file mypy.ini
 pytest tests/
 ```

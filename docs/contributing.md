@@ -15,20 +15,19 @@ pip install -e ".[test,docs,amg,io]"
 Before opening a pull request, run the project checks:
 
 ```bash
-python3 -m py_compile $(find src/mGFD tests examples -name "*.py")
+flake8 src/mGFD/ --max-line-length=120 --extend-ignore=E203,W503
 mypy src/mGFD/ --config-file mypy.ini
 pytest tests/ --cov=mGFD
 mkdocs build --strict
 ```
 
-Coding conventions (PEP-8, NumPy docstrings, column-136 inline comment alignment, and `if verbose:` console guards) are detailed in [CONTRIBUTING.md](https://github.com/gstinoco/mGFD/blob/main/CONTRIBUTING.md).
+Coding conventions (`black` / `isort` at 100 columns, NumPy docstrings, and `if verbose:` console guards) are detailed in [CONTRIBUTING.md](https://github.com/gstinoco/mGFD/blob/main/CONTRIBUTING.md).
 
 ## Citing `mGFD`
 
 Software releases and benchmark datasets carry persistent Zenodo DOIs, and machine-readable metadata is stored in [CITATION.cff](https://github.com/gstinoco/mGFD/blob/main/CITATION.cff):
 
 - **Software (all versions):** [10.5281/zenodo.15658571](https://doi.org/10.5281/zenodo.15658571)
-- **Software (`v0.13.0`):** [10.5281/zenodo.24913006](https://doi.org/10.5281/zenodo.24913006)
 - **Multi-lake dataset (all versions):** [10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)
 
 If you use `mGFD` in academic work, please cite the reference journal article:

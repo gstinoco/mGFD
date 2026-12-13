@@ -2,24 +2,24 @@ cff-version: 1.2.0
 title: "mGFD: Meshless Generalized Finite Differences"
 message: "If you use this software in academic work, please cite both the software release and the reference paper below."
 type: software
-version: "0.13.0"
-date-released: "2026-12-06"
-doi: "10.5281/zenodo.24913006"
+version: "0.13.1"
+date-released: "2026-12-13"
+doi: "10.5281/zenodo.15658571"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.15658571"
     description: "Zenodo concept DOI representing all versions of mGFD"
   - type: doi
-    value: "10.5281/zenodo.24913006"
-    description: "Zenodo archival snapshot for mGFD v0.13.0"
+    value: "10.5281/zenodo.24913186"
+    description: "Zenodo concept DOI for the mGFD multi-lake benchmark dataset"
 license: MIT
 repository-code: "https://github.com/gstinoco/mGFD"
 url: "https://pypi.org/project/mGFD/"
 abstract: >-
   Python library for unstructured 2D point cloud generation and partial
   differential equation solving on irregular domains with interior islands
-  using Meshless Generalized Finite Differences (mGFD), supporting O(h^2) and
-  O(h^4) stencils, smooth compact radial weight kernels, Dörfler h-adaptivity,
+  using Meshless Generalized Finite Differences (mGFD), supporting direct
+  parameter-free O(h^2) and O(h^4) SVD stencils, Dörfler h-adaptivity,
   conservative wave symmetrization, and CPU/CUDA NativeAMG linear solvers.
 keywords:
   - meshless methods

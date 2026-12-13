@@ -1,7 +1,7 @@
 {
   "title": "mGFD: Meshless Generalized Finite Differences",
   "upload_type": "software",
-  "description": "Python library for 2D unstructured point cloud generation and partial differential equation solving on irregular domains with interior islands using Meshless Generalized Finite Differences (mGFD), featuring O(h^2) and O(h^4) stencils, smooth compact radial weight kernels, Dorfler h-adaptivity, conservative wave symmetrization, and CPU/CUDA NativeAMG linear solvers.",
+  "description": "Python library for 2D unstructured point cloud generation and partial differential equation solving on irregular domains with interior islands using Meshless Generalized Finite Differences (mGFD), with direct parameter-free O(h^2) and O(h^4) SVD stencils, Dorfler h-adaptivity, conservative wave symmetrization, and CPU/CUDA NativeAMG linear solvers.",
   "license": "MIT",
   "creators": [
     {

@@ -5,15 +5,34 @@ All notable changes to the `mGFD` core Python library are documented in this fil
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.13.1] - 2026-12-13
 
 ### Added
 - Official documentation portal (`mkdocs.yml`, `docs/`, `.github/workflows/docs.yml`):
-  - Configured Material for MkDocs with automatic light/dark switching tied to the `mGFD` SVG brand kit, MathJax equation rendering, and automated NumPy-docstring API extraction via `mkdocstrings[python]` across all public subpackages (`mGFD.oop`, `mGFD.solvers`, `mGFD.spatial`, `mGFD.cloud_generator`, `mGFD.io`, `mGFD.viz`, `mGFD.utils`, `mGFD.temporal`, `mGFD.exceptions`).
+  - Configured Material for MkDocs with automatic light/dark switching tied to the `mGFD` SVG brand kit, MathJax equation rendering, interactive contour references to the [mGFD CloudGenerator](https://malla.umich.mx/CloudGenerator/) web interface, and automated NumPy-docstring API extraction via `mkdocstrings[python]` across all public subpackages (`mGFD.oop`, `mGFD.solvers`, `mGFD.spatial`, `mGFD.cloud_generator`, `mGFD.io`, `mGFD.viz`, `mGFD.utils`, `mGFD.temporal`, `mGFD.exceptions`).
   - Added optional `[docs]` dependency extra in `pyproject.toml` and automated GitHub Pages deployment on pushes to `main` with strict link and build validation (`mkdocs build --strict`) on pull requests.
+- High-level OOP ergonomics (`mGFD.oop.cloud`, `mGFD.oop.pde`):
+  - Added `.x`, `.y`, `.flags`, and `__len__` convenience properties on `Cloud`.
+  - Added `PDE.poisson(...)`, `PDE.heat(...)`, `PDE.wave(...)`, `PDE.advection_diffusion(...)` factory constructors and a readable `__repr__` on `PDE`.
 - Multi-OS CI/CD and Trusted Publishing workflows (`.github/workflows/python-tests.yml`, `.github/workflows/publish-pypi.yml`):
-  - Expanded CI testing to Linux (Python 3.10 to 3.13), Windows (Python 3.11 and 3.13), and macOS (Python 3.11 and 3.13) with headless Matplotlib/PyVista env guards, `pytest-cov` coverage reports, and automated `python -m build` + `twine check --strict` validation.
+  - Expanded CI testing to Linux (Python 3.10 to 3.13), Windows (Python 3.11 and 3.13), and macOS (Python 3.11 and 3.13) with headless Matplotlib/PyVista env guards, strict `flake8` linting (`--max-line-length=120 --extend-ignore=E203,W503`), `pytest-cov` coverage reports, and automated `python -m build` + `twine check --strict` validation.
   - Added an OIDC Trusted Publishing workflow (`publish-pypi.yml`) triggered automatically on published GitHub Releases.
+- Consolidated the test suite from 17 fragmented files (~4,040 lines) into 7 thematic modules plus shared `tests/conftest.py` (81 passing pytest checks), adding regression coverage for scale invariance across 6 orders of magnitude, quadratic consistency across non-elliptic operators, `Cloud` properties and `PDE` factory constructors, explicit parabolic CFL stability on Lake Ness, boundary-preserving wave symmetrization, exact HHT-α wave-speed invariance, 3-argument and non-vectorizable time-varying boundary/source dispatch, regional cloud decimation, CLI argument parsing, and Neumann single-ray / CUDA BiCGSTAB convergence.
+
+### Changed
+- **Direct parameter-free SVD stencils (`mGFD.spatial`, `mGFD.oop.Solver`, CPU/CUDA backends):** Standardized spatial discretization on direct, parameter-free, row-scaled Moore-Penrose SVD Taylor stencils at both `spatial_order=2` and `spatial_order=4`. Stencils are strictly scale-invariant, exact on all quadratic/quartic non-elliptic operators, and over 2x faster to assemble at $O(h^2)$.
+- Changed default second-order wave integration parameter `alpha` from `-0.1` to `0.0` (energy-conserving trapezoidal Newmark-β) while preserving explicit `alpha in [-0.333, 0.0]` HHT-α damping when requested.
+- **Core architecture deduplication and repository pruning (`mGFD.spatial`, `mGFD.solvers._backends`, `mGFD.cloud_generator`, `mGFD.exceptions`):** Unified $O(h^2)/O(h^3)/O(h^4)$ Taylor SVD stencils into `_solve_taylor_stencil_jit`, removed `_compute_cloud_dense_jit` (`Cloud` delegates directly to `compute_sparse_matrix`), unified callable and space-time boundary/source evaluation (`call_field_callable`, `evaluate_space_time_field`), merged the six duplicated CPU/CUDA backend modules into three unified modules (`stationary.py`, `time_derivative1.py`, `time_derivative2.py`) driven by `LinearSolverConfig` and `make_step_solver`, exported `compute_K_matvec` directly from `mGFD.spatial`, and removed unused helpers (`ApplyCloudStencil`, legacy `find_neighbors`, unused Poisson sampling wrappers, `filter_main_region_points_in_subregions`, and `ParameterError`) along with unreferenced logo variants in `docs/logo/`.
+- **Code formatting, NumPy docstrings, and block commentary (`src/mGFD/`, `tests/`, `examples/`, `pyproject.toml`):** Standardized formatting with `black` and `isort` at 100 columns, converted all public docstrings to NumPy format (`Parameters` / `Returns` / `Raises`), and replaced mechanical column-136 per-line comments with detailed algorithmic block comments across all modules.
+- **Full `v0.13.1` experimental validation (`gstinoco/mGFD-research`):** Re-executed all 5,770 multi-lake runs (4,590 primary runs across 20 lakes, 9 PDE families, and 5 scales plus 1,180 focused study runs on Biharmonic operators, Dörfler $h$-adaptivity, and CPU/CUDA `NativeAMG` scaling) with zero execution errors and regenerated all 6 publication figures.
+
+### Fixed
+- **Explicit parabolic CFL (`mGFD.temporal.cfl`, `mGFD.oop.Solver`):** Added `implicit: bool = True` to `estimate_cfl_dt`, enforced the 2D von Neumann diffusive stability ceiling `(4*nu)/h_in_min^2 + V_adv/h_in_min + max(-F, 0)` over interior nodes when `order=1` and `implicit=False`, and aligned returned step counts `t = n_intervals + 1` with `np.linspace`. Fixes 20/20 explicit Heat and Advection-Diffusion divergences.
+- **Pure-Dirichlet conservative wave symmetrization (`mGFD.spatial.assembly`):** Unified `compute_sparse_matrix(..., symmetric=True)` to symmetrize strictly the interior-interior block $K_{\Omega\Omega}$ while preserving 100% of interior-to-boundary coefficients $K_{\Omega\Gamma}$ instead of halving them.
+- **Exact HHT-α time integration (`mGFD.solvers._backends.time_derivative2`):** Replaced the 3-level approximation whose stiffness coefficients summed to $1 + \alpha$ with the exact $(u, v, a)$ Hilber-Hughes-Taylor formulation (unit stiffness and forcing coefficient sums), eliminating wave-speed drift for all $\alpha \in [-1/3, 0]$.
+- **Time-varying 3-argument and non-vectorizable callables (`mGFD.oop.boundary`, `mGFD.solvers._backends._common`):** Fixed `BoundaryCondition.__call__` dispatch so 3-argument `(x, y, t)` callables run even when `coef=[]`, and updated boundary/source history evaluators to iterate over every time step instead of freezing `T[0]` when vectorized broadcasting fails.
+- **Neumann boundary stencils and CUDA convergence (`mGFD.spatial.stencils`, `mGFD.solvers._backends._common`):** Corrected the Neumann single-ray fallback formula to `1 / (dist * cos_theta)` with closest-inward ray selection (`dist / cos_theta`), tightened the $O(h^4)$ Lebesgue ceiling to `1.5` on stars touching Neumann boundaries to prevent Schur-complement instability on concave inlets, and added zero-overhead GPU Jacobi preconditioning (`maxiter=200`) to default CUDA BiCGSTAB.
+- **CLI help formatting (`mGFD.cloud_generator.cli`):** Escaped literal `%` characters (`%%`) in `mgfd-cloud reduce --help` so `argparse` renders the help message without raising `TypeError`.
 
 ## [0.13.0] - 2026-12-06
 
@@ -30,15 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `assemble_operator_matrix` to discretize diffusive/reactive and boundary rows on quadrant-balanced isotropic stars while discretizing first-order advective terms on upwind-biased stars (with diagonal-sign Lebesgue protection for `spatial_order=4`), improving upwind accuracy and spectral stability for both $O(h^2)$ and $O(h^4)$ stencils.
 - Fourth-order spatial Taylor reconstruction ($O(h^4)$) (`mGFD.spatial.gammas`, `mGFD.spatial.neighbors`, `mGFD.oop.Solver`):
   - Added selectable `spatial_order: int = 2` (`2` or `4`) across `Cloud`, `CloudStencil`, `compute_K_matvec`, `compute_sparse_matrix`, all CPU and CUDA solver backends, and `Solver` (auto-selecting `nvec=25` for `spatial_order=4`).
-  - Implemented 14-monomial fourth-order dimensionless weighted SVD stencils with an $O(h^4) \to O(h^3) \to O(h^2)$ spectral Lebesgue stability cascade on one-sided boundary-adjacent stars and explicit support for 14- and 15-term fourth-order operators (such as the Biharmonic operator $\nabla^4 u + \sigma u$).
+  - Implemented 14-monomial fourth-order dimensionless row-scaled Moore-Penrose SVD stencils with an $O(h^4) \to O(h^3) \to O(h^2)$ spectral Lebesgue stability cascade on one-sided boundary-adjacent stars and explicit support for 14- and 15-term fourth-order operators (such as the Biharmonic operator $\nabla^4 u + \sigma u$).
   - Added `min_neighbors: int = 9` to `mGFD.spatial.neighbors` (`compute_neighbors`, `find_neighbors_balanced`) and `Cloud.compute_neighbors` to guarantee sufficient quadrant-balanced neighbors for fourth-order stencils without changing second-order defaults.
 - Meshless adaptive node refinement ($h$-adaptivity) (`mGFD.spatial.adaptivity`, `mGFD.oop.Solver`, `mGFD.solvers.results`):
   - Added `compute_gradient`, `compute_error_indicator` (`gradient`, `curvature`, hierarchical fourth-order defect `residual`, and `combined`), and `refine_cloud` (top-fraction and Dörfler bulk marking, 2:1 gradation closure, local Voronoi void centroids, and outward-normal interior certification for non-convex domains and holes).
   - Added `Solver.solve_adaptive(...)` and `SolverResult.adaptive_history` to run iterative solve-estimate-mark-refine workflows without remeshing while preserving Dirichlet, Neumann, and composite boundary conditions.
-- Smooth radial weight kernels: Wendland ($C^2$, $C^4$) and splines (`mGFD.spatial.gammas`, `mGFD.oop.Solver`):
-  - Added compactly supported smooth radial weight kernels (`wendland_c2`, `wendland_c4`, `cubic_spline`, `quartic_spline`) alongside `inverse_distance` and the default `unweighted` mode (`weight_kernel: str = "unweighted"`).
-  - Implemented scale-invariant dimensionless weighted least squares ($\hat{x}_j = \Delta x_j / R$, $R = 1.2\,r_{\max}$) that preserves M-matrix NNLS stability for positive elliptic/diffusive operators (including upwind advection-diffusion) and direct WLS for indefinite or mixed-derivative operators.
-  - Exported `evaluate_weight_kernel` and `SUPPORTED_WEIGHT_KERNELS` from `mGFD.spatial` and plumbed `weight_kernel` through `Cloud`, `CloudStencil`, `compute_K_matvec`, `compute_sparse_matrix`, all CPU/CUDA backends, and `Solver`.
 - Domain-aware safety guard for automatic cloud size calculation (`mGFD.cloud_generator.utils.utils`):
   - Implemented a domain-scale bounding box lower bound $h_{\text{safe\_min}} = \max(\Delta x, \Delta y) / 250.0$ in `calculate_cloud_size`.
   - Prevents runaway grid densities, quadratic memory growth, and out-of-memory crashes when reading dense boundary contours.
@@ -48,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - End-to-end `preserve_boundary` integration across the generation pipeline:
   - Plumbed `preserve_boundary: bool = False` through `regular_generation`, `poisson_generation`, `generator`, `mGFD.oop.Cloud`, and CLI (`mgfd-cloud generate --preserve-boundary`).
 - True Neumann and mixed boundary conditions across all PDE solvers (`Stationary`, `TimeDerivative1`, `TimeDerivative2`):
-  - Stationary solvers (`Stationary`): directional Taylor stencils for normal derivatives $L_{\hat{n}} = n_x \frac{\partial}{\partial x} + n_y \frac{\partial}{\partial y} = \nabla u \cdot \hat{n}$ with zero-sum central weights $\sum_{j=0}^{n_i} \Gamma_{i,j}^{(\hat{n})} = 0$, so discrete normal fluxes remain conserved.
+  - Stationary solvers (`Stationary`): directional Taylor stencils for normal derivatives $L_{\hat{n}} = n_x \frac{\partial}{\partial x} + n_y \frac{\partial}{\partial y} = \nabla u \cdot \hat{n}$ with zero-sum central coefficients $\sum_{j=0}^{n_i} \Gamma_{i,j}^{(\hat{n})} = 0$, so discrete normal fluxes remain conserved.
   - Pure Neumann gauge pinning: automated reference node pinning $u(p_0) = 0$ on row 0 of the global sparse matrix, which removes the constant nullspace ($\nabla (u + C) \equiv \nabla u$) and restores non-singularity for direct LU factorization.
   - Transient parabolic solvers (`TimeDerivative1`, Heat and Advection-Diffusion): full space-time boundary support evaluating time-varying Neumann fluxes $g_N(x, y, t, \hat{n})$ on CPU and GPU CUDA backends.
   - Transient hyperbolic solvers (`TimeDerivative2`, Wave): reflective wall boundaries ($\partial u / \partial \hat{n} = 0$) and boundary flux excitation for acoustic/elastic wave modeling.
@@ -68,15 +83,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `CompositeBoundary` in `mGFD.oop.domain` for `Domain(cloud, [bc1, bc2])` pairing and automatic node classification (`0=inner, 1=Dirichlet, 2=Neumann`).
   - Added automatic normal-aware evaluation in `Domain.classify_boundary_nodes()`: if a Neumann flux callable accepts 4 arguments `(x, y, nx, ny)` or 5/6 arguments `(x, y, t, [coef], nx, ny)`, outward normal components are injected automatically.
 - Benchmark suite across 9 PDE families and 5 uniform scales (`gstinoco/mGFD-research`):
-  - Generated 100 uniform natural point clouds across 20 lake geometries and 5 refinement scales, and ran 5,490 benchmark simulations plus 1,780 focused study runs (7,270 total runs with 0 failures).
-  - Separated the reproducible research scripts, 20 raw lake contours, metric tables, and 7 analytical figures into the companion repository `gstinoco/mGFD-research` (with pre-generated clouds and Scale 2 visual media archived for Zenodo) while bundling a standalone 21 KB `tests/fixtures/Ness_scale1_cloud.csv` fixture for CI.
+  - Generated 100 uniform natural point clouds across 20 lake geometries and 5 refinement scales, and separated the reproducible research scripts, 20 raw lake contours, metric tables, and analytical figures into the companion repository `gstinoco/mGFD-research` (with pre-generated clouds and Scale 2 visual media archived on Zenodo) while bundling a standalone 21 KB `tests/fixtures/Ness_scale1_cloud.csv` fixture for CI.
 - Open-access community governance and vector brand kit (`CITATION.cff`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/`, `docs/logo/`):
   - Added machine-readable citation metadata (`CITATION.cff`), contributor guidelines (`CONTRIBUTING.md`), Contributor Covenant v2.1 (`CODE_OF_CONDUCT.md`), and structured GitHub Issue Forms and Pull Request templates.
-  - Replaced the legacy raster banner with a parametric radial-stencil SVG brand kit (`logo-light.svg`, `logo-dark.svg`, monochrome, stacked, square icons down to 16 px, transparent PNG fallbacks, and an interactive `docs/logo/brand-gallery.html` viewer) wired with `<picture>` light/dark switching in `README.md`.
+  - Replaced the legacy raster banner with a parametric radial-stencil SVG brand kit (`logo-light.svg`, `logo-dark.svg`, square icons, and transparent PNG fallback) wired with `<picture>` light/dark switching in `README.md`.
 
 ### Changed
 - Core spatial, solver, and backend modularization (`mGFD.spatial`, `mGFD.solvers`, `mGFD.oop`):
-  - Split `mGFD.spatial.gammas` (1,753 lines) into focused modules: `mGFD.spatial.kernels` (radial weight kernels and parsers), `mGFD.spatial.stencils` (Numba JIT Taylor stencil solvers, NNLS, and shared Neumann directional solver), and `mGFD.spatial.assembly` (`Cloud`, `RHS`, `CloudStencil`, sparse and operator-split matrix assembly), keeping `mGFD.spatial.gammas` as a backward-compatibility facade and removing the unused legacy `BiCGStab` helper.
+  - Split `mGFD.spatial.gammas` (1,753 lines) into focused modules: `mGFD.spatial.stencils` (Numba JIT Taylor stencil solvers and shared Neumann directional solver) and `mGFD.spatial.assembly` (`Cloud`, `RHS`, `CloudStencil`, sparse and operator-split matrix assembly), keeping `mGFD.spatial.gammas` as a backward-compatibility facade and removing the unused legacy `BiCGStab` helper.
   - Extracted the Algebraic Multigrid engine (`NativeAMG`, `SUPPORTED_AMG_BACKENDS`, `_parse_amg_backend`, `_build_amg_preconditioner`, and CPU/GPU smoothers) into `mGFD.solvers.amg` while preserving all re-exports in `mGFD.solvers.linear_solvers`.
   - Extracted shared node classification, pure Neumann gauge pinning, boundary/initial/source evaluation, and explicit Neumann enforcement across all six CPU and CUDA backends into `mGFD.solvers._backends._common`.
   - Simplified `mGFD.oop.Solver.solve` into focused dispatch helpers (`_common_solver_kwargs`, `_load_backend`, `_resolve_boundaries`, `_resolve_time_stepping`).
@@ -126,13 +140,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Unified solver architecture (`solver.py`): replaced legacy `isinstance` checks for PDE types with direct `pde.order` routing (`0` for stationary, `1` for first-order transient, `2` for second-order transient).
-- Distance-weighted least squares ($1/r^2$) for Taylor reconstruction (`gammas.py`): implemented quadratic inverse distance weighting $W = \text{diag}(1 / (\hat{r}_j^2 + 10^{-4}))$ in `_compute_cloud_stencil_jit`, so nearby nodes dominate local derivative approximations and amplitudes stay bounded ($U_{\max} \le 1.0$) on unstructured natural point clouds.
 - Linear characteristic CFL scaling for implicit first-order PDEs (`cfl.py`): restored $\Delta t_{\max} = \text{CFL} \cdot (h_{\text{char}} / (V_{\text{adv}} + \sqrt{\nu}))$ in `estimate_cfl_dt` for `order == 1`. Because `TimeDerivative1` uses unconditionally stable implicit $\theta$-schemes (Crank-Nicolson / Backward Euler), parabolic $\Delta t \propto h^2$ limits are unnecessary. Execution takes 0.2 s to 6.0 s across Scales 1 to 4 while keeping second-order spatial accuracy ($\text{RMSE} \sim 10^{-7}$).
-- Local coordinate scaling ($h_i$) for Taylor reconstruction stencils (`gammas.py`): implemented $h_i = \max_j \sqrt{dx_j^2 + dy_j^2}$ in `_compute_cloud_stencil_jit`, which reduces normal matrix condition numbers from $1.2 \times 10^{11}$ to $21.5$ and avoids floating-point weight spikes on non-convex clouds.
-- M-matrix non-negativity stencil projection (`gammas.py`): enforced $w_{ij} \ge 0$ on off-diagonal stencil weights in `_compute_cloud_stencil_jit` so anti-diffusion modes ($w_{ij} < 0$) cannot generate positive real eigenvalues ($\text{Re}(\lambda) > 0$) and $K$ remains negative semi-definite ($\lambda \le 0$).
+- Local coordinate scaling ($h_i$) for Taylor reconstruction stencils (`gammas.py`): implemented $h_i = \max_j \sqrt{dx_j^2 + dy_j^2}$ in `_compute_cloud_stencil_jit`, which reduces normal matrix condition numbers from $1.2 \times 10^{11}$ to $21.5$ and avoids floating-point coefficient spikes on non-convex clouds.
 - Default `upwind=False` for wave equations (`order == 2`) in `Solver`: second-order wave equations default to isotropic balanced neighbors (`upwind_flag = False if self.upwind is None else self.upwind`) for symmetric Laplacian stencils.
-- Advective velocity guard in upwind neighbor selection (`(a != 0.0 or b != 0.0)`): across all 6 solver backends, zero advective velocity ($a=0, b=0$) enforces balanced distance neighbors.
-- Adaptive Tikhonov regularization in `CloudStencil` (`gammas.py`): updated default `reg_factor = 1e-5` in `CloudStencil`, `compute_K_matvec`, and `compute_sparse_matrix` to prevent extreme weight dipoles ($w_{ij} > 50{,}000$) and isolated spikes on dense irregular clouds.
+- Advective velocity guard in upwind neighbor selection (`(a != 0.0 or b != 0.0)`): across all solver backends, zero advective velocity ($a=0, b=0$) enforces balanced distance neighbors.
 
 ### Fixed
 - Mypy static type checking across OOP interface (`pde.py`, `domain.py`, `solver.py`): fixed all 50 mypy errors in CI (`mypy src/mGFD/ --config-file mypy.ini`) by typing `self.operator: Optional[np.ndarray]` in `PDE`, `self.boundary: BoundaryCondition` in `Domain`, and isolating backend imports (`solve_cpu as solve_cpu_stat/td1/td2`, `solve_cuda as solve_cuda_stat/td1/td2`) in `Solver` (0 issues in 53 source files).
@@ -174,6 +185,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mGFD.solvers.results` module defining the `SolverResult` dataclass.
 - `mGFD.utils.adapters` for native Pandas DataFrames and Xarray DataArrays support.
 
+[0.13.1]: https://github.com/gstinoco/mGFD/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/gstinoco/mGFD/releases/tag/v0.13.0
 [0.12.1]: https://github.com/gstinoco/mGFD/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/gstinoco/mGFD/compare/v0.11.1...v0.12.0

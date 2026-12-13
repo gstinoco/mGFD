@@ -4,11 +4,11 @@ The repository includes five self-contained scripts under [`examples/`](https://
 
 | Script | PDE & Configuration | Key Features Shown |
 | :--- | :--- | :--- |
-| [`01_stationary_poisson.py`](https://github.com/gstinoco/mGFD/blob/main/examples/01_stationary_poisson.py) | Stationary Poisson on a star domain | `Cloud.generate_natural`, `Dirichlet`, `Solver(order=0)`, RMSE validation, 3D plot |
-| [`02_transient_heat.py`](https://github.com/gstinoco/mGFD/blob/main/examples/02_transient_heat.py) | Transient Heat equation (`order=1`) | Time-dependent boundary conditions, Crank-Nicolson stepping, animated GIF/MP4 |
-| [`03_wave_equation.py`](https://github.com/gstinoco/mGFD/blob/main/examples/03_wave_equation.py) | Second-order Wave equation (`order=2`) | `symmetric=True` Conservative Laplacian Symmetrization, ParaView `.vtp`/`.pvd` export |
-| [`04_high_performance_optimizers.py`](https://github.com/gstinoco/mGFD/blob/main/examples/04_high_performance_optimizers.py) | Stationary & transient solver comparison | CPU vs CUDA routing, `NativeAMG`, matrix-free `compute_K_matvec` |
-| [`05_custom_pde_operator.py`](https://github.com/gstinoco/mGFD/blob/main/examples/05_custom_pde_operator.py) | Advection-Reaction-Diffusion on a hexagon | Mixed derivatives, spatially varying coefficients, operator-split upwinding |
+| [`01_stationary_poisson.py`](https://github.com/gstinoco/mGFD/blob/main/examples/01_stationary_poisson.py) | Stationary Poisson on a star domain | `Cloud.generate_natural`, `Dirichlet`, `PDE.poisson`, `spatial_order=4`, `NativeAMG`, 3D plot |
+| [`02_transient_heat.py`](https://github.com/gstinoco/mGFD/blob/main/examples/02_transient_heat.py) | Transient Heat equation (`order=1`) | `PDE.heat`, time-dependent Dirichlet boundary conditions, Crank-Nicolson stepping, 3D animation |
+| [`03_wave_equation.py`](https://github.com/gstinoco/mGFD/blob/main/examples/03_wave_equation.py) | Second-order Wave equation (`order=2`) | `PDE.wave`, `symmetric=True` Conservative Laplacian Symmetrization, HHT-α damping, ParaView `.vtp`/`.pvd` export |
+| [`04_high_performance_optimizers.py`](https://github.com/gstinoco/mGFD/blob/main/examples/04_high_performance_optimizers.py) | Transient Advection-Diffusion solver benchmark | `PDE.advection_diffusion`, CPU `spsolve` vs `NativeAMG` vs CUDA routing, matrix-free `compute_K_matvec` |
+| [`05_custom_pde_operator.py`](https://github.com/gstinoco/mGFD/blob/main/examples/05_custom_pde_operator.py) | Anisotropic Advection-Reaction-Diffusion on a hexagon | Custom `PDE(operator=..., order=1)` with mixed derivative $u_{xy}$, `upwind=True` operator-split upwinding |
 
 ## Running the scripts locally
 

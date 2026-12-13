@@ -10,15 +10,15 @@ $$
 L u = A u_{xx} + B u_{xy} + C u_{yy} + D u_x + E u_y + F u,
 $$
 
-encoded in `PDE(operator=...)` as the 6-element vector `[D, E, 2*A, B, 2*C, F]` (constants or callables `(x, y)` / `(x, y, t)`). When `spatial_order=4`, `operator` also accepts explicit 14- or 15-element vectors for direct fourth-order differential operators such as the Biharmonic operator $\nabla^4 u + \sigma u$.
+encoded in `PDE(operator=...)` as the 6-element vector `[D, E, 2*A, B, 2*C, F]` (the factors of `2` on $u_{xx}$ and $u_{yy}$ match the $\frac{1}{2}\Delta x^2$ and $\frac{1}{2}\Delta y^2$ coefficients in Taylor's expansion). For standard problems, `PDE.poisson()`, `PDE.heat()`, `PDE.wave()`, and `PDE.advection_diffusion()` build this vector automatically. When `spatial_order=4`, `operator` also accepts explicit 14- or 15-element vectors for direct fourth-order differential operators such as the Biharmonic operator $\nabla^4 u + \sigma u$.
 
 The temporal order is controlled by `order`:
 
 - `order=0`: stationary elliptic problems ($L u = F_{\text{source}}$).
-- `order=1`: first-order parabolic transients ($u_t = L u + F_{\text{source}}$), integrated with the implicit $\theta$-method (default Crank-Nicolson, $\theta = 0.5$).
-- `order=2`: second-order hyperbolic waves ($u_{tt} + \eta u_t = L u + F_{\text{source}}$), integrated with Newmark-β or Hilber-Hughes-Taylor (HHT-α).
+- `order=1`: first-order parabolic transients ($u_t = L u + F_{\text{source}}$), integrated with the implicit $\theta$-method (default Crank-Nicolson, $\theta = 0.5$) or explicit Euler with automatic 2D von Neumann diffusive CFL estimation ($\Delta t \propto h_{\text{in,min}}^2 / 4\nu$).
+- `order=2`: second-order hyperbolic waves ($u_{tt} + \eta u_t = L u + F_{\text{source}}$), integrated with explicit leapfrog or implicit Newmark-β / Hilber-Hughes-Taylor (HHT-α, default $\alpha = 0.0$ for energy conservation).
 
-## Local Taylor stencils and radial weight kernels
+## Local Taylor stencils
 
 Around each node $p_i$, `mGFD` selects a quadrant-balanced neighbor star $\{p_j\}_{j=1}^{n_i}$ (`find_neighbors_balanced`) and approximates $L u(p_i)$ as
 
@@ -26,28 +26,17 @@ $$
 L_0 u(p_i) = \Gamma_0 u(p_i) + \sum_{j=1}^{n_i} \Gamma_j u(p_j), \qquad \Gamma_0 = F(p_i) - \sum_{j=1}^{n_i} \Gamma_j.
 $$
 
-Local displacements are scaled by the compact support radius $R = 1.2\,h_i$ ($R = 1.25\,h_i$ at fourth order) so matrix conditioning stays invariant across physical scales. Six radial weight kernels control how strongly nearby versus distant star neighbors enter the weighted least-squares solve:
-
-| `weight_kernel` | Formula $w(q)$ on $q = r_j / R \in [0, 1)$ | Smoothness |
-| :--- | :--- | :--- |
-| `"unweighted"` | $1$ | Constant baseline |
-| `"inverse_distance"` | $1 / (q^2 + 10^{-6})$ | Singular at $q \to 0$ |
-| `"wendland_c2"` | $(1 - q)_+^4 (4q + 1)$ | $C^2$ compact support |
-| `"wendland_c4"` | $(1 - q)_+^6 (\frac{35}{3} q^2 + 6q + 1)$ | $C^4$ compact support |
-| `"cubic_spline"` | Piecewise cubic B-spline | $C^2$ compact support |
-| `"quartic_spline"` | $(1 - q)_+^3 (3q + 1)$ | $C^2$ compact support |
-
-For positive diffusive/elliptic operators at second order, `mGFD` enforces $\Gamma_j \ge 0$ via weighted NNLS so the assembled matrix obeys the discrete maximum principle.
+The local Taylor consistency system $M \boldsymbol{\Gamma} = \boldsymbol{\beta}$ is solved directly through a parameter-free, row-scaled Moore-Penrose SVD pseudoinverse. Neighbor offsets are normalized by the star radius $r_{\max} = \max_j \|p_j - p_i\|_2$ ($\hat{x}_j = \Delta x_j / r_{\max}$, $\hat{y}_j = \Delta y_j / r_{\max}$), making the dimensionless Vandermonde matrix invariant across arbitrary physical scales (from micrometer domains to continental basins) while reproducing quadratic polynomials at `spatial_order=2` and quartic polynomials at `spatial_order=4` to machine precision.
 
 ## Fourth-order Lebesgue stability cascade
 
-With `spatial_order=4`, `mGFD` solves a 14-monomial Taylor system (default `nvec=25`). Near sharp inlets or closely spaced islands, one-sided stars can generate destabilizing alternating weights. Every diffusive row therefore checks $\Gamma_0 < 0$ and the local Lebesgue ratio
+With `spatial_order=4`, `mGFD` solves a 14-monomial Taylor system (default `nvec=25`). Near sharp inlets or closely spaced islands, one-sided stars can generate large alternating stencil coefficients. Every diffusive row checks $\Gamma_0 < 0$ and the local Lebesgue ratio
 
 $$
-\Lambda_i = \frac{1}{|\Gamma_0|} \sum_{j=1}^{n_i} |\Gamma_j| \le 6.0.
+\Lambda_i = \frac{1}{|\Gamma_0|} \sum_{j=1}^{n_i} |\Gamma_j| \le \Lambda_{\max},
 $$
 
-Rows that fail this check step down individually to a 9-monomial cubic stencil ($O(h^3)$) and, if needed, to the positive M-matrix $O(h^2)$ stencil. Interior stars stay at fourth order across almost the entire domain.
+with $\Lambda_{\max} = 6.0$ in the interior and a tighter $\Lambda_{\max} = 1.5$ on stars touching Neumann boundary nodes to prevent Schur-complement boundary feedback. Rows that exceed this bound step down individually to a 9-monomial cubic stencil ($O(h^3)$) and, if needed, to the second-order SVD stencil ($O(h^2)$). Interior stars remain at fourth order across almost the entire domain.
 
 ## Mixed boundary conditions and operator-split upwinding
 
@@ -57,10 +46,10 @@ Rows that fail this check step down individually to a 9-monomial cubic stencil (
 
 ## Conservative Laplacian symmetrization for waves
 
-Directed $k$-NN graphs on irregular clouds contain 18% to 24% one-way edges, producing skew-symmetric components $K_{\text{skew}} = \frac{1}{2}(K - K^T) \ne 0$ that pump artificial energy into undamped wave equations. At second order (`spatial_order=2`, `symmetric=True`), `mGFD` symmetrizes the positive off-diagonal graph weights and rebalances the diagonal:
+Directed $k$-NN graphs on irregular clouds contain 18% to 24% one-way edges, producing skew-symmetric components $K_{\text{skew}} = \frac{1}{2}(K - K^T) \ne 0$ that pump artificial energy into undamped wave equations. At second order (`spatial_order=2`, `symmetric=True`), `mGFD` symmetrizes the positive off-diagonal interior-interior entries $G_{\Omega\Omega} = \max(0, K_{\Omega\Omega,\text{off}})$ while preserving 100% of the interior-to-boundary entries $K_{\Omega\Gamma}$ and rebalancing the interior diagonal:
 
 $$
-W_{\text{sym}} = \frac{1}{2}(W + W^T), \qquad D_{ii} = -\sum_{j \ne i} (W_{\text{sym}})_{ij}, \qquad K_{\text{cons}} = K_{\text{cons}}^T \le 0.
+G_{\Omega\Omega,\text{sym}} = \frac{1}{2}(G_{\Omega\Omega} + G_{\Omega\Omega}^T), \qquad D_{ii} = -\sum_{j \ne i} G_{ij}, \qquad K_{\Omega\Omega} = K_{\Omega\Omega}^T \le 0.
 $$
 
-Every eigenvalue becomes strictly real and non-positive ($\operatorname{Im}(\lambda) \equiv 0$), giving unconditional stability over long wave integration horizons on arbitrary irregular clouds.
+Every eigenvalue of the active interior operator becomes strictly real and non-positive ($\operatorname{Im}(\lambda) \equiv 0$), giving unconditional stability over long wave integration horizons on arbitrary irregular clouds without attenuating boundary coupling.

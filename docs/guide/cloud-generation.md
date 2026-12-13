@@ -7,21 +7,21 @@
 Use `Cloud.generate_natural` for isotropic unstructured clouds (Poisson-disk sampling plus Lloyd-Voronoi relaxation) or `Cloud.generate_regular` for Cartesian interior grids clipped to irregular boundaries:
 
 ```python
-from mGFD.oop import Cloud
+from mGFD import Cloud
 
 # Natural Poisson-disk cloud with Lloyd relaxation
 cloud_nat = Cloud.generate_natural(
-    boundary_file="lake_contours.csv",
-    save_file="lake_cloud.csv",
+    csv_contour="lake_contours.csv",
+    output_csv="lake_cloud.csv",
     cloud_size=0.015,
     preserve_boundary=False,
-    visualize=True,
+    save=True,
 )
 
 # Regular Cartesian interior grid clipped to the same polygon
 cloud_reg = Cloud.generate_regular(
-    boundary_file="lake_contours.csv",
-    save_file="lake_regular.csv",
+    csv_contour="lake_contours.csv",
+    output_csv="lake_regular.csv",
     cloud_size=0.015,
 )
 ```
@@ -48,11 +48,11 @@ Installing `mGFD` exposes the `mgfd-cloud` CLI with two subcommands (`generate` 
 
 ```bash
 # Generate a natural point cloud from a CSV or GeoJSON boundary
-mgfd-cloud generate -i lake_contours.csv -o lake_cloud.csv -t natural -s 0.015
+mgfd-cloud generate -i lake_contours.csv -o lake_cloud.csv -m natural -d 2
 
 # Preserve exact raw boundary vertices
-mgfd-cloud generate -i basin.geojson -o basin_cloud.csv -t natural --preserve-boundary
+mgfd-cloud generate -i basin.geojson -o basin_cloud.csv -m natural --preserve-boundary
 
-# Downsample an existing dense cloud by region
-mgfd-cloud reduce -i dense_cloud.csv -o coarse_cloud.csv -r 0.5
+# Downsample an existing dense cloud by integer multiplier
+mgfd-cloud reduce -i dense_cloud.csv -o coarse_cloud.csv --multiplier 2
 ```

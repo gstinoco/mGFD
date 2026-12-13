@@ -33,7 +33,7 @@ Python library for 2D unstructured point cloud generation and partial differenti
 
 `mGFD` solves stationary elliptic, transient parabolic, and transient hyperbolic PDEs directly on unstructured point clouds without polygonal meshing. Outer shorelines and interior island contours can be traced graphically in the [mGFD CloudGenerator](https://malla.umich.mx/CloudGenerator/) web interface or loaded from CSV and GeoJSON files.
 
-- **Fourth-order spatial accuracy and radial kernels:** `spatial_order=4` builds 14-monomial Taylor stencils with a spectral Lebesgue cascade ($O(h^4) \to O(h^3) \to O(h^2)$) and six radial weight kernels (`wendland_c4`, `wendland_c2`, splines, inverse distance, and unweighted). Direct 14- and 15-term fourth-order operators (such as the Biharmonic operator $\nabla^4 u + \sigma u$) assemble without auxiliary variables.
+- **Second- and fourth-order Taylor stencils:** parameter-free, scale-invariant Moore-Penrose SVD stencils (`spatial_order=2` and `spatial_order=4`). Fourth-order 14-monomial stars include a spectral Lebesgue cascade ($O(h^4) \to O(h^3) \to O(h^2)$) and assemble direct 14- and 15-term operators such as the Biharmonic operator $\nabla^4 u + \sigma u$ without auxiliary variables.
 - **Dirichlet, Neumann, and mixed boundaries:** PCA outward unit normal estimation (`estimate_normals`), zero-sum directional flux stencils, automatic pure-Neumann gauge pinning, and spatial boundary selectors (`where=...`).
 - **Meshless $h$-adaptivity:** `Solver.solve_adaptive()` pairs gradient, curvature, hierarchical residual, and combined error indicators with Dörfler bulk marking and interior-certified node insertion around non-convex shorelines and islands.
 - **CPU and CUDA `NativeAMG` scalability:** direct `spsolve` alongside preconditioned Krylov (`cg`, `bicgstab`, `gmres`) and zero-dependency Aggregation AMG (`NativeAMG`) on Numba CPU and CUDA VRAM, plus an optional `PyAMG` bridge and matrix-free `compute_K_matvec`.
@@ -51,26 +51,22 @@ Optional extras cover `PyAMG` (`pip install "mGFD[amg]"`), tabular and scientifi
 
 ```python
 import numpy as np
-from mGFD.oop import Cloud, Dirichlet, Domain, PDE, Solver
+from mGFD import Cloud, Dirichlet, Domain, PDE, Solver
 
 cloud = Cloud.from_file("cloud.csv")
 domain = Domain(
     cloud,
     Dirichlet(lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)),
 )
-pde = PDE(
-    operator=[0, 0, 2, 0, 2, 0],
-    order=0,
+pde = PDE.poisson(
     source=lambda x, y: -2.0 * (np.pi**2) * np.sin(np.pi * x) * np.sin(np.pi * y),
 )
 solver = Solver(
     domain,
     pde,
     spatial_order=4,
-    weight_kernel="wendland_c4",
     linear_solver="amg",
-    preconditioner="amg",
-    backend="cpu",
+    device="cpu",
 )
 result = solver.solve()
 ```

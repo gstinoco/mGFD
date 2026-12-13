@@ -52,4 +52,3 @@
         - InputTypeError
         - DimensionMismatchError
         - OperatorFormatError
-        - ParameterError

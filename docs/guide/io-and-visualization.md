@@ -15,7 +15,7 @@
 | Tabular / Grid (`[io]`) | `.parquet`, `.xlsx`, `.xls`, `.nc` | Optional soft dependencies (`pandas`, `xarray`, `pyarrow`, `openpyxl`, `netCDF4`) |
 
 ```python
-from mGFD.oop import Cloud
+from mGFD import Cloud
 
 cloud = Cloud.from_file("domain.geojson")
 cloud_vtk = Cloud.from_file("surface.vtp")
@@ -43,8 +43,8 @@ Standard Delaunay triangulations bridge across concave bays and interior islands
 
 ```python
 # Matplotlib 3D surface or FFmpeg-accelerated MP4/GIF animation
-result.plot(save_path="solution.png")
+result.plot(save=True, filename="solution")
 
 # ParaView .vtp (stationary) or time-series .pvd + .vtp (transient)
-result.export_vtk("output/solution", field_name="u")
+result.export_vtk("output/solution.vtp")
 ```

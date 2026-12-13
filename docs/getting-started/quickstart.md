@@ -1,6 +1,6 @@
 # Quickstart: Lake Pátzcuaro
 
-This walkthrough follows a complete meshless PDE pipeline on Lake Pátzcuaro (a non-convex volcanic basin with four interior islands): generating an unstructured point cloud from boundary polygons, solving stationary and transient PDEs with fourth-order `wendland_c4` stencils and `NativeAMG`, and applying meshless $h$-adaptivity around a localized peak.
+This walkthrough follows a complete meshless PDE pipeline on Lake Pátzcuaro (a non-convex volcanic basin with four interior islands): generating an unstructured point cloud from boundary polygons, solving stationary and transient PDEs with fourth-order Taylor stencils and `NativeAMG`, and applying meshless $h$-adaptivity around a localized peak.
 
 ## 1. Input geometry and cloud generation
 
@@ -19,13 +19,13 @@ Starting from outer shoreline and island polygons (`.csv` or `.geojson`), `Cloud
 </figure>
 
 ```python
-from mGFD.oop import Cloud
+from mGFD import Cloud
 
 cloud = Cloud.generate_natural(
-    boundary_file="Patzcuaro_contours.csv",
-    save_file="Patzcuaro_cloud.csv",
+    csv_contour="Patzcuaro_contours.csv",
+    output_csv="Patzcuaro_cloud.csv",
     cloud_size=0.014,
-    visualize=True,
+    save=True,
 )
 ```
 
@@ -33,44 +33,42 @@ You can also load an existing cloud from `.csv`, `.npy`, `.vtp`, `.geojson`, or 
 
 ```python
 cloud = Cloud.from_file("Patzcuaro_cloud.csv")
-print(f"Loaded {cloud.num_nodes} nodes ({cloud.num_interior} interior, {cloud.num_boundary} boundary)")
+print(
+    f"Loaded {cloud.num_nodes} nodes "
+    f"({int(cloud.interior_mask.sum())} interior, {int(cloud.boundary_mask.sum())} boundary)"
+)
 ```
 
-## 2. Stationary Poisson with fourth-order `wendland_c4` and `NativeAMG`
+## 2. Stationary Poisson at fourth order with `NativeAMG`
 
 Solve $\nabla^2 u = 10 e^{2x+y}$ with exact Dirichlet boundary values $u(x, y) = 2 e^{2x+y}$:
 
 ```python
 import numpy as np
-from mGFD.oop import Cloud, Dirichlet, Domain, PDE, Solver
+from mGFD import Cloud, Dirichlet, Domain, PDE, Solver
 
 cloud = Cloud.from_file("Patzcuaro_cloud.csv")
 u_exact = lambda x, y: 2.0 * np.exp(2.0 * x + y)
 
 domain = Domain(cloud, Dirichlet(u_exact))
-pde = PDE(
-    operator=[0, 0, 2, 0, 2, 0],
-    order=0,
-    source=lambda x, y: 10.0 * np.exp(2.0 * x + y),
-)
+# Equivalent to PDE(operator=[0, 0, 2, 0, 2, 0], order=0, source=...)
+pde = PDE.poisson(source=lambda x, y: 10.0 * np.exp(2.0 * x + y))
 
 solver = Solver(
     domain,
     pde,
     spatial_order=4,
-    weight_kernel="wendland_c4",
     linear_solver="amg",
-    preconditioner="amg",
-    backend="cpu",
+    device="cpu",
 )
 result = solver.solve()
 
 err = np.sqrt(np.mean((result.solution - u_exact(cloud.x, cloud.y)) ** 2))
 print(f"RMSE = {err:.2e} | iterations = {result.iterations}")
-result.plot(save_path="Poisson_Approximation.png")
+result.plot(save=True, filename="Poisson_Approximation")
 ```
 
-On the 1,694-node Scale 2 Lake Pátzcuaro cloud, this configuration reaches `RMSE = 4.43e-08`.
+On the 1,694-node Scale 2 Lake Pátzcuaro cloud, this configuration reaches `RMSE = 1.28e-07` in 14 iterations using parameter-free Moore-Penrose SVD stencils.
 
 ## 3. Transient heat and wave equations
 
@@ -79,21 +77,18 @@ Transient solvers accept `order=1` (parabolic Crank-Nicolson / $\theta$-method) 
 === "Heat Equation (`order=1`)"
 
     ```python
-    from mGFD.oop import Dirichlet, Domain, PDE, Solver
+    from mGFD import Dirichlet, Domain, PDE, Solver
 
     domain = Domain(cloud, Dirichlet(lambda x, y, t: np.exp(-0.5 * t) * np.sin(np.pi * x) * np.sin(np.pi * y)))
-    pde = PDE(
-        operator=[0, 0, 0.2, 0, 0.2, 0],
-        order=1,
+    pde = PDE.heat(
+        nu=0.1,
         ic=lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y),
     )
     solver = Solver(
         domain,
         pde,
         spatial_order=4,
-        weight_kernel="wendland_c4",
         linear_solver="amg",
-        preconditioner="amg",
         cfl=0.8,
     )
     heat_res = solver.solve(t_span=(0.0, 1.0))
@@ -102,12 +97,11 @@ Transient solvers accept `order=1` (parabolic Crank-Nicolson / $\theta$-method) 
 === "Wave Equation (`order=2`)"
 
     ```python
-    from mGFD.oop import Dirichlet, Domain, PDE, Solver
+    from mGFD import Dirichlet, Domain, PDE, Solver
 
     domain = Domain(cloud, Dirichlet(0.0))
-    pde = PDE(
-        operator=[0, 0, 2.0, 0, 2.0, 0],
-        order=2,
+    pde = PDE.wave(
+        c=1.0,
         ic=lambda x, y: np.exp(-60.0 * ((x - 0.45) ** 2 + (y - 0.50) ** 2)),
         g=0.0,
     )
@@ -115,7 +109,6 @@ Transient solvers accept `order=1` (parabolic Crank-Nicolson / $\theta$-method) 
         domain,
         pde,
         spatial_order=2,
-        weight_kernel="wendland_c4",
         symmetric=True,
         cfl=0.5,
     )
@@ -143,8 +136,8 @@ f_peak = lambda x, y: (
 )
 
 domain = Domain(cloud, Dirichlet(u_peak))
-pde = PDE(operator=[0, 0, 2, 0, 2, 0], order=0, source=f_peak)
-solver = Solver(domain, pde, spatial_order=4, weight_kernel="wendland_c4")
+pde = PDE.poisson(source=f_peak)
+solver = Solver(domain, pde, spatial_order=4)
 
 result = solver.solve_adaptive(
     max_levels=4,
@@ -152,7 +145,7 @@ result = solver.solve_adaptive(
     dorfler_theta=0.45,
 )
 for step in result.adaptive_history:
-    print(f"Level {step['level']}: N={step['n_nodes']}")
+    print(f"Level {step['level']}: N={step['num_nodes']}")
 ```
 
 <figure class="mgfd-figure" markdown="block">
