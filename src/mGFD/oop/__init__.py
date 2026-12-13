@@ -1,41 +1,31 @@
-"""
-mGFD.oop - Object-Oriented Architecture Package
+"""Object-oriented modeling interface for mGFD.
 
-Overview:
-    This package provides clean, object-oriented abstractions for building and solving
-    partial differential equations with mGFD.
-
-Public API:
-    Cloud                   Point cloud geometry representation.
-    BoundaryCondition       Base class for boundary conditions.
-    Dirichlet               Dirichlet boundary condition class (u = val).
-    Neumann                 Neumann boundary condition class (du/dn = val).
-    Domain                  Pairs Cloud and BoundaryCondition.
-    PDE                     Unified generalized physics definition class.
-    Solver                  High-level solver orchestrator.
-
-Credits:
-    All the codes presented below were developed by:
-        Dr. Gerardo Tinoco-Guerrero
-        Dr. Francisco Javier Domínguez-Mota
-        Dr. José Alberto Guzmán-Torres
-        Universidad Michoacana de San Nicolás de Hidalgo
-        gerardo.tinoco@umich.mx
-
-Date:
-    September, 2026.
+Public API
+----------
+Cloud
+    Point cloud geometry, flags, normals, and neighbor lists.
+BoundaryCondition, Dirichlet, Neumann
+    Dirichlet and Neumann boundary specifications.
+Domain
+    Pairs a ``Cloud`` with one or more boundary conditions.
+PDE
+    Generalized linear PDE definition with convenience factories.
+Solver
+    High-level CPU/CUDA PDE execution and adaptive refinement engine.
 """
 
-## Library importation.
-from mGFD.oop.boundary import BoundaryCondition, Dirichlet, Neumann                                                                     # Import boundary condition classes.
-from mGFD.oop.cloud import Cloud                                                                                                        # Import point cloud abstraction.
-from mGFD.oop.domain import Domain                                                                                                      # Import domain abstraction.
-from mGFD.oop.pde import PDE                                                                                                            # Import PDE abstraction.
-from mGFD.oop.solver import Solver                                                                                                      # Import high-level solver abstraction.
+from mGFD.oop.boundary import BoundaryCondition, Dirichlet, Neumann
+from mGFD.oop.cloud import Cloud
+from mGFD.oop.domain import Domain
+from mGFD.oop.pde import PDE
+from mGFD.oop.solver import Solver
 
-__all__ = [                                                                                                                             # List of public symbols exported.
-    'Cloud', 'BoundaryCondition', 'Dirichlet', 'Neumann', 'Domain',                                                                     # Core domain classes.
-    'PDE',                                                                                                                              # Generalized PDE class.
-    'Solver'                                                                                                                            # Numerical solver class.
-]                                                                                                                                       # End of exported symbols list.
-
+__all__ = [
+    "Cloud",
+    "BoundaryCondition",
+    "Dirichlet",
+    "Neumann",
+    "Domain",
+    "PDE",
+    "Solver",
+]

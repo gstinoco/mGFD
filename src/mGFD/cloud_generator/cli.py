@@ -37,151 +37,183 @@ Last Modification:
     December, 2026.
 """
 
-## Library importation.
-import os                                                                                                                               # Operating system interfaces.
-import sys                                                                                                                              # System exit codes.
-import logging                                                                                                                          # Standard logging module.
-import argparse                                                                                                                         # Command-line argument parsing.
-import numpy as np                                                                                                                      # Core numerical operations.
+import argparse
+import logging
+import os
+import sys
 
-from mGFD.cloud_generator.generator import generate_cloud_natural, generate_cloud_regular                                               # Cloud generation pipelines.
-from mGFD.cloud_generator.reduction import reduce_points_by_region                                                                      # Regional point reduction.
-from mGFD.cloud_generator.visualization import create_visualization                                                                     # Cloud visualization renderer.
+import numpy as np
 
-logger = logging.getLogger(__name__)                                                                                                    # Module level logger.
+from mGFD.cloud_generator.generator import generate_cloud_natural, generate_cloud_regular
+from mGFD.cloud_generator.reduction import reduce_points_by_region
+from mGFD.cloud_generator.visualization import create_visualization
 
-def handle_generate(args: argparse.Namespace) -> None:                                                                                  # CLI generate subcommand handler.
+logger = logging.getLogger(__name__)
+
+
+def handle_generate(args: argparse.Namespace) -> None:
     """
     handle_generate
     Execute the 'generate' subcommand to build a natural or regular point cloud from CSV.
     """
-    if not os.path.exists(args.input):                                                                                                  # Validate input CSV path.
-        logger.error(f"Error: Input file '{args.input}' not found.")                                                                    # Log missing input path.
-        sys.exit(1)                                                                                                                     # Exit with failure status.
+    if not os.path.exists(args.input):
+        logger.error(f"Error: Input file '{args.input}' not found.")
+        sys.exit(1)
 
-    if not args.quiet:                                                                                                                  # Emit progress summary.
-        logger.info("mGFD CloudGenerator - Generate")                                                                                   # Header title.
-        logger.info("==============================")                                                                                   # Header divider.
-        logger.info(f"Input:    {args.input}")                                                                                          # Input path.
-        logger.info(f"Output:   {args.output}")                                                                                         # Output path.
-        logger.info(f"Method:   {args.method}")                                                                                         # Generation method.
-        logger.info(f"Density:  {args.density}x")                                                                                       # Density multiplier.
-        logger.info("Generating point cloud, please wait...")                                                                           # Status line.
+    if not args.quiet:
+        logger.info("mGFD CloudGenerator - Generate")
+        logger.info("==============================")
+        logger.info(f"Input:    {args.input}")
+        logger.info(f"Output:   {args.output}")
+        logger.info(f"Method:   {args.method}")
+        logger.info(f"Density:  {args.density}x")
+        logger.info("Generating point cloud, please wait...")
 
-    try:                                                                                                                                # Dispatch cloud generator.
-        generator_fn = generate_cloud_natural if args.method == "natural" else generate_cloud_regular                                   # Select natural or regular engine.
-        result       = generator_fn(                                                                                                    # Execute selected pipeline.
-            csv_file=args.input,                                                                                                        # Input contour CSV.
-            output_file=args.output,                                                                                                    # Output cloud CSV.
-            inside_regions=args.inside_regions,                                                                                         # Subregion hole flag.
-            density_multiplier=args.density,                                                                                            # Density multiplier.
-            preserve_boundary=args.preserve_boundary,                                                                                   # Boundary preservation flag.
-        )                                                                                                                               # End generation call.
+    try:
+        generator_fn = (
+            generate_cloud_natural if args.method == "natural" else generate_cloud_regular
+        )
+        result = generator_fn(
+            csv_file=args.input,
+            output_file=args.output,
+            inside_regions=args.inside_regions,
+            density_multiplier=args.density,
+            preserve_boundary=args.preserve_boundary,
+        )
 
-        if not args.quiet:                                                                                                              # Log generation telemetry.
-            logger.info("\nSuccess!")                                                                                                   # Success banner.
-            logger.info(f"Total points generated: {result.get('total_nodes', 'Unknown')}")                                              # Node total.
-            logger.info(f"Regions generated:      {result.get('regions_generated', 'Unknown')}")                                        # Region count.
-            v_png = result.get("visualization_file", "")                                                                                # PNG figure path.
-            v_svg = result.get("visualization_svg_file", "")                                                                            # SVG figure path.
-            logger.info(f"Visualizations saved to {v_png} and {v_svg}")                                                                 # Visualization paths.
+        if not args.quiet:
+            logger.info("\nSuccess!")
+            logger.info(f"Total points generated: {result.get('total_nodes', 'Unknown')}")
+            logger.info(f"Regions generated:      {result.get('regions_generated', 'Unknown')}")
+            v_png = result.get("visualization_file", "")
+            v_svg = result.get("visualization_svg_file", "")
+            logger.info(f"Visualizations saved to {v_png} and {v_svg}")
 
-    except Exception as exc:                                                                                                            # Handle unexpected CLI failure.
-        logger.error(f"\nError generating cloud: {exc}")                                                                                # Log error details.
-        sys.exit(1)                                                                                                                     # Exit with failure status.
+    except Exception as exc:
+        logger.error(f"\nError generating cloud: {exc}")
+        sys.exit(1)
 
-def handle_reduce(args: argparse.Namespace) -> None:                                                                                    # CLI reduce subcommand handler.
+
+def handle_reduce(args: argparse.Namespace) -> None:
     """
     handle_reduce
     Execute the 'reduce' subcommand to thin region 1 of an existing point cloud CSV.
     """
-    if not os.path.exists(args.input):                                                                                                  # Validate input CSV path.
-        logger.error(f"Error: Input file '{args.input}' not found.")                                                                    # Log missing input path.
-        sys.exit(1)                                                                                                                     # Exit with failure status.
+    if not os.path.exists(args.input):
+        logger.error(f"Error: Input file '{args.input}' not found.")
+        sys.exit(1)
 
-    if not args.quiet:                                                                                                                  # Emit progress summary.
-        logger.info("mGFD CloudGenerator - Reduce")                                                                                     # Header title.
-        logger.info("============================")                                                                                     # Header divider.
-        logger.info(f"Input:      {args.input}")                                                                                        # Input path.
-        logger.info(f"Output:     {args.output}")                                                                                       # Output path.
-        logger.info(f"Multiplier: {args.multiplier}")                                                                                   # Reduction passes.
-        logger.info("Reducing point cloud, please wait...")                                                                             # Status line.
+    if not args.quiet:
+        logger.info("mGFD CloudGenerator - Reduce")
+        logger.info("============================")
+        logger.info(f"Input:      {args.input}")
+        logger.info(f"Output:     {args.output}")
+        logger.info(f"Multiplier: {args.multiplier}")
+        logger.info("Reducing point cloud, please wait...")
 
-    try:                                                                                                                                # Execute cloud reduction.
-        result = reduce_points_by_region(                                                                                               # Run regional reduction.
-            input_csv=args.input,                                                                                                       # Source cloud CSV.
-            output_csv=args.output,                                                                                                     # Destination CSV.
-            multiplier=args.multiplier,                                                                                                 # Reduction pass count.
-        )                                                                                                                               # End reduction call.
+    try:
+        result = reduce_points_by_region(
+            input_csv=args.input,
+            output_csv=args.output,
+            multiplier=args.multiplier,
+        )
 
-        if result is not None:                                                                                                          # Render reduced cloud plots.
-            if not args.quiet:                                                                                                          # Emit completion summary.
-                logger.info("\nSuccess!")                                                                                               # Success banner.
-                logger.info(f"Total points after reduction: {len(result)}")                                                             # Remaining node total.
+        if result is not None:
+            if not args.quiet:
+                logger.info("\nSuccess!")
+                logger.info(f"Total points after reduction: {len(result)}")
 
-            points          = np.array([(row["x"], row["y"]) for row in result])                                                        # Extract coordinates array.
-            regions_list    = [row.get("region", 1) for row in result]                                                                  # Extract region IDs.
-            classifications = [row.get("classification", "interior") for row in result]                                                 # Extract node labels.
-            output_base     = os.path.splitext(args.output)[0]                                                                          # Output image path prefix.
+            points = np.array([(row["x"], row["y"]) for row in result])
+            regions_list = [row.get("region", 1) for row in result]
+            classifications = [row.get("classification", "interior") for row in result]
+            output_base = os.path.splitext(args.output)[0]
 
-            create_visualization(points, regions_list, output_base, classifications)                                                    # Save PNG and SVG plots.
-            if not args.quiet:                                                                                                          # Log saved visualization paths.
-                logger.info(f"Visualizations saved to {output_base}.png and {output_base}.svg")                                         # Plot file paths.
-        else:                                                                                                                           # Reduction returned failure.
-            logger.error("\nError: Failed to reduce cloud. Check logs for details.")                                                    # Log failure message.
-            sys.exit(1)                                                                                                                 # Exit with failure status.
+            create_visualization(points, regions_list, output_base, classifications)
+            if not args.quiet:
+                logger.info(f"Visualizations saved to {output_base}.png and {output_base}.svg")
+        else:
+            logger.error("\nError: Failed to reduce cloud. Check logs for details.")
+            sys.exit(1)
 
-    except Exception as exc:                                                                                                            # Handle unexpected CLI failure.
-        logger.error(f"\nError reducing cloud: {exc}")                                                                                  # Log error details.
-        sys.exit(1)                                                                                                                     # Exit with failure status.
+    except Exception as exc:
+        logger.error(f"\nError reducing cloud: {exc}")
+        sys.exit(1)
 
-def main() -> None:                                                                                                                     # Main CLI entry point.
+
+def main() -> None:
     """
     main
     Configure the `mgfd-cloud` argument parser and dispatch 'generate' or 'reduce'.
     """
-    logging.basicConfig(level=logging.INFO, format="%(message)s")                                                                       # Configure CLI log format.
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    parser = argparse.ArgumentParser(                                                                                                   # Build root CLI parser.
-        description="mGFD CloudGenerator - Point cloud generation and optimization suite.",                                             # Program description.
-    )                                                                                                                                   # End parser creation.
-    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress non-error console output.")                                # Global quiet option.
+    parser = argparse.ArgumentParser(
+        description="mGFD CloudGenerator - Point cloud generation and optimization suite.",
+    )
+    parser.add_argument(
+        "-q", "--quiet", action="store_true", help="Suppress non-error console output."
+    )
 
-    subparsers          = parser.add_subparsers(dest="command", help="Available commands")                                              # Register subcommands.
-    subparsers.required = True                                                                                                          # Require explicit subcommand.
+    # Register 'generate' and 'reduce' subcommands and dispatch the chosen handler
+    subparsers = parser.add_subparsers(dest="command", help="Available commands")
+    subparsers.required = True
 
-    parser_gen = subparsers.add_parser("generate", help="Generate a point cloud from boundary contours.")                               # Generate subcommand parser.
-    parser_gen.add_argument("-i", "--input", required=True, help="Input CSV file containing the boundary contours.")                    # Input contour CSV flag.
-    parser_gen.add_argument("-o", "--output", required=True, help="Output CSV file where the point cloud will be saved.")               # Output cloud CSV flag.
-    parser_gen.add_argument(                                                                                                            # Method selector flag.
-        "-m", "--method", choices=["natural", "regular"], default="natural",                                                            # Allowed generation methods.
-        help="Point generation method: 'natural' (Poisson-Disk) or 'regular' (Grid-based).",                                            # Help description.
-    )                                                                                                                                   # End method flag.
-    parser_gen.add_argument(                                                                                                            # Interior regions flag.
-        "--inside-regions", action="store_true",                                                                                        # Boolean switch.
-        help="If specified, generate points inside holes (islands) too.",                                                               # Help description.
-    )                                                                                                                                   # End interior flag.
-    parser_gen.add_argument(                                                                                                            # Density multiplier flag.
-        "-d", "--density", type=float, default=1.0,                                                                                     # Float multiplier.
-        help="Density multiplier. Higher value = denser cloud.",                                                                        # Help description.
-    )                                                                                                                                   # End density flag.
-    parser_gen.add_argument(                                                                                                            # Boundary preservation flag.
-        "--preserve-boundary", action="store_true",                                                                                     # Boolean switch.
-        help="Preserve exact input boundary coordinates without resampling.",                                                           # Help description.
-    )                                                                                                                                   # End preserve flag.
-    parser_gen.set_defaults(func=handle_generate)                                                                                       # Bind generate handler.
+    parser_gen = subparsers.add_parser(
+        "generate", help="Generate a point cloud from boundary contours."
+    )
+    parser_gen.add_argument(
+        "-i", "--input", required=True, help="Input CSV file containing the boundary contours."
+    )
+    parser_gen.add_argument(
+        "-o", "--output", required=True, help="Output CSV file where the point cloud will be saved."
+    )
+    parser_gen.add_argument(
+        "-m",
+        "--method",
+        choices=["natural", "regular"],
+        default="natural",
+        help="Point generation method: 'natural' (Poisson-Disk) or 'regular' (Grid-based).",
+    )
+    parser_gen.add_argument(
+        "--inside-regions",
+        action="store_true",
+        help="If specified, generate points inside holes (islands) too.",
+    )
+    parser_gen.add_argument(
+        "-d",
+        "--density",
+        type=float,
+        default=1.0,
+        help="Density multiplier. Higher value = denser cloud.",
+    )
+    parser_gen.add_argument(
+        "--preserve-boundary",
+        action="store_true",
+        help="Preserve exact input boundary coordinates without resampling.",
+    )
+    parser_gen.set_defaults(func=handle_generate)
 
-    parser_red = subparsers.add_parser("reduce", help="Reduce an existing point cloud density.")                                        # Reduce subcommand parser.
-    parser_red.add_argument("-i", "--input", required=True, help="Input CSV file containing an existing point cloud.")                  # Input cloud CSV flag.
-    parser_red.add_argument("-o", "--output", required=True, help="Output CSV file where the reduced point cloud will be saved.")       # Output cloud CSV flag.
-    parser_red.add_argument(                                                                                                            # Pass multiplier flag.
-        "--multiplier", type=int, default=2,                                                                                            # Integer pass count.
-        help="Reduction multiplier. 1 = ~50% reduction. 2 = ~75% reduction.",                                                           # Help description.
-    )                                                                                                                                   # End multiplier flag.
-    parser_red.set_defaults(func=handle_reduce)                                                                                         # Bind reduce handler.
+    parser_red = subparsers.add_parser("reduce", help="Reduce an existing point cloud density.")
+    parser_red.add_argument(
+        "-i", "--input", required=True, help="Input CSV file containing an existing point cloud."
+    )
+    parser_red.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        help="Output CSV file where the reduced point cloud will be saved.",
+    )
+    parser_red.add_argument(
+        "--multiplier",
+        type=int,
+        default=2,
+        help="Reduction multiplier. 1 = ~50%% reduction. 2 = ~75%% reduction.",
+    )
+    parser_red.set_defaults(func=handle_reduce)
 
-    args = parser.parse_args()                                                                                                          # Parse CLI arguments.
-    args.func(args)                                                                                                                     # Invoke subcommand handler.
+    args = parser.parse_args()
+    args.func(args)
 
-if __name__ == "__main__":                                                                                                              # Direct script execution guard.
-    main()                                                                                                                              # Launch CLI entry point.
+
+if __name__ == "__main__":
+    main()

@@ -30,8 +30,7 @@ jobs:
           pip install -e ".[test]" flake8 mypy build twine
 
       - name: Lint with flake8
-        run: |
-          flake8 src/mGFD/ --ignore=E501,E241,E262,E221,E261,E201,E202,E251,E266,E226,W291,E231,E272,E116,W293,F401,F403,E712,E111,E114,E128,E127,E122,E722,E701,W391,E302,E305,W503,W504,E741,F841
+        run: flake8 src/mGFD/ --max-line-length=120 --extend-ignore=E203,W503
 
       - name: Type check with mypy
         run: mypy src/mGFD/ --config-file mypy.ini

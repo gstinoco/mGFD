@@ -43,52 +43,58 @@ Last Modification:
     December, 2026.
 """
 
-## Library importation.
-import numpy as np                                                                                                                      # Core numerical operations.
-import numba as nb                                                                                                                      # JIT compilation.
-import shapely                                                                                                                          # Vectorized geometric predicates.
+from typing import Any, Callable, List, Optional, Tuple
 
-from typing import Any, Callable, List, Optional, Tuple                                                                                 # Type hinting.
-from shapely.geometry import MultiPolygon, Polygon                                                                                      # Planar polygon geometries.
+import numba as nb
+import numpy as np
+import shapely
+from shapely.geometry import MultiPolygon, Polygon
 
-CLOUD_FACTORS = {                                                                                                                       # Global spacing defaults.
-    "adaptive_factor": 0.15,                                                                                                            # Factor scaling boundary spacing.
-    "default_cloud_size": 0.05,                                                                                                         # Fallback cloud spacing.
-    "boundary_refinement": 0.02,                                                                                                        # Fallback boundary tolerance.
-}                                                                                                                                       # End default factors.
+CLOUD_FACTORS = {
+    "adaptive_factor": 0.15,
+    "default_cloud_size": 0.05,
+    "boundary_refinement": 0.02,
+}
 
-def calculate_cloud_size(region_points: List[Tuple[float, float]]) -> float:                                                            # Calculate adaptive cloud size.
+
+def calculate_cloud_size(region_points: List[Tuple[float, float]]) -> float:
+    """Calculate adaptive cloud spacing bounded below by ``bbox_span / 250.0``.
+
+    Parameters
+    ----------
+    region_points : list of (float, float)
+        Ordered boundary contour coordinates.
+
+    Returns
+    -------
+    float
+        Target inter-node spacing.
     """
-    calculate_cloud_size
-    Calculate adaptive cloud spacing from consecutive boundary vertex distances, bounded
-    below by bounding_box_span / 250.0 to prevent runaway densities on ultra-dense contours.
+    try:
+        if len(region_points) < 2:
+            return CLOUD_FACTORS["default_cloud_size"]
 
-    Input:
-        region_points       List[Tuple[float, float]]       Boundary contour coordinates.
+        # Compute consecutive edge lengths along the boundary contour and scale
+        # their mean by the adaptive spacing factor. The lower bound of
+        # bbox_span / 250 prevents dense polygon vertices (such as finely
+        # digitized coastlines) from triggering millions of interior nodes.
+        pts_arr = np.asarray(region_points, dtype=np.float64)
+        diffs = np.diff(pts_arr, axis=0)
+        distances = np.hypot(diffs[:, 0], diffs[:, 1])
 
-    Output:
-        cloud_size          float                           Target inter-node spacing.
-    """
-    try:                                                                                                                                # Guard geometry calculations.
-        if len(region_points) < 2:                                                                                                      # Need at least two vertices.
-            return CLOUD_FACTORS["default_cloud_size"]                                                                                  # Fallback to default size.
+        if len(distances) > 0:
+            cloud_size = float(np.mean(distances)) * CLOUD_FACTORS["adaptive_factor"]
+            bbox_span = max(float(np.ptp(pts_arr[:, 0])), float(np.ptp(pts_arr[:, 1])))
+            if bbox_span > 0.0:
+                cloud_size = max(cloud_size, bbox_span / 250.0)
+            return float(cloud_size)
+        return CLOUD_FACTORS["default_cloud_size"]
 
-        pts_arr   = np.asarray(region_points, dtype=np.float64)                                                                         # Convert contour to ndarray.
-        diffs     = np.diff(pts_arr, axis=0)                                                                                            # Consecutive edge vectors.
-        distances = np.hypot(diffs[:, 0], diffs[:, 1])                                                                                  # Euclidean edge lengths.
+    except Exception:
+        return CLOUD_FACTORS["default_cloud_size"]
 
-        if len(distances) > 0:                                                                                                          # Ensure non-empty edges.
-            cloud_size = float(np.mean(distances)) * CLOUD_FACTORS["adaptive_factor"]                                                   # Apply adaptive scale factor.
-            bbox_span  = max(float(np.ptp(pts_arr[:, 0])), float(np.ptp(pts_arr[:, 1])))                                                # Domain bounding-box span.
-            if bbox_span > 0.0:                                                                                                         # Guard non-degenerate span.
-                cloud_size = max(cloud_size, bbox_span / 250.0)                                                                         # Enforce domain-scale lower bound.
-            return float(cloud_size)                                                                                                    # Return target spacing.
-        return CLOUD_FACTORS["default_cloud_size"]                                                                                      # Fallback when no edges exist.
 
-    except Exception:                                                                                                                   # Fallback on invalid input.
-        return CLOUD_FACTORS["default_cloud_size"]                                                                                      # Return default spacing.
-
-def create_closed_contour(points: List[Tuple[float, float]]) -> List[Tuple[float, float]]:                                              # Ensure contour is closed.
+def create_closed_contour(points: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
     """
     create_closed_contour
     Ensure a polygon contour starts and ends at the same vertex.
@@ -99,14 +105,15 @@ def create_closed_contour(points: List[Tuple[float, float]]) -> List[Tuple[float
     Output:
         closed_contour      List[Tuple[float, float]]       Closed vertex sequence.
     """
-    if len(points) < 3:                                                                                                                 # Require at least three vertices.
-        raise ValueError("At least 3 points are needed to create a contour")                                                            # Reject degenerate contour.
+    if len(points) < 3:
+        raise ValueError("At least 3 points are needed to create a contour")
 
-    if points[0] != points[-1]:                                                                                                         # Check whether loop is open.
-        return points + [points[0]]                                                                                                     # Close by repeating first vertex.
-    return points                                                                                                                       # Return already-closed contour.
+    if points[0] != points[-1]:
+        return points + [points[0]]
+    return points
 
-def make_valid_polygon(contour: List[Tuple[float, float]]) -> Any:                                                                      # Build valid Shapely polygon.
+
+def make_valid_polygon(contour: List[Tuple[float, float]]) -> Any:
     """
     make_valid_polygon
     Construct a Shapely Polygon from a closed contour and repair self-intersections if needed.
@@ -117,12 +124,15 @@ def make_valid_polygon(contour: List[Tuple[float, float]]) -> Any:              
     Output:
         polygon             Polygon or MultiPolygon         Valid Shapely geometry.
     """
-    polygon = Polygon(contour)                                                                                                          # Construct raw Shapely polygon.
-    if not polygon.is_valid:                                                                                                            # Check topological validity.
-        polygon = polygon.buffer(0)                                                                                                     # Repair self-intersections.
-    return polygon                                                                                                                      # Return cleaned geometry.
+    # Shapely's zero-width buffer heals bow-tie vertices and minor contour
+    # self-intersections before downstream boolean or containment queries.
+    polygon = Polygon(contour)
+    if not polygon.is_valid:
+        polygon = polygon.buffer(0)
+    return polygon
 
-def filter_points_outside_holes(points: np.ndarray, hole_polygons: List[Any]) -> np.ndarray:                                            # Remove points inside holes.
+
+def filter_points_outside_holes(points: np.ndarray, hole_polygons: List[Any]) -> np.ndarray:
     """
     filter_points_outside_holes
     Exclude any 2D points that fall strictly inside any of the supplied hole polygons.
@@ -134,15 +144,20 @@ def filter_points_outside_holes(points: np.ndarray, hole_polygons: List[Any]) ->
     Output:
         clean_points        k x 2 ndarray                   Points strictly outside all holes.
     """
-    if not hole_polygons or len(points) == 0:                                                                                           # Fast path without holes/points.
-        return points                                                                                                                   # Return input unchanged.
+    if not hole_polygons or len(points) == 0:
+        return points
 
-    clean_mask = np.ones(len(points), dtype=bool)                                                                                       # Initialize keep mask.
-    for hole_poly in hole_polygons:                                                                                                     # Check each hole polygon.
-        clean_mask &= ~shapely.contains_xy(hole_poly, points[:, 0], points[:, 1])                                                       # Exclude points inside hole.
-    return points[clean_mask]                                                                                                           # Return verified exterior points.
+    # Accumulate a vectorized keep-mask across all hole polygons so points
+    # inside any interior void are dropped in a single final slice.
+    clean_mask = np.ones(len(points), dtype=bool)
+    for hole_poly in hole_polygons:
+        clean_mask &= ~shapely.contains_xy(hole_poly, points[:, 0], points[:, 1])
+    return points[clean_mask]
 
-def calculate_dynamic_boundary_refinement(points: np.ndarray, cloud_size: Optional[float] = None) -> float:                             # Dynamic boundary tolerance.
+
+def calculate_dynamic_boundary_refinement(
+    points: np.ndarray, cloud_size: Optional[float] = None
+) -> float:
     """
     calculate_dynamic_boundary_refinement
     Estimate an appropriate boundary classification distance tolerance from point density,
@@ -155,47 +170,54 @@ def calculate_dynamic_boundary_refinement(points: np.ndarray, cloud_size: Option
     Output:
         dynamic_refinement  float                           Boundary distance tolerance.
     """
-    if len(points) < 2:                                                                                                                 # Require at least two nodes.
-        return CLOUD_FACTORS["boundary_refinement"]                                                                                     # Return default tolerance.
+    if len(points) < 2:
+        return CLOUD_FACTORS["boundary_refinement"]
 
-    try:                                                                                                                                # Guard statistical estimation.
-        points_array  = np.array(points, dtype=float)                                                                                   # Convert to float array.
-        domain_width  = np.max(points_array[:, 0]) - np.min(points_array[:, 0])                                                         # Domain extent in X.
-        domain_height = np.max(points_array[:, 1]) - np.min(points_array[:, 1])                                                         # Domain extent in Y.
-        domain_area   = domain_width * domain_height                                                                                    # Bounding box area.
+    try:
+        # Estimate local node spacing from a bounded random subsample (at most
+        # 500 points) to avoid O(m^2) pairwise distance matrices on large clouds.
+        points_array = np.array(points, dtype=float)
+        domain_width = np.max(points_array[:, 0]) - np.min(points_array[:, 0])
+        domain_height = np.max(points_array[:, 1]) - np.min(points_array[:, 1])
+        domain_area = domain_width * domain_height
 
-        sample_size    = min(500, len(points_array))                                                                                    # Cap pairwise sample size.
-        sample_indices = np.random.choice(len(points_array), sample_size, replace=False)                                                # Random node subset.
-        sample_points  = points_array[sample_indices]                                                                                   # Extract sampled coordinates.
+        sample_size = min(500, len(points_array))
+        sample_indices = np.random.choice(len(points_array), sample_size, replace=False)
+        sample_points = points_array[sample_indices]
 
-        diff      = sample_points[:, np.newaxis, :] - sample_points[np.newaxis, :, :]                                                   # Pairwise coordinate offsets.
-        distances = np.sqrt(np.sum(diff**2, axis=-1))                                                                                   # Pairwise Euclidean distances.
-        np.fill_diagonal(distances, np.inf)                                                                                             # Exclude self-distances.
-        avg_nearest_distance = float(np.mean(np.min(distances, axis=1)))                                                                # Mean nearest-neighbor distance.
+        diff = sample_points[:, np.newaxis, :] - sample_points[np.newaxis, :, :]
+        distances = np.sqrt(np.sum(diff**2, axis=-1))
+        np.fill_diagonal(distances, np.inf)
+        avg_nearest_distance = float(np.mean(np.min(distances, axis=1)))
 
-        point_density            = len(points_array) / domain_area if domain_area > 0 else 1.0                                          # Global point density.
-        density_based_refinement = 1.0 / np.sqrt(point_density) if point_density > 0 else 0.01                                          # Density spacing estimate.
+        # Combine nearest-neighbor spacing with global point-density spacing,
+        # or anchor directly to cloud_size when the target spacing is known.
+        point_density = len(points_array) / domain_area if domain_area > 0 else 1.0
+        density_based_refinement = 1.0 / np.sqrt(point_density) if point_density > 0 else 0.01
 
-        refinement_candidates = [avg_nearest_distance * 0.3, density_based_refinement * 0.1]                                            # Candidate tolerance estimates.
-        if cloud_size:                                                                                                                  # Prefer explicit cloud spacing.
-            dynamic_refinement = cloud_size * 0.05                                                                                      # Fraction of target spacing.
-        else:                                                                                                                           # Fall back to statistical median.
-            dynamic_refinement = float(np.median(refinement_candidates))                                                                # Median candidate tolerance.
+        refinement_candidates = [avg_nearest_distance * 0.3, density_based_refinement * 0.1]
+        if cloud_size:
+            dynamic_refinement = cloud_size * 0.05
+        else:
+            dynamic_refinement = float(np.median(refinement_candidates))
 
-        min_refinement = 0.0001                                                                                                         # Lower clamp floor.
-        if cloud_size:                                                                                                                  # Scale lower floor with spacing.
-            min_refinement = max(min_refinement, cloud_size * 0.005)                                                                    # Keep minimum fraction of h.
+        # Clamp the tolerance to safe domain-relative bounds so neither
+        # boundary nodes are missed nor interior nodes are misclassified.
+        min_refinement = 0.0001
+        if cloud_size:
+            min_refinement = max(min_refinement, cloud_size * 0.005)
 
-        max_refinement = min(domain_width, domain_height) * 0.02                                                                        # Upper clamp relative to domain.
-        if cloud_size:                                                                                                                  # Respect spacing scale.
-            max_refinement = max(max_refinement, cloud_size * 1.0)                                                                      # Upper bound from spacing.
+        max_refinement = min(domain_width, domain_height) * 0.02
+        if cloud_size:
+            max_refinement = max(max_refinement, cloud_size * 1.0)
 
-        return float(np.clip(dynamic_refinement, min_refinement, max_refinement))                                                       # Return clamped tolerance.
+        return float(np.clip(dynamic_refinement, min_refinement, max_refinement))
 
-    except Exception:                                                                                                                   # Fallback on failure.
-        return CLOUD_FACTORS["boundary_refinement"]                                                                                     # Return default tolerance.
+    except Exception:
+        return CLOUD_FACTORS["boundary_refinement"]
 
-def extract_poly_contours(geometry: Any) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:                                      # Extract contours for JIT routines.
+
+def extract_poly_contours(geometry: Any) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     extract_poly_contours
     Decompose a Shapely Polygon or MultiPolygon into flattened exterior and hole coordinate
@@ -210,90 +232,122 @@ def extract_poly_contours(geometry: Any) -> Tuple[np.ndarray, np.ndarray, np.nda
         flat_holes      m x 2 ndarray               Flattened hole boundary vertices.
         hole_offsets    k ndarray                   CSR offsets for each hole contour.
     """
-    if isinstance(geometry, Polygon):                                                                                                   # Single polygon geometry.
-        ext_list  = [np.array(geometry.exterior.coords, dtype=np.float64)]                                                              # Single exterior contour.
-        hole_list = [np.array(interior.coords, dtype=np.float64) for interior in geometry.interiors]                                    # Hole contours list.
-    elif isinstance(geometry, MultiPolygon):                                                                                            # MultiPolygon collection.
-        ext_list  = [np.array(p.exterior.coords, dtype=np.float64) for p in geometry.geoms]                                             # Exterior contours per part.
-        hole_list = [np.array(interior.coords, dtype=np.float64) for p in geometry.geoms for interior in p.interiors]                   # All hole contours across parts.
-    elif hasattr(geometry, "exterior"):                                                                                                 # Polygon-like duck typing.
-        ext_list  = [np.array(geometry.exterior.coords, dtype=np.float64)]                                                              # Exterior coordinates.
-        has_int   = hasattr(geometry, "interiors")                                                                                      # Check for interior holes.
-        hole_list = [np.array(i.coords, dtype=np.float64) for i in geometry.interiors] if has_int else []                               # Extract holes if present.
-    elif hasattr(geometry, "geoms"):                                                                                                    # Collection duck typing.
-        ext_list  = [np.array(p.exterior.coords, dtype=np.float64) for p in geometry.geoms if hasattr(p, "exterior")]                   # Extract exteriors.
-        hole_list = [np.array(i.coords, dtype=np.float64) for p in geometry.geoms if hasattr(p, "interiors") for i in p.interiors]      # Extract interior holes.
-    else:                                                                                                                               # Raw coordinate sequence fallback.
-        ext_list  = [np.array(geometry, dtype=np.float64)]                                                                              # Wrap as single exterior.
-        hole_list = []                                                                                                                  # No holes present.
+    # Collect exterior shells and interior hole rings from Shapely Polygon,
+    # MultiPolygon, duck-typed geometry containers, or raw coordinate lists.
+    if isinstance(geometry, Polygon):
+        ext_list = [np.array(geometry.exterior.coords, dtype=np.float64)]
+        hole_list = [np.array(interior.coords, dtype=np.float64) for interior in geometry.interiors]
+    elif isinstance(geometry, MultiPolygon):
+        ext_list = [np.array(p.exterior.coords, dtype=np.float64) for p in geometry.geoms]
+        hole_list = [
+            np.array(interior.coords, dtype=np.float64)
+            for p in geometry.geoms
+            for interior in p.interiors
+        ]
+    elif hasattr(geometry, "exterior"):
+        ext_list = [np.array(geometry.exterior.coords, dtype=np.float64)]
+        has_int = hasattr(geometry, "interiors")
+        hole_list = (
+            [np.array(i.coords, dtype=np.float64) for i in geometry.interiors] if has_int else []
+        )
+    elif hasattr(geometry, "geoms"):
+        ext_list = [
+            np.array(p.exterior.coords, dtype=np.float64)
+            for p in geometry.geoms
+            if hasattr(p, "exterior")
+        ]
+        hole_list = [
+            np.array(i.coords, dtype=np.float64)
+            for p in geometry.geoms
+            if hasattr(p, "interiors")
+            for i in p.interiors
+        ]
+    else:
+        ext_list = [np.array(geometry, dtype=np.float64)]
+        hole_list = []
 
-    flat_ext    = np.vstack(ext_list) if len(ext_list) > 0 else np.empty((0, 2), dtype=np.float64)                                      # Concatenate exterior vertices.
-    ext_offsets = np.zeros(len(ext_list) + 1, dtype=np.int32)                                                                           # Allocate exterior CSR offsets.
-    if len(ext_list) > 0:                                                                                                               # Populate offsets if non-empty.
-        ext_offsets[1:] = np.cumsum([len(e) for e in ext_list])                                                                         # Cumulative exterior lengths.
+    # Pack variable-length rings into contiguous (N, 2) coordinate buffers plus
+    # CSR offset arrays so Numba JIT kernels can scan contours without Python
+    # list overhead.
+    flat_ext = np.vstack(ext_list) if len(ext_list) > 0 else np.empty((0, 2), dtype=np.float64)
+    ext_offsets = np.zeros(len(ext_list) + 1, dtype=np.int32)
+    if len(ext_list) > 0:
+        ext_offsets[1:] = np.cumsum([len(e) for e in ext_list])
 
-    if len(hole_list) > 0:                                                                                                              # When holes are present.
-        flat_holes       = np.vstack(hole_list)                                                                                         # Concatenate hole vertices.
-        hole_offsets     = np.zeros(len(hole_list) + 1, dtype=np.int32)                                                                 # Allocate hole CSR offsets.
-        hole_offsets[1:] = np.cumsum([len(h) for h in hole_list])                                                                       # Cumulative hole lengths.
-    else:                                                                                                                               # When no holes are present.
-        flat_holes   = np.empty((0, 2), dtype=np.float64)                                                                               # Empty hole coordinates array.
-        hole_offsets = np.zeros(1, dtype=np.int32)                                                                                      # Single zero offset.
+    if len(hole_list) > 0:
+        flat_holes = np.vstack(hole_list)
+        hole_offsets = np.zeros(len(hole_list) + 1, dtype=np.int32)
+        hole_offsets[1:] = np.cumsum([len(h) for h in hole_list])
+    else:
+        flat_holes = np.empty((0, 2), dtype=np.float64)
+        hole_offsets = np.zeros(1, dtype=np.int32)
 
-    return flat_ext, ext_offsets, flat_holes, hole_offsets                                                                              # Return CSR contour arrays.
+    return flat_ext, ext_offsets, flat_holes, hole_offsets
 
-@nb.njit(cache=True, fastmath=True)                                                                                                     # Compile ray-casting kernel.
-def _is_point_in_polygon_jit(px: float, py: float, poly: np.ndarray) -> bool:                                                           # JIT single-contour ray casting.
+
+@nb.njit(cache=True, fastmath=True)
+def _is_point_in_polygon_jit(px: float, py: float, poly: np.ndarray) -> bool:
     """
     _is_point_in_polygon_jit
     Numba JIT ray-casting test determining whether (px, py) lies inside a closed polygon.
     """
-    inside = False                                                                                                                      # Initialize parity flag.
-    n      = poly.shape[0]                                                                                                              # Vertex count.
-    j      = n - 1                                                                                                                      # Previous vertex index.
+    # Even-odd horizontal ray-casting rule: count how many polygon edges cross
+    # the ray extending to +infinity from (px, py). An odd count means inside.
+    inside = False
+    n = poly.shape[0]
+    j = n - 1
 
-    for i in range(n):                                                                                                                  # Traverse polygon edges.
-        xi, yi = poly[i, 0], poly[i, 1]                                                                                                 # Current vertex.
-        xj, yj = poly[j, 0], poly[j, 1]                                                                                                 # Previous vertex.
+    for i in range(n):
+        xi, yi = poly[i, 0], poly[i, 1]
+        xj, yj = poly[j, 0], poly[j, 1]
 
-        intersect = ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi)                                          # Ray-edge intersection check.
-        if intersect:                                                                                                                   # Toggle parity on crossing.
-            inside = not inside                                                                                                         # Flip inclusion state.
-        j = i                                                                                                                           # Advance trailing vertex.
+        intersect = ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi)
+        if intersect:
+            inside = not inside
+        j = i
 
-    return inside                                                                                                                       # Return parity result.
+    return inside
 
-@nb.njit(cache=True, fastmath=True)                                                                                                     # Compile multi-contour kernel.
-def _is_point_in_multipoly_with_holes_jit(px: float, py: float,                                                                         # Multi-polygon test with holes.
-                                          flat_ext: np.ndarray, ext_offsets: np.ndarray,                                                # Flattened exterior contours.
-                                          flat_holes: np.ndarray, hole_offsets: np.ndarray) -> bool:                                    # Flattened hole contours.
+
+@nb.njit(cache=True, fastmath=True)
+def _is_point_in_multipoly_with_holes_jit(
+    px: float,
+    py: float,
+    flat_ext: np.ndarray,
+    ext_offsets: np.ndarray,
+    flat_holes: np.ndarray,
+    hole_offsets: np.ndarray,
+) -> bool:
     """
     _is_point_in_multipoly_with_holes_jit
     Numba JIT test for multipolygon domains with multiple exterior and interior hole contours.
     """
-    in_any_ext = False                                                                                                                  # Exterior containment flag.
-    num_ext    = len(ext_offsets) - 1                                                                                                   # Number of exterior contours.
+    # Step 1: verify the point lies inside at least one exterior shell.
+    in_any_ext = False
+    num_ext = len(ext_offsets) - 1
 
-    for e in range(num_ext):                                                                                                            # Check each exterior ring.
-        start = ext_offsets[e]                                                                                                          # Slice start.
-        end   = ext_offsets[e + 1]                                                                                                      # Slice end.
-        if _is_point_in_polygon_jit(px, py, flat_ext[start:end]):                                                                       # Test current exterior ring.
-            in_any_ext = True                                                                                                           # Point lies inside domain.
-            break                                                                                                                       # Stop scanning exteriors.
+    for e in range(num_ext):
+        start = ext_offsets[e]
+        end = ext_offsets[e + 1]
+        if _is_point_in_polygon_jit(px, py, flat_ext[start:end]):
+            in_any_ext = True
+            break
 
-    if not in_any_ext:                                                                                                                  # Reject exterior points.
-        return False                                                                                                                    # Outside all outer contours.
+    if not in_any_ext:
+        return False
 
-    num_holes = len(hole_offsets) - 1                                                                                                   # Number of hole contours.
-    for h in range(num_holes):                                                                                                          # Check each hole ring.
-        start = hole_offsets[h]                                                                                                         # Slice start.
-        end   = hole_offsets[h + 1]                                                                                                     # Slice end.
-        if _is_point_in_polygon_jit(px, py, flat_holes[start:end]):                                                                     # Reject points inside any hole.
-            return False                                                                                                                # Point lies in hole void.
+    # Step 2: reject the point if it falls inside any interior hole contour.
+    num_holes = len(hole_offsets) - 1
+    for h in range(num_holes):
+        start = hole_offsets[h]
+        end = hole_offsets[h + 1]
+        if _is_point_in_polygon_jit(px, py, flat_holes[start:end]):
+            return False
 
-    return True                                                                                                                         # Valid point inside domain.
+    return True
 
-def create_fast_polygon_checker(polygon: Any) -> Callable[[float, float], bool]:                                                        # Build fast containment checker.
+
+def create_fast_polygon_checker(polygon: Any) -> Callable[[float, float], bool]:
     """
     create_fast_polygon_checker
     Return a fast point-in-polygon predicate supporting holes and multipolygons, using
@@ -305,18 +359,24 @@ def create_fast_polygon_checker(polygon: Any) -> Callable[[float, float], bool]:
     Output:
         contains        Callable                    Predicate (x, y) -> bool.
     """
-    try:                                                                                                                                # Probe Shapely GEOS support.
-        shapely.contains_xy(polygon, 0.0, 0.0)                                                                                          # Smoke-test vectorized call.
+    # Probe Shapely's C-level GEOS containment once; if the geometry is not a
+    # Shapely object or GEOS raises an error, fall back to CSR Numba ray-casting.
+    try:
+        shapely.contains_xy(polygon, 0.0, 0.0)
 
-        def contains_shapely(x: float, y: float) -> bool:                                                                               # GEOS containment closure.
-            return bool(shapely.contains_xy(polygon, x, y))                                                                             # Exact GEOS inclusion test.
+        def contains_shapely(x: float, y: float) -> bool:
+            return bool(shapely.contains_xy(polygon, x, y))
 
-        return contains_shapely                                                                                                         # Return GEOS predicate.
+        return contains_shapely
 
-    except Exception:                                                                                                                   # Fall back to Numba ray-casting.
-        flat_ext, ext_offsets, flat_holes, hole_offsets = extract_poly_contours(polygon)                                                # Flatten contours once.
+    except Exception:
+        flat_ext, ext_offsets, flat_holes, hole_offsets = extract_poly_contours(polygon)
 
-        def contains_jit(x: float, y: float) -> bool:                                                                                   # JIT ray-casting closure.
-            return bool(_is_point_in_multipoly_with_holes_jit(x, y, flat_ext, ext_offsets, flat_holes, hole_offsets))                   # Evaluate JIT predicate.
+        def contains_jit(x: float, y: float) -> bool:
+            return bool(
+                _is_point_in_multipoly_with_holes_jit(
+                    x, y, flat_ext, ext_offsets, flat_holes, hole_offsets
+                )
+            )
 
-        return contains_jit                                                                                                             # Return JIT predicate.
+        return contains_jit

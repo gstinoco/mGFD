@@ -1,220 +1,203 @@
-"""
-mGFD.oop.boundary - Boundary Condition Abstractions for mGFD OOP Interface
+"""Boundary condition abstractions for the mGFD object-oriented interface.
 
-Overview:
-    This module provides object-oriented abstractions for boundary conditions in mGFD,
-    including Dirichlet and Neumann boundary conditions, supporting callables, scalars,
-    NumPy arrays, and Pandas Series/DataFrames.
+Public API
+----------
+BoundaryCondition
+    Base representation for scalar, array, or callable boundary data.
+Dirichlet
+    Prescribed boundary values ``u = value``.
+Neumann
+    Prescribed outward normal fluxes ``du/dn = value``.
 
-Public API:
-    BoundaryCondition   Base class for boundary conditions.
-    Dirichlet           Dirichlet boundary condition class (u = val).
-    Neumann             Neumann boundary condition class (du/dn = val).
-
-Credits:
-    All the codes presented below were developed by:
-        Dr. Gerardo Tinoco-Guerrero
-        Dr. Francisco Javier Domínguez-Mota
-        Dr. José Alberto Guzmán-Torres
-        Universidad Michoacana de San Nicolás de Hidalgo
-        gerardo.tinoco@umich.mx
-
-Date:
-    September, 2026.
+Credits
+-------
+Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
+and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
+Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA-MATH.
 """
 
-## Library importation.
-import numpy as np                                                                                                                      # Core numerical operations.
-from scipy.spatial import cKDTree                                                                                                       # Fast spatial coordinate lookup.
-from typing import Union, Callable, Any, Optional                                                                                       # Type hinting interfaces.
-from mGFD.exceptions import InputTypeError                                                                                              # Custom input exception.
+from typing import Any, Callable, Optional, Union
 
-class BoundaryCondition:                                                                                                                # Base boundary condition class.
+import numpy as np
+from scipy.spatial import cKDTree
+
+from mGFD.exceptions import InputTypeError
+
+
+class BoundaryCondition:
+    """Base class for Dirichlet and Neumann boundary specifications.
+
+    Supports scalar constants, 1D/2D NumPy arrays (or Pandas objects), and
+    callables accepting ``(x, y)``, ``(x, y, t)``, ``(x, y, nx, ny)``, or
+    ``(x, y, t, nx, ny)``.
+
+    Parameters
+    ----------
+    value : float, callable, or array_like, default=0.0
+        Boundary value or normal flux specification.
+    where : callable, optional
+        Spatial selector ``where(x, y) -> bool_mask`` restricting where this
+        condition applies when mixing multiple boundary segments.
+
+    Raises
+    ------
+    InputTypeError
+        If ``value`` is not a numeric scalar, callable, or array-like object.
     """
-    Base class for boundary condition representations in mGFD.
-    
-    Provides a standardized abstraction to represent constant, functional, or array-based values 
-    evaluated precisely along the boundary nodes of a point cloud. Includes automated fallback 
-    logic for vectorized callable evaluation and coordinate-based lookups via cKDTree.
+
+    is_neumann: bool = False
+
+    def __init__(
+        self,
+        value: Union[float, Callable, np.ndarray, Any] = 0.0,
+        where: Optional[Callable] = None,
+    ) -> None:
+        valid_scalar = isinstance(value, (int, float, np.number))
+        valid_callable = callable(value)
+        valid_array = (
+            hasattr(value, "to_numpy")
+            or hasattr(value, "toarray")
+            or isinstance(value, (np.ndarray, list, tuple))
+        )
+        if not (valid_scalar or valid_callable or valid_array):
+            raise InputTypeError(
+                "Boundary condition 'value' must be a callable, ndarray, or numeric constant."
+            )
+
+        self.value = value
+        self.where = where
+        self.points: Optional[np.ndarray] = None
+        self.t_span = (0.0, 1.0)
+
+    def __call__(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        t: Any = 0.0,
+        coef: Optional[Any] = None,
+        nx: Optional[np.ndarray] = None,
+        ny: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
+        """Evaluate the boundary condition at coordinates ``(x, y)`` and time ``t``.
+
+        Parameters
+        ----------
+        x, y : ndarray
+            Boundary coordinates.
+        t : float or ndarray, default=0.0
+            Physical evaluation time(s).
+        coef : any, optional
+            Optional equation parameters forwarded to callables.
+        nx, ny : ndarray, optional
+            Outward unit normal components (forwarded only for Neumann rules).
+
+        Returns
+        -------
+        ndarray
+            Evaluated boundary values matching the requested coordinates/times.
+        """
+        # 1. Callable specification: pass outward normals strictly for Neumann rules
+        if callable(self.value):
+            from mGFD.solvers._backends._common import call_field_callable
+
+            nx_use = nx if self.is_neumann else None
+            ny_use = ny if self.is_neumann else None
+            return call_field_callable(self.value, x, y, t=t, coef=coef, nx=nx_use, ny=ny_use)
+
+        # 2. Constant scalar value broadcast over all requested coordinates
+        if isinstance(self.value, (int, float, np.number)):
+            return np.full_like(x, float(self.value), dtype=np.float64)
+
+        # 3. Array or Pandas table: map coordinates directly or via nearest cloud node
+        val_arr = (
+            self.value.to_numpy()
+            if hasattr(self.value, "to_numpy")
+            else np.asarray(self.value, dtype=np.float64)
+        )
+        x_arr = np.asarray(x).ravel()
+        y_arr = np.asarray(y).ravel()
+
+        if val_arr.shape[0] == len(x_arr):
+            spatial_idx: Any = slice(None)
+        elif self.points is not None:
+            tree = cKDTree(self.points[:, :2])
+            _, spatial_idx = tree.query(np.column_stack([x_arr, y_arr]))
+        else:
+            spatial_idx = slice(0, len(x_arr))
+
+        if val_arr.ndim == 1:
+            return val_arr[spatial_idx]
+
+        # 4. 2D space-time array: map continuous physical time t onto discrete column indices
+        if val_arr.ndim == 2:
+            t0, t1 = self.t_span if self.t_span is not None else (0.0, 1.0)
+            t_len = t1 - t0 if t1 > t0 else 1.0
+            frac = np.clip((np.asarray(t, dtype=np.float64) - t0) / t_len, 0.0, 1.0)
+            k_idx = np.minimum(
+                np.round(frac * (val_arr.shape[1] - 1)).astype(int),
+                val_arr.shape[1] - 1,
+            )
+            if k_idx.ndim == 0:
+                return val_arr[spatial_idx, int(k_idx)]
+            if k_idx.ndim == 1:
+                return val_arr[spatial_idx, k_idx]
+            k_flat = k_idx.ravel()
+            if isinstance(spatial_idx, slice):
+                return val_arr[:, k_flat]
+            return val_arr[spatial_idx][:, k_flat]
+
+        return val_arr.flatten()[: len(x_arr)]
+
+
+class Dirichlet(BoundaryCondition):
+    """Dirichlet boundary condition enforcing ``u = value`` on the boundary.
+
+    Parameters
+    ----------
+    value : float, callable, or array_like, default=0.0
+        Prescribed nodal value specification.
+    where : callable, optional
+        Spatial predicate ``where(x, y) -> bool_mask`` for mixed boundaries.
     """
-    is_neumann: bool = False                                                                                                            # Flag indicating Neumann condition.
 
-    def __init__(self, value: Union[float, Callable, np.ndarray, Any] = 0.0,                                                            # Value specification.
-                 where: Optional[Callable] = None) -> None:                                                                             # Spatial predicate selector.
-        """
-        __init__
-        Initialize boundary condition with value, callable, array, or Pandas series/dataframe, and optional where predicate.
-        
-        Input:
-            value       Union[float, Callable, ndarray, Any]    Boundary value specification. Default is 0.0.
-            where       Optional[Callable]                      Spatial predicate filter lambda x, y: bool_mask. Default is None.
-        """
-        # Validate value type
-        valid_scalar   = isinstance(value, (int, float, np.number))                                                                     # Check scalar.
-        valid_callable = callable(value)                                                                                                # Check callable.
-        valid_array    = hasattr(value, 'to_numpy') or hasattr(value, 'toarray') or isinstance(value, (np.ndarray, list, tuple))        # Check array/pandas.
-        
-        if not (valid_scalar or valid_callable or valid_array):                                                                         # If invalid type.
-            raise InputTypeError("Boundary condition 'value' must be a callable, ndarray, or numeric constant.")                        # Raise exception.
+    is_neumann: bool = False
 
-        self.value  = value                                                                                                             # Store raw value or callable.
-        self.where  = where                                                                                                             # Store spatial predicate filter.
-        self.points = None                                                                                                              # Optional attached points cloud array (m, 3).
-        self.t_span = (0.0, 1.0)                                                                                                        # Optional physical time span domain.
+    def __init__(
+        self,
+        value: Union[float, Callable, np.ndarray, Any] = 0.0,
+        where: Optional[Callable] = None,
+    ) -> None:
+        super().__init__(value=value, where=where)
+        self.is_neumann = False
 
-    def __call__(self, x: np.ndarray, y: np.ndarray, t: Any = 0.0, coef: Optional[Any] = None,                                          # Evaluates boundary condition at (x, y, t).
-                 nx: Optional[np.ndarray] = None, ny: Optional[np.ndarray] = None) -> np.ndarray:                                       # Support optional normal components.
-        """
-        __call__
-        Evaluates boundary condition at coordinates (x, y) at physical time t, optionally with normals (nx, ny).
-        
-        Input:
-            x           ndarray     X coordinates array.
-            y           ndarray     Y coordinates array.
-            t           Any         Physical time value or time array. Default is 0.0.
-            coef        Any         Optional extra coefficient parameter.
-            nx          Optional    X components of unit normal vector.
-            ny          Optional    Y components of unit normal vector.
-            
-        Output:
-            bc_vals     ndarray     Vector of boundary condition values matching x shape.
-        """
-        if callable(self.value):                                                                                                        # If value is a function callable.
-            if self.is_neumann and nx is not None and ny is not None:                                                                   # Only Neumann conditions take normals.
-                try:                                                                                                                    # Try (x, y, t, coef, nx, ny).
-                    res = self.value(x, y, t, coef, nx, ny)                                                                             # Evaluate space-time with coef and normals.
-                    return np.asarray(res, dtype=np.float64)                                                                            # Return result.
-                except TypeError:                                                                                                       # Fallback if (x, y, t, coef, nx, ny) fails.
-                    try:                                                                                                                # Try keyword normals with coef.
-                        res = self.value(x, y, t, coef=coef, nx=nx, ny=ny)                                                              # Keyword normal evaluation.
-                        return np.asarray(res, dtype=np.float64)                                                                        # Return result.
-                    except TypeError:                                                                                                   # Fallback.
-                        try:                                                                                                            # Try (x, y, t, nx, ny).
-                            res = self.value(x, y, t, nx, ny)                                                                           # Evaluate space-time with normals.
-                            return np.asarray(res, dtype=np.float64)                                                                    # Return result.
-                        except TypeError:                                                                                               # Fallback.
-                            try:                                                                                                        # Try (x, y, nx, ny).
-                                res = self.value(x, y, nx, ny)                                                                          # Evaluate space with normals.
-                                return np.asarray(res, dtype=np.float64)                                                                # Return result.
-                            except TypeError:                                                                                           # Fallback to standard signatures.
-                                pass                                                                                                    # Continue to standard evaluations.
-            try:                                                                                                                        # Attempt evaluation with (x, y, t, coef).
-                res = self.value(x, y, t, coef) if coef is not None else self.value(x, y, t)                                            # Evaluate callable function.
-            except TypeError:                                                                                                           # Fallback if callable takes (x, y).
-                res = self.value(x, y)                                                                                                  # Evaluate (x, y) signature.
-            return np.asarray(res, dtype=np.float64)                                                                                    # Return as NumPy array.
-        elif isinstance(self.value, (int, float, np.number)):                                                                           # If value is numeric scalar.
-            return np.full_like(x, float(self.value), dtype=np.float64)                                                                 # Return array filled with scalar.
-        else:                                                                                                                           # Array or Pandas DataFrame/Series handling.
-            val_arr = self.value.to_numpy() if hasattr(self.value, 'to_numpy') else np.asarray(self.value, dtype=np.float64)            # Convert to numpy array.
-            x_arr   = np.asarray(x).ravel()                                                                                             # Flatten x coordinates.
-            y_arr   = np.asarray(y).ravel()                                                                                             # Flatten y coordinates.
-
-            # Determine spatial indexing
-            if val_arr.shape[0] == len(x_arr):                                                                                          # Exact spatial match.
-                spatial_idx = slice(None)                                                                                               # Use all rows.
-            elif self.points is not None:                                                                                               # KDTree spatial lookup.
-                tree           = cKDTree(self.points[:, :2])                                                                            # Build tree on full cloud points.
-                _, spatial_idx = tree.query(np.column_stack([x_arr, y_arr]))                                                            # Query nearest point indices.
-            else:                                                                                                                       # Fallback slice.
-                spatial_idx = slice(0, len(x_arr))                                                                                      # Truncate to length of x.
-
-            # Determine temporal indexing
-            if val_arr.ndim == 1:                                                                                                       # 1D array.
-                return val_arr[spatial_idx]                                                                                             # Return 1D slice.
-            elif val_arr.ndim == 2:                                                                                                     # 2D spatiotemporal array.
-                t0, t1 = self.t_span if self.t_span is not None else (0.0, 1.0)                                                         # Extract t_span.
-                t_len  = t1 - t0 if t1 > t0 else 1.0                                                                                    # Physical time domain length.
-                t_np   = np.asarray(t, dtype=np.float64)                                                                                # Convert t to numpy array.
-                frac   = np.clip((t_np - t0) / t_len, 0.0, 1.0)                                                                         # Fractional time.
-                k_idx  = np.minimum(np.round(frac * (val_arr.shape[1] - 1)).astype(int), val_arr.shape[1] - 1)                          # Discrete time step indices.
-                
-                if k_idx.ndim == 0:                                                                                                     # Scalar time index.
-                    return val_arr[spatial_idx, int(k_idx)]                                                                             # Return 1D vector.
-                elif k_idx.ndim == 1:                                                                                                   # 1D time index vector.
-                    return val_arr[spatial_idx, k_idx]                                                                                  # Return 2D matrix slice.
-                else:                                                                                                                   # 2D time index matrix (vectorized space-time).
-                    k_flat = k_idx.ravel()                                                                                              # Flatten time indices.
-                    if isinstance(spatial_idx, slice):                                                                                  # If all spatial rows.
-                        return val_arr[:, k_flat]                                                                                       # Return 2D matrix slice.
-                    else:                                                                                                               # If selected spatial rows.
-                        return val_arr[spatial_idx][:, k_flat]                                                                          # Return 2D matrix slice.
-            else:                                                                                                                       # Higher dimension fallback.
-                return val_arr.flatten()[:len(x_arr)]                                                                                   # Flatten and truncate.
+    def __repr__(self) -> str:
+        if self.where is not None:
+            return f"Dirichlet(value={self.value}, where={self.where})"
+        return f"Dirichlet(value={self.value})"
 
 
-class Dirichlet(BoundaryCondition):                                                                                                     # Dirichlet boundary condition class.
+class Neumann(BoundaryCondition):
+    """Neumann boundary condition enforcing ``du/dn = value`` on the boundary.
+
+    Parameters
+    ----------
+    value : float, callable, or array_like, default=0.0
+        Prescribed outward normal derivative specification.
+    where : callable, optional
+        Spatial predicate ``where(x, y) -> bool_mask`` for mixed boundaries.
     """
-    Dirichlet Boundary Condition (u = val on boundary).
-    """
-    is_neumann: bool = False                                                                                                            # Flag indicating Dirichlet condition.
 
-    def __init__(self, value: Union[float, Callable, np.ndarray, Any] = 0.0,                                                            # Value specification.
-                 where: Optional[Callable] = None) -> None:                                                                             # Spatial predicate selector.
-        """
-        __init__
-        Initialize Dirichlet boundary condition with value and optional spatial predicate selector.
-        
-        Input:
-            value       Union[float, Callable, ndarray, Any]    Dirichlet boundary value or evaluation function. Default is 0.0.
-            where       Optional[Callable]                      Spatial predicate filter lambda x, y: bool_mask. Default is None.
+    is_neumann: bool = True
 
-        Output:
-            None
-        """
-        super().__init__(value=value, where=where)                                                                                      # Call base constructor.
-        self.is_neumann = False                                                                                                         # Enforce false for Dirichlet.
+    def __init__(
+        self,
+        value: Union[float, Callable, np.ndarray, Any] = 0.0,
+        where: Optional[Callable] = None,
+    ) -> None:
+        super().__init__(value=value, where=where)
+        self.is_neumann = True
 
-    def __repr__(self) -> str:                                                                                                          # String representation.
-        """
-        __repr__
-        Return string representation of the Dirichlet boundary condition.
-        
-        Input:
-            None
-
-        Output:
-            repr_str    str                                     Informative string representation.
-        """
-        if self.where is not None:                                                                                                      # If predicate is provided.
-            return f"Dirichlet(value={self.value}, where={self.where})"                                                                 # Return detailed string.
-        return f"Dirichlet(value={self.value})"                                                                                         # Return basic string.
-
-
-class Neumann(BoundaryCondition):                                                                                                       # Neumann boundary condition class.
-    """
-    Neumann Boundary Condition (du/dn = val on boundary).
-    """
-    is_neumann: bool = True                                                                                                             # Flag indicating Neumann condition.
-
-    def __init__(self, value: Union[float, Callable, np.ndarray, Any] = 0.0,                                                            # Value specification.
-                 where: Optional[Callable] = None) -> None:                                                                             # Spatial predicate selector.
-        """
-        __init__
-        Initialize Neumann boundary condition with flux value and optional spatial predicate selector.
-        
-        Input:
-            value       Union[float, Callable, ndarray, Any]    Neumann flux value or evaluation function. Default is 0.0.
-            where       Optional[Callable]                      Spatial predicate filter lambda x, y: bool_mask. Default is None.
-
-        Output:
-            None
-        """
-        super().__init__(value=value, where=where)                                                                                      # Call base constructor.
-        self.is_neumann = True                                                                                                          # Enforce true for Neumann.
-
-    def __repr__(self) -> str:                                                                                                          # String representation.
-        """
-        __repr__
-        Return string representation of the Neumann boundary condition.
-        
-        Input:
-            None
-
-        Output:
-            repr_str    str                                     Informative string representation.
-        """
-        if self.where is not None:                                                                                                      # If predicate is provided.
-            return f"Neumann(value={self.value}, where={self.where})"                                                                   # Return detailed string.
-        return f"Neumann(value={self.value})"                                                                                           # Return basic string.
-
+    def __repr__(self) -> str:
+        if self.where is not None:
+            return f"Neumann(value={self.value}, where={self.where})"
+        return f"Neumann(value={self.value})"

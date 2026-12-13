@@ -1,312 +1,375 @@
-"""
-mGFD.oop.cloud - Point Cloud Abstraction for mGFD OOP Interface
+"""Point cloud abstraction for the mGFD object-oriented interface.
 
-Overview:
-    This module provides the Cloud class, an object-oriented representation of 2D meshless point clouds.
-    Supports loading from CSV, creating from NumPy arrays, generating via Poisson/Regular algorithms,
-    computing neighbor stencils, and binding boundary conditions.
+Public API
+----------
+Cloud
+    Encapsulates 2D node coordinates, boundary flags, outward normals, and
+    spatial neighbor stencils.
 
-Public API:
-    Cloud       OOP Point Cloud class encapsulating coordinates, flags, and neighbors.
-
-Credits:
-    All the codes presented below were developed by:
-        Dr. Gerardo Tinoco-Guerrero
-        Dr. Francisco Javier Domínguez-Mota
-        Dr. José Alberto Guzmán-Torres
-        Universidad Michoacana de San Nicolás de Hidalgo
-        gerardo.tinoco@umich.mx
-
-    With the funding of:
-        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
-        Coordination of Scientific Research, CIC-UMSNH. México.
-        Aula CIMNE-Morelia. México.
-        SIIIA-MATH: Soluciones de Ingeniería. México.
-
-Date:
-    September, 2026.
+Credits
+-------
+Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
+and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
+Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA-MATH.
+Based on Tinoco-Guerrero et al., Computers & Mathematics with Applications
+195 (2025) 396-418, https://doi.org/10.1016/j.camwa.2025.07.034.
 """
 
-## Library importation.
-import numpy as np                                                                                                                      # Core numerical operations.
-from typing import Union, Optional, Tuple, Dict, Any, Callable, TYPE_CHECKING                                                           # Type hinting interfaces.
+from typing import TYPE_CHECKING, Any, Optional
 
-if TYPE_CHECKING:                                                                                                                       # Static type checker block.
-    from mGFD.oop.domain import Domain                                                                                                  # Forward declaration for Domain.
+import numpy as np
 
-from mGFD.io import load_cloud, load_points                                                                                             # Point cloud loading utilities.
-from mGFD.spatial.neighbors import compute_neighbors, compute_upwind_neighbors                                                          # Neighbor computation routines.
-from mGFD.cloud_generator.generator import generate_cloud_natural, generate_cloud_regular                                               # Point cloud generators.
-from mGFD.utils.adapters import extract_cloud                                                                                           # Soft-dependency container adapter.
-from mGFD.viz import create_visualization                                                                                               # Cloud visualization tool.
-from mGFD.spatial.normals import estimate_cloud_normals                                                                                 # Boundary normal estimation routine.
-from mGFD.oop.boundary import BoundaryCondition, Dirichlet                                                                              # Boundary condition abstractions.
+from mGFD.cloud_generator.generator import generate_cloud_natural, generate_cloud_regular
+from mGFD.io import load_cloud, load_points
+from mGFD.oop.boundary import BoundaryCondition
+from mGFD.spatial.neighbors import compute_neighbors, compute_upwind_neighbors
+from mGFD.spatial.normals import estimate_cloud_normals
+from mGFD.utils.adapters import extract_cloud
+from mGFD.viz import create_visualization
 
-class Cloud:                                                                                                                            # OOP Point Cloud class.
+if TYPE_CHECKING:
+    from mGFD.oop.domain import Domain
+
+
+class Cloud:
+    """2D unstructured point cloud with coordinates, boundary flags, and neighbors.
+
+    Parameters
+    ----------
+    points : array_like, pandas.DataFrame, or xarray.DataArray
+        Point cloud coordinates with shape ``(m, 3)`` as ``[x, y, flag]``
+        (``0`` interior, ``1`` outer boundary, ``2`` interior island) or
+        ``(m, 2)``.
+    neighbors : ndarray of int, shape (m, nvec), optional
+        Precomputed neighbor index matrix padded with ``-1``.
+
+    Raises
+    ------
+    CloudShapeError
+        If ``points`` cannot be converted to a valid 2D ``(m, 3)`` array.
     """
-    mGFD Point Cloud abstraction.
-    
-    Encapsulates node coordinates (x, y), node flags (0=interior, 1/2=boundary), and spatial neighbor list (vec).
-    Provides factory constructors (.from_csv, .from_array, .generate_natural, .generate_regular), neighbor calculation,
-    and boundary binding (.set_boundary).
-    """
-    def __init__(self, points: Any, neighbors: Optional[np.ndarray] = None) -> None:                                                    # Constructor.
-        """
-        __init__
-        Initialize Cloud from an (m, 3) or (m, 2) array-like, pandas DataFrame, or xarray
-        DataArray/Dataset alongside an optional precomputed neighbor matrix.
-        
-        Input:
-            points      Any                     Point cloud [x, y, flag] (ndarray, DataFrame, or DataArray).
-            neighbors   m x nvec ndarray[int]   Optional precomputed neighbor list.
-        """
-        from mGFD.exceptions import CloudShapeError                                                                                     # Import CloudShapeError.
-        extracted = extract_cloud(points)                                                                                               # Unwrap DataFrame/DataArray/list.
-        if not isinstance(extracted, np.ndarray) or extracted.ndim != 2 or extracted.shape[1] != 3:                                     # Validate (m, 3) numpy array.
-            raise CloudShapeError("Point cloud 'p' must be a 2D numpy array with shape (m, 2) or (m, 3)")                               # Raise CloudShapeError.
-        self.p         = np.asarray(extracted, dtype=np.float64)                                                                        # Store point coordinates array.
-        self.neighbors = neighbors                                                                                                      # Store neighbor matrix if provided.
-        self.normals: Optional[np.ndarray] = None                                                                                       # Unit outward normal vectors (m, 2).
-        self._bc: Optional[BoundaryCondition] = None                                                                                    # Boundary condition holder.
 
-    @classmethod                                                                                                                        # Factory constructor from file.
-    def from_file(cls, filepath: str, key: Optional[str] = None, verbose: bool = False) -> "Cloud":                                     # Load from any supported format.
-        """
-        from_file
-        Load a point cloud from CSV, TXT, DAT, NPY, NPZ, VTK/VTP/VTU/PLY/STL/OBJ,
-        JSON/GeoJSON, Parquet, Excel, or NetCDF, dispatching automatically by extension.
+    def __init__(self, points: Any, neighbors: Optional[np.ndarray] = None) -> None:
+        from mGFD.exceptions import CloudShapeError
 
-        Input:
-            filepath    str             Path to the input point cloud or mesh file.
-            key         Optional[str]   Optional array key for .npz archives.
-            verbose     bool            Log loaded node count when True.
+        # Unwrap optional containers (DataFrame, DataArray, Python sequences) into a
+        # contiguous float64 (m, 3) array [x, y, flag].
+        extracted = extract_cloud(points)
+        if not isinstance(extracted, np.ndarray) or extracted.ndim != 2 or extracted.shape[1] != 3:
+            raise CloudShapeError(
+                "Point cloud 'p' must be a 2D numpy array with shape (m, 2) or (m, 3)"
+            )
+        self.p: np.ndarray = np.asarray(extracted, dtype=np.float64)
+        self.neighbors: Optional[np.ndarray] = neighbors
+        self.normals: Optional[np.ndarray] = None
+        self._bc: Optional[BoundaryCondition] = None
 
-        Output:
-            cloud       Cloud           Instantiated Cloud object.
-        """
-        p = load_cloud(filepath, key=key, verbose=verbose)                                                                              # Dispatch multi-format loader.
-        return cls(p)                                                                                                                   # Return instantiated Cloud object.
+    @classmethod
+    def from_file(
+        cls,
+        filepath: str,
+        key: Optional[str] = None,
+        verbose: bool = False,
+    ) -> "Cloud":
+        """Load a point cloud from any supported file format.
 
-    @classmethod                                                                                                                        # Execute statement.
-    def from_csv(cls, filepath: str) -> "Cloud":                                                                                        # Factory constructor from CSV.
-        """
-        from_csv
-        Load point cloud from a CSV file.
-        
-        Input:
-            filepath    str         Path to CSV file containing [x, y, flag] or [x, y, classification].
-            
-        Output:
-            cloud       Cloud       Instantiated Cloud object.
-        """
-        p = load_points(filepath)                                                                                                       # Load points using mGFD.io.
-        return cls(p)                                                                                                                   # Return instantiated Cloud object.
+        Dispatches automatically by file extension across CSV, TXT, DAT, NPY,
+        NPZ, VTK/VTP/VTU/PLY/STL/OBJ, JSON/GeoJSON, Parquet, Excel, and NetCDF.
 
-    @classmethod                                                                                                                        # Execute statement.
-    def from_array(cls, array: Any) -> "Cloud":                                                                                         # Factory constructor from array.
-        """
-        from_array
-        Instantiate Cloud from a NumPy array, pandas DataFrame, or xarray DataArray/Dataset.
-        
-        Input:
-            array       Any         Point cloud container [x, y, flag] or [x, y].
-            
-        Output:
-            cloud       Cloud       Instantiated Cloud object.
-        """
-        return cls(array)                                                                                                               # Return instantiated Cloud object.
+        Parameters
+        ----------
+        filepath : str
+            Path to the input point cloud or mesh file.
+        key : str, optional
+            Array key when loading ``.npz`` archives.
+        verbose : bool, default=False
+            Log loaded node counts when ``True``.
 
-    @classmethod                                                                                                                        # Execute statement.
-    def generate_natural(cls, csv_contour: str, output_csv: str = "generated_cloud.csv",                                                # Factory constructor via Natural Poisson Disk.
-                         cloud_size: Optional[float] = None, density_multiplier: float = 1.0,                                           # Spacing and density parameters.
-                         preserve_boundary: bool = False, inside_regions: bool = False,                                                 # Boundary and multi-region options.
-                         save: bool = False, show: bool = False) -> "Cloud":                                                            # Factory constructor via Natural Poisson Disk.
+        Returns
+        -------
+        Cloud
+            Loaded point cloud instance.
         """
-        generate_natural
-        Generate an irregular point cloud using Poisson Disk Sampling from a boundary contour CSV.
-        
-        Input:
-            csv_contour         str         Path to boundary contour CSV file.
-            output_csv          str         Target CSV path to write generated cloud.
-            cloud_size          float       Target point spacing.
-            density_multiplier  float       Density scaling multiplier.
-            preserve_boundary   bool        Preserve exact input boundary coordinates without resampling. Default is False.
-            inside_regions      bool        Multi-region hole processing flag.
-            save                bool        Save PNG/SVG visualization to disk.
-            show                bool        Show interactive Matplotlib plot window.
-            
-        Output:
-            cloud               Cloud       Instantiated Cloud object.
-        """
-        generate_cloud_natural(csv_contour, output_csv, inside_regions=inside_regions,                                                  # Invoke natural generator.
-                               cloud_size=cloud_size, density_multiplier=density_multiplier,                                            # Spacing and density.
-                               preserve_boundary=preserve_boundary, save=save, show=show)                                               # Execute Poisson Disk generator.
-        p = load_points(output_csv)                                                                                                     # Load generated points array.
-        return cls(p)                                                                                                                   # Return instantiated Cloud object.
+        return cls(load_cloud(filepath, key=key, verbose=verbose))
 
-    @classmethod                                                                                                                        # Execute statement.
-    def generate_regular(cls, csv_contour: str, output_csv: str = "generated_cloud.csv",                                                # Factory constructor via Regular Grid.
-                         cloud_size: Optional[float] = None, density_multiplier: float = 1.0,                                           # Spacing and density parameters.
-                         preserve_boundary: bool = False, inside_regions: bool = False,                                                 # Boundary and multi-region options.
-                         save: bool = False, show: bool = False) -> "Cloud":                                                            # Factory constructor via Regular Grid.
-        """
-        generate_regular
-        Generate a regular grid point cloud from a boundary contour CSV.
-        
-        Input:
-            csv_contour         str         Path to boundary contour CSV file.
-            output_csv          str         Target CSV path to write generated cloud.
-            cloud_size          float       Target point spacing.
-            density_multiplier  float       Density scaling multiplier.
-            preserve_boundary   bool        Preserve exact input boundary coordinates without resampling. Default is False.
-            inside_regions      bool        Multi-region hole processing flag.
-            save                bool        Save PNG/SVG visualization to disk.
-            show                bool        Show interactive Matplotlib plot window.
-            
-        Output:
-            cloud               Cloud       Instantiated Cloud object.
-        """
-        generate_cloud_regular(csv_contour, output_csv, inside_regions=inside_regions,                                                  # Invoke regular generator.
-                               cloud_size=cloud_size, density_multiplier=density_multiplier,                                            # Spacing and density.
-                               preserve_boundary=preserve_boundary, save=save, show=show)                                               # Execute Regular Grid generator.
-        p = load_points(output_csv)                                                                                                     # Load generated points array.
-        return cls(p)                                                                                                                   # Return instantiated Cloud object.
+    @classmethod
+    def from_csv(cls, filepath: str) -> "Cloud":
+        """Load a point cloud from a CSV file with columns ``[x, y, flag]``.
 
-    @property                                                                                                                           # Execute statement.
-    def num_nodes(self) -> int:                                                                                                         # Number of nodes property.
-        """
-        num_nodes
-        Returns total number of nodes in point cloud.
-        
-        Input:
-            None
+        Parameters
+        ----------
+        filepath : str
+            Path to the CSV file.
 
-        Output:
-            count       int             Total number of nodes.
+        Returns
+        -------
+        Cloud
+            Loaded point cloud instance.
         """
-        return int(self.p.shape[0])                                                                                                     # Return node count.
+        return cls(load_points(filepath))
 
-    @property                                                                                                                           # Execute statement.
-    def interior_mask(self) -> np.ndarray:                                                                                              # Interior mask property.
-        """
-        interior_mask
-        Returns boolean mask array for interior nodes (flag == 0).
-        
-        Input:
-            None
+    @classmethod
+    def from_array(cls, array: Any) -> "Cloud":
+        """Instantiate a cloud from a NumPy array, DataFrame, or DataArray.
 
-        Output:
-            mask        ndarray         Boolean mask array where True indicates interior node.
-        """
-        return self.p[:, 2] == 0                                                                                                        # Return boolean interior array.
+        Parameters
+        ----------
+        array : array_like
+            Point coordinates ``[x, y, flag]`` or ``[x, y]``.
 
-    @property                                                                                                                           # Execute statement.
-    def boundary_mask(self) -> np.ndarray:                                                                                              # Boundary mask property.
+        Returns
+        -------
+        Cloud
+            Point cloud instance.
         """
-        boundary_mask
-        Returns boolean mask array for boundary nodes (flag != 0).
-        
-        Input:
-            None
+        return cls(array)
 
-        Output:
-            mask        ndarray         Boolean mask array where True indicates boundary node.
-        """
-        return self.p[:, 2] != 0                                                                                                        # Return boolean boundary array.
+    @classmethod
+    def generate_natural(
+        cls,
+        csv_contour: str,
+        output_csv: str = "generated_cloud.csv",
+        cloud_size: Optional[float] = None,
+        density_multiplier: float = 1.0,
+        preserve_boundary: bool = False,
+        inside_regions: bool = False,
+        save: bool = False,
+        show: bool = False,
+    ) -> "Cloud":
+        """Generate an irregular point cloud via Poisson-disk sampling.
 
-    @property                                                                                                                           # Execute statement.
-    def points(self) -> np.ndarray:                                                                                                     # Points property.
-        """
-        points
-        Returns raw (m, 3) ndarray [x, y, flag].
-        
-        Input:
-            None
+        Parameters
+        ----------
+        csv_contour : str
+            Path to the boundary contour CSV or GeoJSON file.
+        output_csv : str, default="generated_cloud.csv"
+            Target path where the generated cloud CSV is written.
+        cloud_size : float, optional
+            Target node spacing ``h``. Estimated automatically when ``None``.
+        density_multiplier : float, default=1.0
+            Multiplier scaling the default node density.
+        preserve_boundary : bool, default=False
+            Keep exact input boundary vertices without resampling.
+        inside_regions : bool, default=False
+            Populate interior island contours as subdomains instead of holes.
+        save : bool, default=False
+            Save PNG/SVG preview figures to disk.
+        show : bool, default=False
+            Open an interactive Matplotlib preview window.
 
-        Output:
-            p           ndarray         Point cloud array with shape (m, 3).
+        Returns
+        -------
+        Cloud
+            Generated point cloud instance.
         """
-        return self.p                                                                                                                   # Return points array.
+        generate_cloud_natural(
+            csv_contour,
+            output_csv,
+            inside_regions=inside_regions,
+            cloud_size=cloud_size,
+            density_multiplier=density_multiplier,
+            preserve_boundary=preserve_boundary,
+            save=save,
+            show=show,
+        )
+        return cls(load_points(output_csv))
 
-    def compute_neighbors(self, nvec: int = 15, upwind: bool = False, a: float = 0.0, b: float = 0.0,                                   # Compute neighbor list.
-                          min_neighbors: int = 9) -> np.ndarray:                                                                        # Minimum neighbors for balanced search.
-        """
-        compute_neighbors
-        Computes spatial neighbor list (vec) and caches it on the instance.
-        
-        Input:
-            nvec            int     Number of neighbors per node.
-            upwind          bool    Use upwind-biased neighbor selection.
-            a, b            float   Advection velocity components (if upwind=True).
-            min_neighbors   int     Minimum neighbors before early stopping in balanced search (default: 9).
-            
-        Output:
-            vec             ndarray Neighbor list array.
-        """
-        if upwind and (a != 0.0 or b != 0.0):                                                                                           # Check if upwind search requested.
-            self.neighbors = compute_upwind_neighbors(self.p, a, b, nvec)                                                               # Compute upwind neighbors.
-        else:                                                                                                                           # Isotropic search branch.
-            self.neighbors = compute_neighbors(self.p, nvec=nvec, min_neighbors=min_neighbors)                                          # Compute KDTree neighbors.
-        return self.neighbors                                                                                                           # Return cached neighbor matrix.
+    @classmethod
+    def generate_regular(
+        cls,
+        csv_contour: str,
+        output_csv: str = "generated_cloud.csv",
+        cloud_size: Optional[float] = None,
+        density_multiplier: float = 1.0,
+        preserve_boundary: bool = False,
+        inside_regions: bool = False,
+        save: bool = False,
+        show: bool = False,
+    ) -> "Cloud":
+        """Generate a regular grid point cloud inside a boundary contour.
 
-    def estimate_normals(self, n_boundary_neighbors: int = 4, n_interior_neighbors: int = 6) -> np.ndarray:                             # Estimate outward boundary normals.
-        """
-        estimate_normals
-        Estimates unit outward normal vectors for boundary nodes and caches them on self.normals.
+        Parameters
+        ----------
+        csv_contour : str
+            Path to the boundary contour CSV or GeoJSON file.
+        output_csv : str, default="generated_cloud.csv"
+            Target path where the generated cloud CSV is written.
+        cloud_size : float, optional
+            Target grid spacing ``h``. Estimated automatically when ``None``.
+        density_multiplier : float, default=1.0
+            Multiplier scaling the default node density.
+        preserve_boundary : bool, default=False
+            Keep exact input boundary vertices without resampling.
+        inside_regions : bool, default=False
+            Populate interior island contours as subdomains instead of holes.
+        save : bool, default=False
+            Save PNG/SVG preview figures to disk.
+        show : bool, default=False
+            Open an interactive Matplotlib preview window.
 
-        Input:
-            n_boundary_neighbors    int         Number of boundary neighbors for PCA tangent estimation (default 4).
-            n_interior_neighbors    int         Number of interior neighbors for outward orientation (default 6).
+        Returns
+        -------
+        Cloud
+            Generated point cloud instance.
+        """
+        generate_cloud_regular(
+            csv_contour,
+            output_csv,
+            inside_regions=inside_regions,
+            cloud_size=cloud_size,
+            density_multiplier=density_multiplier,
+            preserve_boundary=preserve_boundary,
+            save=save,
+            show=show,
+        )
+        return cls(load_points(output_csv))
 
-        Output:
-            normals                 ndarray     (m, 2) array of unit outward normal vectors.
-        """
-        self.normals = estimate_cloud_normals(self.p, n_boundary_neighbors, n_interior_neighbors)                                       # Compute and cache outward normals.
-        return self.normals                                                                                                             # Return cached normals array.
+    @property
+    def num_nodes(self) -> int:
+        """Total number of nodes in the cloud."""
+        return int(self.p.shape[0])
 
-    def set_boundary(self, bc_spec: Any) -> "Domain":                                                                                   # Bind boundary condition(s).
-        """
-        set_boundary
-        Binds a single BoundaryCondition, list of BoundaryConditions, or scalar/callable/array
-        Dirichlet specification to the cloud and returns a Domain object.
-        
-        Input:
-            bc_spec     Any         BoundaryCondition, sequence of BoundaryConditions, or Dirichlet value.
-            
-        Output:
-            domain      Domain      Constructed Domain object.
-        """
-        from mGFD.oop.domain import Domain                                                                                              # Lazy import to avoid circular import.
-        domain   = Domain(self, bc_spec)                                                                                                # Build Domain (single or composite BC).
-        self._bc = domain.boundary                                                                                                      # Cache resolved boundary wrapper.
-        return domain                                                                                                                   # Return Domain object.
+    @property
+    def points(self) -> np.ndarray:
+        """Raw ``(m, 3)`` array ``[x, y, flag]``."""
+        return self.p
 
-    def plot(self, save: bool = False, show: bool = True, filename: str = "cloud_plot") -> bool:                                        # Point cloud plot method.
-        """
-        plot
-        Render a 2D scatter plot of the point cloud.
-        
-        Input:
-            save        bool    Save PNG/SVG file to disk.
-            show        bool    Display interactive plot window.
-            filename    str     Base filename for saving.
-            
-        Output:
-            success     bool    True if plot succeeded.
-        """
-        regions         = [1] * len(self.p)                                                                                             # Single region mapping list.
-        classifications = ['boundary' if f != 0 else 'interior' for f in self.p[:, 2]]                                                  # Map flags to classification strings.
-        return create_visualization(self.p[:, :2], regions, filename, classifications, save=save, show=show)                            # Call visualization generator.
+    @property
+    def x(self) -> np.ndarray:
+        """1D view of node x-coordinates."""
+        return self.p[:, 0]
 
-    def __repr__(self) -> str:                                                                                                          # String representation.
-        """
-        __repr__
-        Return string representation summarizing node counts of the Cloud instance.
-        
-        Input:
-            None
+    @property
+    def y(self) -> np.ndarray:
+        """1D view of node y-coordinates."""
+        return self.p[:, 1]
 
-        Output:
-            repr_str    str             Formatted summary string.
+    @property
+    def flags(self) -> np.ndarray:
+        """1D view of node classification flags (0 interior, 1/2 boundary)."""
+        return self.p[:, 2]
+
+    @property
+    def interior_mask(self) -> np.ndarray:
+        """Boolean mask that is ``True`` on interior nodes (``flag == 0``)."""
+        return self.p[:, 2] == 0
+
+    @property
+    def boundary_mask(self) -> np.ndarray:
+        """Boolean mask that is ``True`` on boundary nodes (``flag != 0``)."""
+        return self.p[:, 2] != 0
+
+    def __len__(self) -> int:
+        """Return total node count ``self.num_nodes``."""
+        return self.num_nodes
+
+    def compute_neighbors(
+        self,
+        nvec: int = 15,
+        upwind: bool = False,
+        a: float = 0.0,
+        b: float = 0.0,
+        min_neighbors: int = 9,
+    ) -> np.ndarray:
+        """Compute and cache the spatial neighbor matrix ``self.neighbors``.
+
+        Parameters
+        ----------
+        nvec : int, default=15
+            Maximum number of neighbors stored per node.
+        upwind : bool, default=False
+            Select upstream-biased neighbors when ``True`` and velocity is non-zero.
+        a, b : float, default=0.0
+            Advection velocity components used when ``upwind=True``.
+        min_neighbors : int, default=9
+            Minimum neighbors before condition-number early stopping in balanced
+            search (use ``20`` for fourth-order stencils).
+
+        Returns
+        -------
+        ndarray of int, shape (m, nvec)
+            Neighbor index matrix padded with ``-1``.
         """
-        return f"Cloud(nodes={self.num_nodes}, interior={np.sum(self.interior_mask)}, boundary={np.sum(self.boundary_mask)})"           # Return formatted summary string.
+        # Dispatch directional upwind stars only when advection velocity is non-zero;
+        # otherwise fall back to quadrant-balanced isotropic neighborhoods.
+        if upwind and (a != 0.0 or b != 0.0):
+            self.neighbors = compute_upwind_neighbors(self.p, a, b, nvec)
+        else:
+            self.neighbors = compute_neighbors(self.p, nvec=nvec, min_neighbors=min_neighbors)
+        return self.neighbors
+
+    def estimate_normals(
+        self,
+        n_boundary_neighbors: int = 4,
+        n_interior_neighbors: int = 6,
+    ) -> np.ndarray:
+        """Estimate and cache outward unit normal vectors on boundary nodes.
+
+        Parameters
+        ----------
+        n_boundary_neighbors : int, default=4
+            Boundary neighbors used for local PCA tangent estimation.
+        n_interior_neighbors : int, default=6
+            Interior neighbors used to orient normals outward.
+
+        Returns
+        -------
+        ndarray of float, shape (m, 2)
+            Unit outward normal vectors (zero on interior nodes).
+        """
+        self.normals = estimate_cloud_normals(self.p, n_boundary_neighbors, n_interior_neighbors)
+        return self.normals
+
+    def set_boundary(self, bc_spec: Any) -> "Domain":
+        """Pair this cloud with boundary condition(s) to construct a ``Domain``.
+
+        Parameters
+        ----------
+        bc_spec : BoundaryCondition, sequence of BoundaryCondition, or scalar/callable
+            Single boundary condition, list of conditions for mixed boundaries,
+            or raw Dirichlet value specification.
+
+        Returns
+        -------
+        Domain
+            Physical domain ready for ``Solver``.
+        """
+        from mGFD.oop.domain import Domain
+
+        domain = Domain(self, bc_spec)
+        self._bc = domain.boundary
+        return domain
+
+    def plot(
+        self,
+        save: bool = False,
+        show: bool = True,
+        filename: str = "cloud_plot",
+    ) -> bool:
+        """Render a 2D scatter plot distinguishing interior and boundary nodes.
+
+        Parameters
+        ----------
+        save : bool, default=False
+            Save PNG/SVG plot files to disk.
+        show : bool, default=True
+            Display the interactive Matplotlib window.
+        filename : str, default="cloud_plot"
+            Base filename stem when ``save=True``.
+
+        Returns
+        -------
+        bool
+            ``True`` when rendering succeeds.
+        """
+        # Map numeric boundary flags (0 interior, 1/2 boundary) into visualizer labels
+        regions = [1] * len(self.p)
+        classifications = ["boundary" if flag != 0 else "interior" for flag in self.p[:, 2]]
+        return create_visualization(
+            self.p[:, :2], regions, filename, classifications, save=save, show=show
+        )
+
+    def __repr__(self) -> str:
+        n_in = int(np.sum(self.interior_mask))
+        n_bd = int(np.sum(self.boundary_mask))
+        return f"Cloud(nodes={self.num_nodes}, interior={n_in}, boundary={n_bd})"

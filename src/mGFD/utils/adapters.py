@@ -42,166 +42,236 @@ Last Modification:
     December, 2026.
 """
 
-## Library importation.
-import sys                                                                                                                              # Loaded-module checks for soft deps.
-from typing import Any                                                                                                                  # Type hinting support.
-import numpy as np                                                                                                                      # Core numerical operations.
+import sys
+from typing import Any
 
-from mGFD.exceptions import CloudShapeError                                                                                             # Point cloud shape validation error.
+import numpy as np
 
-def map_classification_to_flag(labels: Any) -> np.ndarray:                                                                              # Map string labels to numeric flags.
+from mGFD.exceptions import CloudShapeError
+
+
+def map_classification_to_flag(labels: Any) -> np.ndarray:
     """
     map_classification_to_flag
     Map textual node classifications ('interior', 'boundary', 'hole', 'interior_boundary',
     'inner_boundary') to integer mGFD boundary flags (0, 1, 2).
     """
-    cls  = np.char.strip(np.char.lower(np.asarray(labels).astype(str)))                                                                 # Normalize strings cleanly.
-    flag = np.zeros(cls.shape, dtype=np.int64)                                                                                          # Default all nodes to interior (0).
-    flag[np.isin(cls, ["boundary"])]                                    = 1                                                             # Outer boundary flag = 1.
-    flag[np.isin(cls, ["hole", "interior_boundary", "inner_boundary"])] = 2                                                             # Inner hole boundary flag = 2.
-    return flag                                                                                                                         # Return integer flag vector.
+    # Normalize string labels (case and whitespace) and map them onto mGFD's
+    # numeric boundary codes: 0 = interior, 1 = outer boundary, 2 = hole/inner.
+    cls = np.char.strip(np.char.lower(np.asarray(labels).astype(str)))
+    flag = np.zeros(cls.shape, dtype=np.int64)
+    flag[np.isin(cls, ["boundary"])] = 1
+    flag[np.isin(cls, ["hole", "interior_boundary", "inner_boundary"])] = 2
+    return flag
 
-def normalize_cloud_array(arr: Any) -> np.ndarray:                                                                                      # Normalize 2D cloud array to (m, 3).
+
+def normalize_cloud_array(arr: Any) -> np.ndarray:
     """
     normalize_cloud_array
     Validate that an array has shape (m, 2) or (m, 3) and return a contiguous float64
     array with columns [x, y, flag] (padding flag=0 when only 2 columns are supplied).
     """
-    pts = np.asarray(arr, dtype=np.float64)                                                                                             # Cast to float64 ndarray.
-    if pts.ndim != 2 or pts.shape[1] not in (2, 3):                                                                                     # Enforce valid 2D point cloud shape.
-        raise CloudShapeError(                                                                                                          # Reject incompatible dimensions.
-            f"Point cloud must have shape (m, 2) or (m, 3), got {pts.shape}."                                                           # Detailed diagnostic message.
-        )                                                                                                                               # End error raise.
-    if pts.shape[1] == 2:                                                                                                               # Pad missing boundary flag column.
-        pts = np.column_stack([pts[:, 0], pts[:, 1], np.zeros(pts.shape[0], dtype=np.float64)])                                         # Append zero flag column.
-    return np.ascontiguousarray(pts, dtype=np.float64)                                                                                  # Return contiguous (m, 3) array.
+    # Enforce a 2D (m, 2) or (m, 3) layout, padding missing boundary flags with
+    # zeros (all interior) and guaranteeing C-contiguous float64 storage.
+    pts = np.asarray(arr, dtype=np.float64)
+    if pts.ndim != 2 or pts.shape[1] not in (2, 3):
+        raise CloudShapeError(f"Point cloud must have shape (m, 2) or (m, 3), got {pts.shape}.")
+    if pts.shape[1] == 2:
+        pts = np.column_stack([pts[:, 0], pts[:, 1], np.zeros(pts.shape[0], dtype=np.float64)])
+    return np.ascontiguousarray(pts, dtype=np.float64)
 
-def extract_cloud(p: Any) -> np.ndarray:                                                                                                # Extract NumPy array from input.
+
+def extract_cloud(p: Any) -> np.ndarray:
+    """Extract a contiguous ``(m, 3)`` ``[x, y, flag]`` array from common containers.
+
+    Supports NumPy arrays, Python sequences, ``pandas.DataFrame``, and
+    ``xarray.DataArray`` / ``xarray.Dataset`` without requiring optional packages.
+
+    Parameters
+    ----------
+    p : array_like, pandas.DataFrame, or xarray.DataArray
+        Input point cloud container.
+
+    Returns
+    -------
+    ndarray of float, shape (m, 3)
+        Normalized float64 point cloud array.
     """
-    extract_cloud
-    Extract a contiguous (m, 3) float64 [x, y, flag] NumPy array from NumPy arrays,
-    Python sequences, pandas DataFrames, or xarray DataArrays/Datasets without requiring
-    pandas or xarray as mandatory dependencies.
+    # Inspect sys.modules before checking pandas or xarray types so callers who
+    # only pass NumPy arrays never trigger optional third-party imports.
+    if "pandas" in sys.modules:
+        import pandas as pd
+
+        if isinstance(p, pd.DataFrame):
+            # Extract named coordinate/flag columns when present; otherwise
+            # fall back to positional 2- or 3-column numeric conversion.
+            col_map = {str(col).strip().lower(): col for col in p.columns}
+            if "x" in col_map and "y" in col_map:
+                x = np.asarray(p[col_map["x"]].to_numpy(), dtype=np.float64)
+                y = np.asarray(p[col_map["y"]].to_numpy(), dtype=np.float64)
+                if "flag" in col_map:
+                    flag = np.asarray(p[col_map["flag"]].to_numpy(), dtype=np.float64)
+                elif "classification" in col_map:
+                    flag = map_classification_to_flag(
+                        p[col_map["classification"]].to_numpy()
+                    ).astype(np.float64)
+                else:
+                    flag = np.zeros(x.shape, dtype=np.float64)
+                return np.ascontiguousarray(np.column_stack([x, y, flag]), dtype=np.float64)
+            return normalize_cloud_array(p.to_numpy())
+        if isinstance(p, pd.Series):
+            return np.asarray(p.to_numpy())
+
+    if "xarray" in sys.modules:
+        import xarray as xr
+
+        if isinstance(p, xr.Dataset):
+            # Search both data variables and coordinates for x/y/flag vectors,
+            # or fall back to a packed ('cloud', 'points', 'p') array variable.
+            var_map = {
+                str(name).strip().lower(): name for name in list(p.data_vars) + list(p.coords)
+            }
+            if "x" in var_map and "y" in var_map:
+                x = np.asarray(p[var_map["x"]].values, dtype=np.float64).ravel()
+                y = np.asarray(p[var_map["y"]].values, dtype=np.float64).ravel()
+                if "flag" in var_map:
+                    flag = np.asarray(p[var_map["flag"]].values, dtype=np.float64).ravel()
+                elif "classification" in var_map:
+                    flag = (
+                        map_classification_to_flag(p[var_map["classification"]].values)
+                        .ravel()
+                        .astype(np.float64)
+                    )
+                else:
+                    flag = np.zeros(x.shape, dtype=np.float64)
+                return np.ascontiguousarray(np.column_stack([x, y, flag]), dtype=np.float64)
+            for candidate in ("cloud", "points", "p"):
+                if candidate in var_map:
+                    return normalize_cloud_array(p[var_map[candidate]].values)
+        if isinstance(p, xr.DataArray):
+            return normalize_cloud_array(p.values)
+
+    # Standard NumPy arrays and Python sequences pass through normalization when
+    # they match a 2- or 3-column point cloud shape.
+    if isinstance(p, (list, tuple, np.ndarray)):
+        arr = np.asarray(p)
+        if arr.ndim == 2 and arr.shape[1] in (2, 3):
+            return normalize_cloud_array(arr)
+        return arr
+
+    return p
+
+
+def repack_solution(p_orig: Any, u_ap: np.ndarray) -> Any:
+    """Attach a computed solution back onto a copy of a DataFrame or DataArray.
+
+    Parameters
+    ----------
+    p_orig : any
+        Original input container (NumPy array, DataFrame, or DataArray).
+    u_ap : ndarray of float
+        Stationary ``(m,)`` or transient ``(m, t)`` solution array.
+
+    Returns
+    -------
+    any
+        Container matching ``p_orig`` with solution columns attached, or ``u_ap``.
     """
-    if "pandas" in sys.modules:                                                                                                         # Check loaded pandas soft dep.
-        import pandas as pd                                                                                                             # Local import only when active.
-        if isinstance(p, pd.DataFrame):                                                                                                 # Handle pandas DataFrame input.
-            col_map = {str(col).strip().lower(): col for col in p.columns}                                                              # Case-insensitive column lookup.
-            if "x" in col_map and "y" in col_map:                                                                                       # Named coordinate columns path.
-                x = np.asarray(p[col_map["x"]].to_numpy(), dtype=np.float64)                                                            # Extract X column.
-                y = np.asarray(p[col_map["y"]].to_numpy(), dtype=np.float64)                                                            # Extract Y column.
-                if "flag" in col_map:                                                                                                   # Explicit numeric flag column.
-                    flag = np.asarray(p[col_map["flag"]].to_numpy(), dtype=np.float64)                                                  # Extract flag column.
-                elif "classification" in col_map:                                                                                       # String classification column.
-                    flag = map_classification_to_flag(p[col_map["classification"]].to_numpy()).astype(np.float64)                       # Map labels to flags.
-                else:                                                                                                                   # No boundary column provided.
-                    flag = np.zeros(x.shape, dtype=np.float64)                                                                          # Default to interior flags.
-                return np.ascontiguousarray(np.column_stack([x, y, flag]), dtype=np.float64)                                            # Return assembled cloud array.
-            return normalize_cloud_array(p.to_numpy())                                                                                  # Positional columns fallback.
-        if isinstance(p, pd.Series):                                                                                                    # Handle raw pandas Series.
-            return np.asarray(p.to_numpy())                                                                                             # Forward to downstream validator.
+    # Mirror the caller's original tabular or labeled container without mutating
+    # it in place; plain NumPy inputs return the raw solution array unchanged.
+    u = np.squeeze(np.asarray(u_ap))
+    if "pandas" in sys.modules:
+        import pandas as pd
 
-    if "xarray" in sys.modules:                                                                                                         # Check loaded xarray soft dep.
-        import xarray as xr                                                                                                             # Local import only when active.
-        if isinstance(p, xr.Dataset):                                                                                                   # Handle xarray Dataset input.
-            var_map = {str(name).strip().lower(): name for name in list(p.data_vars) + list(p.coords)}                                  # Case-insensitive variable map.
-            if "x" in var_map and "y" in var_map:                                                                                       # Named coordinate variables path.
-                x = np.asarray(p[var_map["x"]].values, dtype=np.float64).ravel()                                                        # Extract X variable.
-                y = np.asarray(p[var_map["y"]].values, dtype=np.float64).ravel()                                                        # Extract Y variable.
-                if "flag" in var_map:                                                                                                   # Explicit flag variable.
-                    flag = np.asarray(p[var_map["flag"]].values, dtype=np.float64).ravel()                                              # Extract flag variable.
-                elif "classification" in var_map:                                                                                       # Classification label variable.
-                    flag = map_classification_to_flag(p[var_map["classification"]].values).ravel().astype(np.float64)                   # Map labels to flags.
-                else:                                                                                                                   # No flag variable present.
-                    flag = np.zeros(x.shape, dtype=np.float64)                                                                          # Default to interior flags.
-                return np.ascontiguousarray(np.column_stack([x, y, flag]), dtype=np.float64)                                            # Return assembled cloud array.
-            for candidate in ("cloud", "points", "p"):                                                                                  # Check packed array variables.
-                if candidate in var_map:                                                                                                # Found packed point array.
-                    return normalize_cloud_array(p[var_map[candidate]].values)                                                          # Normalize packed array.
-        if isinstance(p, xr.DataArray):                                                                                                 # Handle xarray DataArray input.
-            return normalize_cloud_array(p.values)                                                                                      # Normalize underlying ndarray.
+        if isinstance(p_orig, pd.DataFrame):
+            df = p_orig.copy()
+            if u.ndim == 1:
+                df["u_ap"] = u  # type: ignore
+            else:
+                for k in range(u.shape[1]):
+                    df[f"u_ap_t{k}"] = u[:, k]  # type: ignore
+            return df
 
-    if isinstance(p, (list, tuple, np.ndarray)):                                                                                        # Standard array-like inputs.
-        arr = np.asarray(p)                                                                                                             # Convert to NumPy array.
-        if arr.ndim == 2 and arr.shape[1] in (2, 3):                                                                                    # Valid cloud array shape.
-            return normalize_cloud_array(arr)                                                                                           # Return contiguous (m, 3) array.
-        return arr                                                                                                                      # Let caller raise CloudShapeError.
+    if "xarray" in sys.modules:
+        import xarray as xr
 
-    return p                                                                                                                            # Forward unknown type unchanged.
+        if isinstance(p_orig, xr.DataArray):
+            xa = p_orig.copy()
+            ds = xr.Dataset({"cloud": xa})
+            if u.ndim == 1:
+                ds["u_ap"] = (xa.dims[0], u)
+            else:
+                ds["u_ap"] = ((xa.dims[0], "time"), u)
+            return ds
 
-def repack_solution(p_orig: Any, u_ap: np.ndarray) -> Any:                                                                              # Repack solution into container.
+    return u_ap
+
+
+def solution_to_dataframe(p: np.ndarray, u_ap: np.ndarray) -> Any:
+    """Build a ``pandas.DataFrame`` with coordinates and nodal solution columns.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud coordinates and boundary flags.
+    u_ap : ndarray of float
+        Stationary ``(m,)`` or transient ``(m, t)`` solution array.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Table with ``['x', 'y', 'flag', 'u_ap']`` (or ``u_ap_t0`` ... columns).
     """
-    repack_solution
-    Attach a computed stationary (1D) or transient (2D) solution back onto a copy of
-    the original pandas DataFrame or xarray DataArray when applicable.
+    try:
+        import pandas as pd
+    except ImportError as exc:
+        raise ImportError(
+            "Optional dependency 'pandas' is required for DataFrame export. Install it with `pip install pandas`."
+        ) from exc
+
+    # Assemble coordinate columns alongside either a single stationary 'u_ap'
+    # column or per-step 'u_ap_t{k}' columns for transient solutions.
+    pts = normalize_cloud_array(p)
+    u = np.squeeze(np.asarray(u_ap))
+    data = {"x": pts[:, 0], "y": pts[:, 1], "flag": pts[:, 2].astype(np.int64)}
+    if u.ndim == 1:
+        data["u_ap"] = u
+    else:
+        for k in range(u.shape[1]):
+            data[f"u_ap_t{k}"] = u[:, k]
+    return pd.DataFrame(data)
+
+
+def solution_to_xarray(p: np.ndarray, u_ap: np.ndarray) -> Any:
+    """Build an ``xarray.Dataset`` with node coordinates and solution field ``u_ap``.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud coordinates and boundary flags.
+    u_ap : ndarray of float
+        Stationary ``(m,)`` or transient ``(m, t)`` solution array.
+
+    Returns
+    -------
+    xarray.Dataset
+        Dataset indexed by ``('node',)`` or ``('node', 'time')``.
     """
-    u = np.squeeze(np.asarray(u_ap))                                                                                                    # Normalize solution dimensions.
-    if "pandas" in sys.modules:                                                                                                         # Check loaded pandas soft dep.
-        import pandas as pd                                                                                                             # Local import only when active.
-        if isinstance(p_orig, pd.DataFrame):                                                                                            # Repack into DataFrame copy.
-            df = p_orig.copy()                                                                                                          # Mutable copy of input table.
-            if u.ndim == 1:                                                                                                             # Stationary 1D solution.
-                df["u_ap"] = u                                                                                                          # type: ignore
-            else:                                                                                                                       # Transient 2D solution.
-                for k in range(u.shape[1]):                                                                                             # Attach one column per time step.
-                    df[f"u_ap_t{k}"] = u[:, k]                                                                                          # type: ignore
-            return df                                                                                                                   # Return augmented DataFrame.
+    try:
+        import xarray as xr
+    except ImportError as exc:
+        raise ImportError(
+            "Optional dependency 'xarray' is required for xarray export. Install it with `pip install xarray`."
+        ) from exc
 
-    if "xarray" in sys.modules:                                                                                                         # Check loaded xarray soft dep.
-        import xarray as xr                                                                                                             # Local import only when active.
-        if isinstance(p_orig, xr.DataArray):                                                                                            # Repack into xarray Dataset.
-            xa = p_orig.copy()                                                                                                          # Copy original DataArray.
-            ds = xr.Dataset({"cloud": xa})                                                                                              # Wrap cloud into Dataset.
-            if u.ndim == 1:                                                                                                             # Stationary solution variable.
-                ds["u_ap"] = (xa.dims[0], u)                                                                                            # Attach 1D spatial field.
-            else:                                                                                                                       # Transient solution variable.
-                ds["u_ap"] = ((xa.dims[0], "time"), u)                                                                                  # Attach 2D space-time field.
-            return ds                                                                                                                   # Return augmented Dataset.
-
-    return u_ap                                                                                                                         # Fallback to raw NumPy solution.
-
-def solution_to_dataframe(p: np.ndarray, u_ap: np.ndarray) -> Any:                                                                      # Build pandas DataFrame output.
-    """
-    solution_to_dataframe
-    Build a pandas DataFrame containing columns ['x', 'y', 'flag'] alongside 'u_ap'
-    (stationary) or 'u_ap_t0'..'u_ap_t{K-1}' (transient).
-    """
-    try:                                                                                                                                # Lazy optional pandas import.
-        import pandas as pd                                                                                                             # Import pandas on demand.
-    except ImportError as exc:                                                                                                          # Actionable missing-dep error.
-        raise ImportError(                                                                                                              # Inform user how to install.
-            "Optional dependency 'pandas' is required for DataFrame export. Install it with `pip install pandas`."                      # Actionable install hint.
-        ) from exc                                                                                                                      # Chain original ImportError.
-
-    pts  = normalize_cloud_array(p)                                                                                                     # Ensure (m, 3) float64 array.
-    u    = np.squeeze(np.asarray(u_ap))                                                                                                 # Normalize solution dimensions.
-    data = {"x": pts[:, 0], "y": pts[:, 1], "flag": pts[:, 2].astype(np.int64)}                                                         # Base spatial columns.
-    if u.ndim == 1:                                                                                                                     # Stationary scalar field.
-        data["u_ap"] = u                                                                                                                # Attach single solution column.
-    else:                                                                                                                               # Transient space-time matrix.
-        for k in range(u.shape[1]):                                                                                                     # Attach per-step solution columns.
-            data[f"u_ap_t{k}"] = u[:, k]                                                                                                # Time step k column.
-    return pd.DataFrame(data)                                                                                                           # Return constructed DataFrame.
-
-def solution_to_xarray(p: np.ndarray, u_ap: np.ndarray) -> Any:                                                                         # Build xarray Dataset output.
-    """
-    solution_to_xarray
-    Build an xarray Dataset storing node coordinates ('x', 'y', 'flag') and 'u_ap' over
-    ('node',) for stationary problems or ('node', 'time') for transient problems.
-    """
-    try:                                                                                                                                # Lazy optional xarray import.
-        import xarray as xr                                                                                                             # Import xarray on demand.
-    except ImportError as exc:                                                                                                          # Actionable missing-dep error.
-        raise ImportError(                                                                                                              # Inform user how to install.
-            "Optional dependency 'xarray' is required for xarray export. Install it with `pip install xarray`."                         # Actionable install hint.
-        ) from exc                                                                                                                      # Chain original ImportError.
-
-    pts = normalize_cloud_array(p)                                                                                                      # Ensure (m, 3) float64 array.
-    u   = np.squeeze(np.asarray(u_ap))                                                                                                  # Normalize solution dimensions.
-    coords = {                                                                                                                          # Node coordinate metadata.
-        "x": ("node", pts[:, 0]),                                                                                                       # X coordinate vector.
-        "y": ("node", pts[:, 1]),                                                                                                       # Y coordinate vector.
-        "flag": ("node", pts[:, 2].astype(np.int64)),                                                                                   # Integer boundary flag vector.
-    }                                                                                                                                   # End coordinates mapping.
-    data_vars = {"u_ap": (("node",), u) if u.ndim == 1 else (("node", "time"), u)}                                                      # Stationary or transient field.
-    return xr.Dataset(data_vars=data_vars, coords=coords)                                                                               # Return labeled xarray Dataset.
+    # Store coordinates along the 'node' axis and index u_ap by ('node',) for
+    # stationary solves or ('node', 'time') for transient histories.
+    pts = normalize_cloud_array(p)
+    u = np.squeeze(np.asarray(u_ap))
+    coords = {
+        "x": ("node", pts[:, 0]),
+        "y": ("node", pts[:, 1]),
+        "flag": ("node", pts[:, 2].astype(np.int64)),
+    }
+    data_vars = {"u_ap": (("node",), u) if u.ndim == 1 else (("node", "time"), u)}
+    return xr.Dataset(data_vars=data_vars, coords=coords)

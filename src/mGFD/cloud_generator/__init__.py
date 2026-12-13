@@ -42,18 +42,18 @@ Last Modification:
     December, 2026.
 """
 
-from mGFD.cloud_generator.boundary import extract_preserved_boundary, generate_boundary_points                                          # Boundary discretization routines.
-from mGFD.cloud_generator.generator import generate_cloud_natural, generate_cloud_regular                                               # High-level generation pipelines.
-from mGFD.cloud_generator.geometry import calculate_cloud_size                                                                          # Adaptive spacing helper.
-from mGFD.cloud_generator.reduction import reduce_points_by_region                                                                      # Regional point reduction.
-from mGFD.cloud_generator.visualization import create_visualization                                                                     # Cloud figure renderer.
+from mGFD.cloud_generator.boundary import extract_preserved_boundary, generate_boundary_points
+from mGFD.cloud_generator.generator import generate_cloud_natural, generate_cloud_regular
+from mGFD.cloud_generator.geometry import calculate_cloud_size
+from mGFD.cloud_generator.reduction import reduce_points_by_region
+from mGFD.cloud_generator.visualization import create_visualization
 
-__all__ = [                                                                                                                             # Public package symbols.
-    "generate_cloud_natural",                                                                                                           # Natural Poisson-disk generator.
-    "generate_cloud_regular",                                                                                                           # Regular grid generator.
-    "reduce_points_by_region",                                                                                                          # Regional point reduction.
-    "create_visualization",                                                                                                             # Point cloud visualization.
-    "calculate_cloud_size",                                                                                                             # Adaptive cloud spacing helper.
-    "generate_boundary_points",                                                                                                         # Perimeter node interpolation.
-    "extract_preserved_boundary",                                                                                                       # Raw boundary extraction.
-]                                                                                                                                       # End public exports.
+__all__ = [
+    "generate_cloud_natural",
+    "generate_cloud_regular",
+    "reduce_points_by_region",
+    "create_visualization",
+    "calculate_cloud_size",
+    "generate_boundary_points",
+    "extract_preserved_boundary",
+]

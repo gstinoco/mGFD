@@ -1,122 +1,98 @@
-"""
-Example 04: High-Performance Solvers - GPU CUDA and CPU Execution in mGFD (OOP Interface)
+"""Example 04: High-performance linear solvers (direct, NativeAMG, CUDA, matrix-free).
 
-Overview:
-    This tutorial demonstrates how to run mGFD's GPU CUDA, matrix-free, and preconditioned
-    solvers on large-scale PDEs. It simulates an advection-diffusion equation:
-        u_t = v(u_xx + u_yy) - (v_x u_x + v_y u_y) + F(x, y, t)
-    on a kite-shaped domain using the OOP interface of mGFD, comparing CPU and CUDA backends.
-
-Public API:
-    main                                    Main execution routine for the CPU/CUDA solver tutorial.
-
-Credits:
-    All the codes presented below were developed by:
-        Dr. Gerardo Tinoco-Guerrero
-        Dr. Francisco Javier Domínguez-Mota
-        Dr. José Alberto Guzmán-Torres
-        Universidad Michoacana de San Nicolás de Hidalgo
-        gerardo.tinoco@umich.mx
-    With the funding of:
-        Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
-        Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
-        Aula CIMNE-Morelia. México.
-        SIIIA-MATH: Soluciones de Ingeniería. México.
-
-    Based on the theoretical concepts presented in:
-        "mGFD: A meshless generalized finite difference method",
-        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres, 
-        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
-        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
-        https://doi.org/10.1016/j.camwa.2025.07.034
-
-Date:
-    September, 2026.
-Last Modification:
-    September, 2026.
+Compares CPU direct LU (``spsolve``), CPU ``NativeAMG``, optional CUDA GPU
+acceleration, and matrix-free operator evaluation (``compute_K_matvec``) on an
+advection-diffusion plume over a kite-shaped domain.
 """
 
-## Library importation.
-import csv, os                                                                                                                          # Standard OS and CSV interfaces.
-import numpy as np                                                                                                                      # Core numerical array operations.
-import mGFD as mgfd                                                                                                                     # Import mGFD library.
+import csv
+import os
+import tempfile
 
-def main() -> None:                                                                                                                     # Main execution routine.
-    """
-    main
-    Executes Example 04 tutorial comparing CPU and GPU CUDA solvers for advection-diffusion.
+import numpy as np
 
-    Input:
-        None
+from mGFD import PDE, Cloud, Dirichlet, Solver
+from mGFD.spatial import compute_K_matvec
 
-    Output:
-        None
-    """
-    print("=================================================================================")                                          # Separator log.
-    print("            Example 04: Advection-Diffusion & High Performance (OOP API)         ")                                          # Title log.
-    print("=================================================================================\n")                                        # Separator log.
 
-    # 1. Define geometry contour & generate point cloud via mGFD.Cloud
-    print("Step 1: Building irregular point cloud geometry...")                                                                         # Log step 1.
+def main() -> None:
+    """Benchmark direct, NativeAMG, CUDA, and matrix-free paths on a kite cloud."""
     kite_contour = [
-        (1.0, 0.5), (0.85, 0.7), (0.5, 1.0), (0.15, 0.7),
-        (0.0, 0.5), (0.15, 0.3), (0.5, 0.0), (0.85, 0.3)
-    ]                                                                                                                                   # Define Kite boundary vertices.
+        (1.00, 0.50),
+        (0.85, 0.70),
+        (0.50, 1.00),
+        (0.15, 0.70),
+        (0.00, 0.50),
+        (0.15, 0.30),
+        (0.50, 0.00),
+        (0.85, 0.30),
+    ]
 
-    contour_file = 'kite_contour.csv'                                                                                                   # Contour filename.
-    cloud_file   = 'kite_cloud.csv'                                                                                                     # Output cloud filename.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        contour_file = os.path.join(tmpdir, "kite_contour.csv")
+        cloud_file = os.path.join(tmpdir, "kite_cloud.csv")
+        with open(contour_file, "w", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["x", "y"])
+            writer.writerows(kite_contour)
 
-    with open(contour_file, 'w', newline='') as f:                                                                                      # Write CSV contour.
-        writer = csv.writer(f)                                                                                                          # Initialize CSV writer.
-        writer.writerow(['x', 'y'])                                                                                                     # Write header.
-        for pt in kite_contour: writer.writerow(pt)                                                                                     # Write vertices.
+        cloud = Cloud.generate_natural(
+            contour_file, cloud_file, cloud_size=0.015, save=False, show=False
+        )
 
-    cloud = mgfd.Cloud.generate_natural(contour_file, cloud_file, cloud_size=0.015, save=False, show=False)                             # High-level point cloud generation.
-    print(f"Generated {cloud}: {cloud.num_nodes} nodes.")                                                                               # Log cloud summary.
+    print(f"Generated {cloud}")
 
-    # 2. Set Dirichlet boundary conditions and construct Domain
-    print("\nStep 2: Binding Dirichlet boundary condition and domain...")                                                               # Log step 2.
-    domain = cloud.set_boundary(mgfd.Dirichlet(0.0))                                                                                    # Bind zero Dirichlet boundary condition.
+    domain = cloud.set_boundary(Dirichlet(0.0))
+    ic_fn = lambda x, y: np.exp(-30.0 * ((x - 0.25) ** 2 + (y - 0.25) ** 2))
+    source_fn = lambda x, y, t: 3.0 * np.exp(-30.0 * ((x - 0.25) ** 2 + (y - 0.25) ** 2))
+    pde = PDE.advection_diffusion(vx=0.15, vy=0.15, nu=0.01, ic=ic_fn, source=source_fn)
+    t_span = (0.0, 1.5)
 
-    # 3. Define Physics & Instantiate Solvers
-    print("\nStep 3: Formulating generalized Advection-Diffusion PDE physics...")                                                       # Log step 3.
-    v_diff, v_x, v_y = 0.01, 0.15, 0.15                                                                                                 # Physical diffusion and velocity components.
-    ic_func          = lambda x, y: np.exp(-30 * ((x - 0.25)**2 + (y - 0.25)**2))                                                       # Initial injection Gaussian blob.
-    emitter_source   = lambda x, y, t=0, coef=None: 3.0 * np.exp(-30 * ((x - 0.25)**2 + (y - 0.25)**2))                                 # Continuous chimney emitter source F(x, y, t).
-    
-    # For Adv-Diff: u_t = -vx*u_x - vy*u_y + k*(u_xx + u_yy).
-    # The operator vector [D, E, A, B, C, F] is [-vx, -vy, 2k, 0, 2k, 0] (since A=2k*u_xx, C=2k*u_yy).
-    custom_operator = [-v_x, -v_y, 2.0 * v_diff, 0.0, 2.0 * v_diff, 0.0]                                                                # Custom Advection-Diffusion Operator.
-    pde             = mgfd.PDE(operator=custom_operator, source=emitter_source, ic=ic_func, order=1)                                    # Instantiate fully generalized 1st order PDE.
+    # 1. CPU direct sparse LU (spsolve)
+    res_cpu = Solver(domain, pde, device="cpu", cfl=0.5, implicit=True, verbose=False).solve(
+        t_span=t_span
+    )
+    print(f"CPU spsolve:   {res_cpu.compute_time:.4f} s ({res_cpu.t_steps} steps)")
 
-    t_span          = (0.0, 1.5)                                                                                                        # Physical time span domain.
+    # 2. CPU zero-dependency NativeAMG
+    res_amg = Solver(
+        domain,
+        pde,
+        device="cpu",
+        linear_solver="amg",
+        amg_backend="native",
+        cfl=0.5,
+        implicit=True,
+        verbose=False,
+    ).solve(t_span=t_span)
+    amg_diff = float(np.max(np.abs(res_amg.solution - res_cpu.solution)))
+    print(f"CPU NativeAMG: {res_amg.compute_time:.4f} s (max diff vs spsolve: {amg_diff:.2e})")
 
-    # ------------------------------------------------------------------------------------------------------------------------------ #
-    # Strategy A: CPU Solver
-    # ------------------------------------------------------------------------------------------------------------------------------ #
-    print("\n--- Strategy A: CPU Execution (Pre-factorized Direct Solver) ---")                                                         # Log Strategy A header.
-    solver_cpu = mgfd.Solver(domain, pde, device="cpu", cfl=0.5, implicit=True, upwind=False, verbose=True)                             # Instantiate CPU Solver.
-    result_cpu = solver_cpu.solve(t_span=t_span)                                                                                        # Execute CPU solver.
-    print(f"Strategy A completed in {result_cpu.compute_time:.4f} seconds!")                                                            # Log CPU duration.
+    # 3. Optional CUDA GPU execution
+    try:
+        res_cuda = Solver(
+            domain, pde, device="cuda", linear_solver="amg", cfl=0.5, implicit=True, verbose=False
+        ).solve(t_span=t_span)
+        cuda_diff = float(np.max(np.abs(res_cuda.solution - res_cpu.solution)))
+        print(f"CUDA NativeAMG: {res_cuda.compute_time:.4f} s (max diff vs CPU: {cuda_diff:.2e})")
+    except ImportError:
+        print("CUDA NativeAMG: skipped (CuPy not installed)")
 
-    # ------------------------------------------------------------------------------------------------------------------------------ #
-    # Strategy B: GPU CUDA Solver
-    # ------------------------------------------------------------------------------------------------------------------------------ #
-    print("\n--- Strategy B: GPU Execution (CUDA Accelerated) ---")                                                                     # Log Strategy B header.
-    try:                                                                                                                                # Attempt CUDA solver instantiation.
-        solver_cuda = mgfd.Solver(domain, pde, device="cuda", cfl=0.5, implicit=True, upwind=False, verbose=True)                       # Instantiate CUDA Solver.
-        result_cuda = solver_cuda.solve(t_span=t_span)                                                                                  # Execute CUDA solver.
-        print(f"Strategy B completed in {result_cuda.compute_time:.4f} seconds!")                                                       # Log CUDA duration.
-    except ImportError:                                                                                                                 # Catch missing CuPy or CUDA hardware.
-        print("CuPy is not installed or CUDA GPU is not available. Skipping Strategy B.")                                               # Soft fail notice.
+    # 4. Matrix-free operator evaluation via compute_K_matvec
+    vec = cloud.compute_neighbors(nvec=15)
+    assert pde.operator is not None
+    matvec = compute_K_matvec(cloud.points, vec, pde.operator)
+    Lu_end = matvec(res_cpu.solution[:, -1])
+    print(f"Matrix-free ||K @ u_end||_2 = {float(np.linalg.norm(Lu_end)):.4e}")
 
-    # 4. Render Solution Plot
-    print("\nStep 4: Rendering Advection-Diffusion animation...")                                                                       # Log step 4.
-    result_cpu.plot(save=False, show=True, filename='04_optimizers_result', title="mGFD Solution: Advection-Diffusion", t_span=t_span)  # Render solution plot.
+    res_cpu.plot(
+        save=False,
+        show=True,
+        filename="04_optimizers_result",
+        title="mGFD Solution: Advection-Diffusion",
+        t_span=t_span,
+    )
 
-    # Clean up temporary CSV files
-    if os.path.exists(contour_file): os.remove(contour_file)                                                                            # Clean contour file.
-    if os.path.exists(cloud_file): os.remove(cloud_file)                                                                                # Clean cloud file.
 
-if __name__ == '__main__':                                                                                                              # Entry point guard.
-    main()                                                                                                                              # Run main.
+if __name__ == "__main__":
+    main()

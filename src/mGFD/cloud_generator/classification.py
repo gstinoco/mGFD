@@ -35,19 +35,22 @@ Last Modification:
     December, 2026.
 """
 
-## Library importation.
-import numpy as np                                                                                                                      # Core numerical operations.
-import shapely                                                                                                                          # Vectorized geometry predicates.
+from typing import Any, List, Optional, Tuple
 
-from typing import Any, List, Optional, Tuple                                                                                           # Type hinting.
-from shapely.geometry import LineString, Polygon                                                                                        # Contour geometry types.
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Polygon
 
-from mGFD.cloud_generator.geometry import calculate_dynamic_boundary_refinement                                                         # Adaptive boundary tolerance.
+from mGFD.cloud_generator.geometry import calculate_dynamic_boundary_refinement
 
-def classify_nodes(points: np.ndarray, regions_list: List[int],                                                                         # Node classification entry point.
-                   original_regions_contours: Optional[List[List[Tuple[float, float]]]] = None,                                         # Original region contours.
-                   cloud_size: Optional[float] = None,                                                                                  # Cloud spacing parameter.
-                   inside_regions: bool = False) -> List[str]:                                                                          # Region-specific hole flag.
+
+def classify_nodes(
+    points: np.ndarray,
+    regions_list: List[int],
+    original_regions_contours: Optional[List[List[Tuple[float, float]]]] = None,
+    cloud_size: Optional[float] = None,
+    inside_regions: bool = False,
+) -> List[str]:
     """
     classify_nodes
     Classify generated nodes as 'boundary' or 'interior' via vectorized Shapely distances
@@ -63,68 +66,76 @@ def classify_nodes(points: np.ndarray, regions_list: List[int],                 
     Output:
         classifications             List[str]           'boundary' or 'interior' per node.
     """
-    points_array       = np.array(points, dtype=float)                                                                                  # Float coordinate array.
-    regions_array      = np.array(regions_list)                                                                                         # Region ID array.
-    boundary_tolerance = calculate_dynamic_boundary_refinement(points_array, cloud_size)                                                # Distance threshold.
+    # 1. Estimate proximity tolerance and convert input contours into Shapely boundaries
+    points_array = np.array(points, dtype=float)
+    regions_array = np.array(regions_list)
+    boundary_tolerance = calculate_dynamic_boundary_refinement(points_array, cloud_size)
 
-    global_min_x, global_max_x = np.min(points_array[:, 0]), np.max(points_array[:, 0])                                                 # Global X bounds.
-    global_min_y, global_max_y = np.min(points_array[:, 1]), np.max(points_array[:, 1])                                                 # Global Y bounds.
+    global_min_x, global_max_x = np.min(points_array[:, 0]), np.max(points_array[:, 0])
+    global_min_y, global_max_y = np.min(points_array[:, 1]), np.max(points_array[:, 1])
 
-    shapely_contours: List[Any] = []                                                                                                    # Parsed boundary geometries.
-    if original_regions_contours:                                                                                                       # Build contour LineStrings.
-        for contour_points in original_regions_contours:                                                                                # Iterate over region contours.
-            if contour_points and len(contour_points) >= 3:                                                                             # Require at least 3 vertices.
-                try:                                                                                                                    # Guard geometry construction.
-                    valid_coords = [(cp[0], cp[1]) for cp in contour_points if len(cp) >= 2]                                            # Extract 2D vertex tuples.
-                    if len(valid_coords) >= 3:                                                                                          # Confirm valid vertex count.
-                        if valid_coords[0] != valid_coords[-1]:                                                                         # Close open contour.
-                            valid_coords.append(valid_coords[0])                                                                        # Repeat first vertex.
+    shapely_contours: List[Any] = []
+    if original_regions_contours:
+        for contour_points in original_regions_contours:
+            if contour_points and len(contour_points) >= 3:
+                try:
+                    valid_coords = [(cp[0], cp[1]) for cp in contour_points if len(cp) >= 2]
+                    if len(valid_coords) >= 3:
+                        if valid_coords[0] != valid_coords[-1]:
+                            valid_coords.append(valid_coords[0])
 
-                        geom: Any = None                                                                                                # Contour boundary geometry.
-                        if len(valid_coords) >= 4:                                                                                      # Attempt Polygon boundary first.
-                            try:                                                                                                        # Guard Polygon construction.
-                                polygon = Polygon(valid_coords)                                                                         # Instantiate Shapely Polygon.
-                                geom    = polygon.boundary if polygon.is_valid else LineString(valid_coords)                            # Prefer valid polygon boundary.
-                            except Exception:                                                                                           # Fallback to LineString.
-                                geom = LineString(valid_coords)                                                                         # Plain polyline fallback.
-                        else:                                                                                                           # Fewer than 4 vertices.
-                            geom = LineString(valid_coords)                                                                             # Polyline contour.
+                        geom: Any = None
+                        if len(valid_coords) >= 4:
+                            try:
+                                polygon = Polygon(valid_coords)
+                                geom = (
+                                    polygon.boundary
+                                    if polygon.is_valid
+                                    else LineString(valid_coords)
+                                )
+                            except Exception:
+                                geom = LineString(valid_coords)
+                        else:
+                            geom = LineString(valid_coords)
 
-                        shapely_contours.append(geom)                                                                                   # Append parsed contour.
-                    else:                                                                                                               # Insufficient valid coords.
-                        shapely_contours.append(None)                                                                                   # Preserve contour index slot.
-                except Exception:                                                                                                       # Guard unexpected parse error.
-                    shapely_contours.append(None)                                                                                       # Preserve contour index slot.
-            else:                                                                                                                       # Empty or too-short contour.
-                shapely_contours.append(None)                                                                                           # Preserve contour index slot.
+                        shapely_contours.append(geom)
+                    else:
+                        shapely_contours.append(None)
+                except Exception:
+                    shapely_contours.append(None)
+            else:
+                shapely_contours.append(None)
 
-    domain_boundary: Optional[LineString] = None                                                                                        # Global bounding-box perimeter.
-    try:                                                                                                                                # Build rectangular perimeter.
-        domain_boundary = LineString([                                                                                                  # Bounding box ring.
-            (global_min_x, global_min_y),                                                                                               # Bottom-left corner.
-            (global_max_x, global_min_y),                                                                                               # Bottom-right corner.
-            (global_max_x, global_max_y),                                                                                               # Top-right corner.
-            (global_min_x, global_max_y),                                                                                               # Top-left corner.
-            (global_min_x, global_min_y),                                                                                               # Close loop.
-        ])                                                                                                                              # End box coordinates.
-    except Exception:                                                                                                                   # Fallback if box is degenerate.
-        domain_boundary = None                                                                                                          # Skip box distance check.
+    domain_boundary: Optional[LineString] = None
+    try:
+        domain_boundary = LineString(
+            [
+                (global_min_x, global_min_y),
+                (global_max_x, global_min_y),
+                (global_max_x, global_max_y),
+                (global_min_x, global_max_y),
+                (global_min_x, global_min_y),
+            ]
+        )
+    except Exception:
+        domain_boundary = None
 
-    points_geoms = shapely.points(points_array[:, 0], points_array[:, 1])                                                               # Vectorized Point array.
-    if domain_boundary is not None:                                                                                                     # Check bounding-box distance.
-        is_boundary_mask = shapely.distance(points_geoms, domain_boundary) <= boundary_tolerance                                        # Nodes near domain box.
-    else:                                                                                                                               # No global bounding box.
-        is_boundary_mask = np.zeros(len(points_array), dtype=bool)                                                                      # Empty boolean mask.
+    # 2. Vectorized distance check against the outer bounding box and each region contour
+    points_geoms = shapely.points(points_array[:, 0], points_array[:, 1])
+    if domain_boundary is not None:
+        is_boundary_mask = shapely.distance(points_geoms, domain_boundary) <= boundary_tolerance
+    else:
+        is_boundary_mask = np.zeros(len(points_array), dtype=bool)
 
-    for idx, contour in enumerate(shapely_contours):                                                                                    # Check distance to each contour.
-        if contour is None:                                                                                                             # Skip invalid contours.
-            continue                                                                                                                    # Advance to next contour.
+    for idx, contour in enumerate(shapely_contours):
+        if contour is None:
+            continue
 
-        dists = shapely.distance(points_geoms, contour)                                                                                 # Vectorized contour distances.
-        if inside_regions:                                                                                                              # Scope contour to its region ID.
-            target_region     = 1 if idx == 0 else idx + 1                                                                              # Region 1 or subregion idx+1.
-            is_boundary_mask |= (regions_array == target_region) & (dists <= boundary_tolerance)                                        # Update masked region nodes.
-        else:                                                                                                                           # Global contour boundary check.
-            is_boundary_mask |= dists <= boundary_tolerance                                                                             # Mark nodes near any contour.
+        dists = shapely.distance(points_geoms, contour)
+        if inside_regions:
+            target_region = 1 if idx == 0 else idx + 1
+            is_boundary_mask |= (regions_array == target_region) & (dists <= boundary_tolerance)
+        else:
+            is_boundary_mask |= dists <= boundary_tolerance
 
-    return np.where(is_boundary_mask, "boundary", "interior").tolist()                                                                  # Return label strings list.
+    return np.where(is_boundary_mask, "boundary", "interior").tolist()

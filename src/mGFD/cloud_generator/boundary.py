@@ -37,17 +37,17 @@ Last Modification:
     December, 2026.
 """
 
-## Library importation.
-import logging                                                                                                                          # Standard logging module.
-import numpy as np                                                                                                                      # Core numerical operations.
-import numba as nb                                                                                                                      # JIT compilation.
+import logging
+from typing import List, Tuple
 
-from typing import List, Tuple                                                                                                          # Type hinting.
+import numba as nb
+import numpy as np
 
-logger = logging.getLogger(__name__)                                                                                                    # Module level logger.
+logger = logging.getLogger(__name__)
 
-@nb.njit(cache=True, fastmath=True)                                                                                                     # Compile boundary interpolator.
-def _generate_boundary_points_jit(contour: np.ndarray, cloud_size: float) -> np.ndarray:                                                # Fast JIT boundary point generator.
+
+@nb.njit(cache=True, fastmath=True)
+def _generate_boundary_points_jit(contour: np.ndarray, cloud_size: float) -> np.ndarray:
     """
     _generate_boundary_points_jit
     Numba JIT helper to interpolate points along each segment of a boundary contour.
@@ -59,84 +59,97 @@ def _generate_boundary_points_jit(contour: np.ndarray, cloud_size: float) -> np.
     Output:
         points          m x 2 ndarray   Interpolated (x, y) boundary coordinates.
     """
-    n_pts    = contour.shape[0]                                                                                                         # Number of contour vertices.
-    capacity = n_pts * 10                                                                                                               # Initial output capacity.
-    out      = np.zeros((capacity, 2), dtype=np.float64)                                                                                # Preallocate output buffer.
-    count    = 0                                                                                                                        # Emitted point counter.
+    # Preallocate an expandable coordinate buffer since Numba cannot append Python lists.
+    n_pts = contour.shape[0]
+    capacity = n_pts * 10
+    out = np.zeros((capacity, 2), dtype=np.float64)
+    count = 0
 
-    for i in range(n_pts - 1):                                                                                                          # Iterate over contour segments.
-        x1, y1   = contour[i, 0], contour[i, 1]                                                                                         # Segment start vertex.
-        x2, y2   = contour[i + 1, 0], contour[i + 1, 1]                                                                                 # Segment end vertex.
-        distance = np.sqrt((x2 - x1)**2 + (y2 - y1)**2)                                                                                 # Segment Euclidean length.
+    # Walk each boundary edge and place uniformly spaced samples along the segment.
+    for i in range(n_pts - 1):
+        x1, y1 = contour[i, 0], contour[i, 1]
+        x2, y2 = contour[i + 1, 0], contour[i + 1, 1]
+        distance = np.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2)
 
-        if distance > 0:                                                                                                                # Skip zero-length edges.
-            num_points = int(np.ceil(distance / cloud_size))                                                                            # Subdivisions along edge.
-            if num_points < 1:                                                                                                          # Guarantee at least one point.
-                num_points = 1                                                                                                          # Clamp minimum count.
+        if distance > 0:
+            num_points = int(np.ceil(distance / cloud_size))
+            if num_points < 1:
+                num_points = 1
 
-            for j in range(num_points):                                                                                                 # Interpolate along edge.
-                if count >= capacity:                                                                                                   # Grow output buffer if full.
-                    capacity *= 2                                                                                                       # Double buffer capacity.
-                    new_out   = np.zeros((capacity, 2), dtype=np.float64)                                                               # Allocate enlarged buffer.
-                    for k in range(count):                                                                                              # Copy accumulated vertices.
-                        new_out[k, 0] = out[k, 0]                                                                                       # Copy x coordinate.
-                        new_out[k, 1] = out[k, 1]                                                                                       # Copy y coordinate.
-                    out = new_out                                                                                                       # Swap buffer reference.
+            for j in range(num_points):
+                # Double the output buffer capacity dynamically when full
+                if count >= capacity:
+                    capacity *= 2
+                    new_out = np.zeros((capacity, 2), dtype=np.float64)
+                    for k in range(count):
+                        new_out[k, 0] = out[k, 0]
+                        new_out[k, 1] = out[k, 1]
+                    out = new_out
 
-                t             = j / num_points                                                                                          # Linear parameter in [0, 1).
-                out[count, 0] = x1 + t * (x2 - x1)                                                                                      # Interpolated x coordinate.
-                out[count, 1] = y1 + t * (y2 - y1)                                                                                      # Interpolated y coordinate.
-                count        += 1                                                                                                       # Increment emitted counter.
+                t = j / num_points
+                out[count, 0] = x1 + t * (x2 - x1)
+                out[count, 1] = y1 + t * (y2 - y1)
+                count += 1
 
-    return out[:count]                                                                                                                  # Return populated slice.
+    return out[:count]
 
-def generate_boundary_points(contour: List[Tuple[float, float]], cloud_size: float) -> np.ndarray:                                      # Generate boundary points.
+
+def generate_boundary_points(contour: List[Tuple[float, float]], cloud_size: float) -> np.ndarray:
+    """Generate uniformly spaced boundary points along a contour preserving order.
+
+    Parameters
+    ----------
+    contour : list of (float, float)
+        Ordered boundary contour vertices.
+    cloud_size : float
+        Target spacing between consecutive boundary points.
+
+    Returns
+    -------
+    ndarray of float, shape (m, 2)
+        Deduplicated boundary coordinates.
     """
-    generate_boundary_points
-    Generate uniformly spaced points along a contour while preserving cyclic traversal order.
+    if len(contour) < 2:
+        return np.empty((0, 2))
 
-    Input:
-        contour             List                Ordered (x, y) contour vertices.
-        cloud_size          float               Desired spacing between boundary points.
+    contour_arr = np.array(contour, dtype=np.float64)
+    boundary_points = _generate_boundary_points_jit(contour_arr, cloud_size)
 
-    Output:
-        boundary_points     m x 2 ndarray       Deduplicated boundary coordinates.
+    # Snap to a 0.1 * cloud_size tolerance grid to merge coincident corner endpoints,
+    # then sort unique indices to keep the original cyclic perimeter traversal order.
+    if len(boundary_points) > 0:
+        rounded_points = np.round(boundary_points / (cloud_size * 0.1)) * (cloud_size * 0.1)
+        _, unique_indices = np.unique(rounded_points, axis=0, return_index=True)
+        boundary_points = boundary_points[np.sort(unique_indices)]
+        return boundary_points
+
+    return np.empty((0, 2))
+
+
+def extract_preserved_boundary(contour: List[Tuple[float, float]]) -> np.ndarray:
+    """Extract exact boundary vertices from a contour, dropping a duplicate closing point.
+
+    Parameters
+    ----------
+    contour : list of (float, float)
+        Ordered boundary contour vertices.
+
+    Returns
+    -------
+    ndarray of float, shape (m, 2)
+        Sanitized boundary coordinate array.
     """
-    if len(contour) < 2:                                                                                                                # Need at least two vertices.
-        return np.empty((0, 2))                                                                                                         # Return empty array.
+    if len(contour) < 2:
+        return np.empty((0, 2), dtype=np.float64)
 
-    contour_arr     = np.array(contour, dtype=np.float64)                                                                               # Convert contour to ndarray.
-    boundary_points = _generate_boundary_points_jit(contour_arr, cloud_size)                                                            # Interpolate boundary nodes.
+    # Drop a duplicated closing vertex so the start/end node is not emitted twice
+    pts = np.array(contour, dtype=np.float64)
+    if len(pts) > 1 and np.allclose(pts[0], pts[-1]):
+        pts = pts[:-1]
+    return pts.copy()
 
-    if len(boundary_points) > 0:                                                                                                        # Deduplicate near-coincident nodes.
-        rounded_points    = np.round(boundary_points / (cloud_size * 0.1)) * (cloud_size * 0.1)                                         # Snap to 0.1*h tolerance grid.
-        _, unique_indices = np.unique(rounded_points, axis=0, return_index=True)                                                        # First occurrence indices.
-        boundary_points   = boundary_points[np.sort(unique_indices)]                                                                    # Keep cyclic traversal order.
-        return boundary_points                                                                                                          # Return ordered boundary array.
 
-    return np.empty((0, 2))                                                                                                             # Return empty array.
-
-def extract_preserved_boundary(contour: List[Tuple[float, float]]) -> np.ndarray:                                                       # Extract raw boundary nodes.
-    """
-    extract_preserved_boundary
-    Extract raw boundary points from an input contour, removing a duplicate closing vertex
-    while preserving exact coordinates and ordering.
-
-    Input:
-        contour             List                Ordered (x, y) contour vertices.
-
-    Output:
-        boundary_points     m x 2 ndarray       Sanitized boundary coordinate array.
-    """
-    if len(contour) < 2:                                                                                                                # Require at least two vertices.
-        return np.empty((0, 2), dtype=np.float64)                                                                                       # Return empty array.
-
-    pts = np.array(contour, dtype=np.float64)                                                                                           # Convert to float64 ndarray.
-    if len(pts) > 1 and np.allclose(pts[0], pts[-1]):                                                                                   # Drop duplicate closing node.
-        pts = pts[:-1]                                                                                                                  # Strip last vertex.
-    return pts.copy()                                                                                                                   # Return contiguous copy.
-
-def check_boundary_interior_consistency(boundary_points: np.ndarray, cloud_size: float) -> None:                                        # Validate spacing consistency.
+def check_boundary_interior_consistency(boundary_points: np.ndarray, cloud_size: float) -> None:
     """
     check_boundary_interior_consistency
     Warn when the interior spacing exceeds three times the average boundary step size.
@@ -145,18 +158,20 @@ def check_boundary_interior_consistency(boundary_points: np.ndarray, cloud_size:
         boundary_points     m x 2 ndarray       Boundary coordinates.
         cloud_size          float               Target interior spacing.
     """
-    if len(boundary_points) > 1 and cloud_size > 0.0:                                                                                   # Check prerequisites.
-        b_diffs = np.diff(boundary_points, axis=0)                                                                                      # Consecutive edge vectors.
-        b_dists = np.hypot(b_diffs[:, 0], b_diffs[:, 1])                                                                                # Euclidean step lengths.
-        valid   = b_dists > 1e-12                                                                                                       # Exclude zero-length edges.
-        if np.any(valid):                                                                                                               # Ensure positive step lengths.
-            h_b = float(np.mean(b_dists[valid]))                                                                                        # Mean boundary spacing.
-            if h_b > 0.0:                                                                                                               # Guard division by zero.
-                ratio = cloud_size / h_b                                                                                                # Interior-to-boundary ratio.
-                if ratio > 3.0:                                                                                                         # Warn on extreme disparity.
-                    logger.warning(                                                                                                     # Emit formal warning.
-                        f"mGFD Warning: High disparity between interior spacing ({cloud_size:.4e}) "                                    # Warning message line 1.
-                        f"and boundary spacing ({h_b:.4e}, ratio={ratio:.1f}). "                                                        # Warning message line 2.
-                        f"Disproportionately dense boundaries relative to the interior may degrade Generalized "                        # Warning message line 3.
-                        f"Finite Difference stencil condition numbers and solver accuracy."                                             # Warning message line 4.
-                    )                                                                                                                   # End warning.
+    # Compare average boundary step size h_b against interior target spacing;
+    # overly dense boundaries (ratio > 3) create skewed boundary-adjacent stars.
+    if len(boundary_points) > 1 and cloud_size > 0.0:
+        b_diffs = np.diff(boundary_points, axis=0)
+        b_dists = np.hypot(b_diffs[:, 0], b_diffs[:, 1])
+        valid = b_dists > 1e-12
+        if np.any(valid):
+            h_b = float(np.mean(b_dists[valid]))
+            if h_b > 0.0:
+                ratio = cloud_size / h_b
+                if ratio > 3.0:
+                    logger.warning(
+                        f"mGFD Warning: High disparity between interior spacing ({cloud_size:.4e}) "
+                        f"and boundary spacing ({h_b:.4e}, ratio={ratio:.1f}). "
+                        f"Disproportionately dense boundaries relative to the interior may degrade Generalized "
+                        f"Finite Difference stencil condition numbers and solver accuracy."
+                    )

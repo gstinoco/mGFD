@@ -1,99 +1,68 @@
-"""
-Example 01: Stationary Poisson Equation - Solving Poisson PDE using mGFD (OOP Interface)
+"""Example 01: Stationary Poisson equation on a star-shaped domain.
 
-Overview:
-    This tutorial demonstrates how to solve the classic Poisson Equation:
-        u_xx + u_yy = f(x, y)
-    on an irregular 2D domain (Star), using the modern OOP Architecture of mGFD.
-
-Public API:
-    main                                    Main execution routine for the Poisson equation tutorial.
-
-Credits:
-    All the codes presented below were developed by:
-        Dr. Gerardo Tinoco-Guerrero
-        Dr. Francisco Javier Domínguez-Mota
-        Dr. José Alberto Guzmán-Torres
-        Universidad Michoacana de San Nicolás de Hidalgo
-        gerardo.tinoco@umich.mx
-    With the funding of:
-        Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
-        Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
-        Aula CIMNE-Morelia. México.
-        SIIIA-MATH: Soluciones de Ingeniería. México.
-
-    Based on the theoretical concepts presented in:
-        "mGFD: A meshless generalized finite difference method",
-        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres, 
-        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
-        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
-        https://doi.org/10.1016/j.camwa.2025.07.034
-
-Date:
-    September, 2026.
-Last Modification:
-    September, 2026.
+Solves ``u_xx + u_yy = f(x, y)`` with exact Dirichlet boundary values using
+fourth-order mGFD stencils and validates RMSE against the analytical solution.
 """
 
-## Library importation.
-import csv, os                                                                                                                          # Standard OS and CSV interfaces.
-import numpy as np                                                                                                                      # Core numerical array operations.
-import mGFD as mgfd                                                                                                                     # Import mGFD library.
+import csv
+import os
+import tempfile
 
-def main() -> None:                                                                                                                     # Main execution routine.
-    """
-    main
-    Executes Example 01 tutorial solving stationary Poisson equation on a star domain.
+import numpy as np
 
-    Input:
-        None
+from mGFD import PDE, Cloud, Dirichlet, Solver
 
-    Output:
-        None
-    """
-    print("=================================================================================")                                          # Separator log.
-    print("                Example 01: Stationary Poisson PDE (OOP API)                     ")                                          # Title log.
-    print("=================================================================================\n")                                        # Separator log.
 
-    # 1. Define geometry contour & generate point cloud via mGFD.Cloud
-    print("Step 1: Building irregular point cloud geometry...")                                                                         # Log step 1.
-    star_contour = [(0.5, 1.0), (0.65, 0.65), (1.0, 0.5), (0.65, 0.35), (0.5, 0.0), (0.35, 0.35), (0.0, 0.5), (0.35, 0.65)]             # Define star contour vertices.
-    contour_file = 'star_contour.csv'                                                                                                   # Contour filename.
-    cloud_file   = 'star_cloud.csv'                                                                                                     # Output cloud filename.
+def main() -> None:
+    """Run the stationary Poisson tutorial on a synthetic star cloud."""
+    star_contour = [
+        (0.50, 1.00),
+        (0.65, 0.65),
+        (1.00, 0.50),
+        (0.65, 0.35),
+        (0.50, 0.00),
+        (0.35, 0.35),
+        (0.00, 0.50),
+        (0.35, 0.65),
+    ]
 
-    with open(contour_file, 'w', newline='') as f:                                                                                      # Write CSV contour.
-        writer = csv.writer(f)                                                                                                          # Initialize CSV writer.
-        writer.writerow(['x', 'y'])                                                                                                     # Write header.
-        for pt in star_contour: writer.writerow(pt)                                                                                     # Write vertices.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        contour_file = os.path.join(tmpdir, "star_contour.csv")
+        cloud_file = os.path.join(tmpdir, "star_cloud.csv")
+        with open(contour_file, "w", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["x", "y"])
+            writer.writerows(star_contour)
 
-    cloud = mgfd.Cloud.generate_natural(contour_file, cloud_file, cloud_size=0.03, save=False, show=False)                              # High-level point cloud generation.
-    print(f"Generated {cloud}: {cloud.num_nodes} nodes.")                                                                               # Log cloud summary.
+        cloud = Cloud.generate_natural(
+            contour_file, cloud_file, cloud_size=0.03, save=False, show=False
+        )
 
-    # 2. Set Dirichlet boundary conditions and construct Domain
-    print("\nStep 2: Binding Dirichlet boundary condition and domain...")                                                               # Log step 2.
-    bc_func = lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)                                                                        # Analytical boundary condition.
-    domain  = cloud.set_boundary(mgfd.Dirichlet(bc_func))                                                                               # Bind Dirichlet boundary condition.
+    print(f"Generated {cloud}")
 
-    # 3. Define Physics & Instantiate Solver
-    print("\nStep 3: Formulating generalized PDE physics and solver...")                                                                # Log step 3.
-    force_func = lambda x, y: -2.0 * np.pi**2 * np.sin(np.pi * x) * np.sin(np.pi * y)                                                   # Forcing term function.
-    
-    # For Poisson: L u = u_xx + u_yy. The operator vector [D, E, A, B, C, F] is [0, 0, 2, 0, 2, 0] (since A=2*u_xx, C=2*u_yy).
-    custom_operator = [0.0, 0.0, 2.0, 0.0, 2.0, 0.0]                                                                                    # Custom Laplacian operator.
-    pde             = mgfd.PDE(operator=custom_operator, source=force_func, order=0)                                                    # Instantiate fully generalized PDE.
-    
-    solver          = mgfd.Solver(domain, pde, nvec=15, verbose=True)                                                                   # Instantiate high-level Solver.
+    # Analytical solution u(x, y) = sin(pi x) sin(pi y) and forcing f = Lap(u)
+    u_exact_fn = lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)
+    source_fn = lambda x, y: -2.0 * (np.pi**2) * np.sin(np.pi * x) * np.sin(np.pi * y)
 
-    # 4. Solve and Plot
-    print("\nStep 4: Solving PDE and rendering results...")                                                                             # Log step 4.
-    result = solver.solve()                                                                                                             # Execute solver.
-    print(f"Solution completed in {result.compute_time:.4f} seconds!")                                                                  # Log compute time.
+    domain = cloud.set_boundary(Dirichlet(u_exact_fn))
+    # Equivalent to PDE(operator=[0, 0, 2, 0, 2, 0], source=source_fn, order=0)
+    pde = PDE.poisson(source=source_fn)
 
-    result.plot(save=False, show=True, filename='01_poisson_result', title="mGFD Solution: Poisson on Star Domain")                     # Render solution plot.
+    solver = Solver(domain, pde, spatial_order=4, linear_solver="amg", verbose=True)
+    result = solver.solve()
 
-    # Clean up temporary CSV files
-    if os.path.exists(contour_file): os.remove(contour_file)                                                                            # Clean contour file.
-    if os.path.exists(cloud_file): os.remove(cloud_file)                                                                                # Clean cloud file.
+    rmse = float(np.sqrt(np.mean((result.solution - u_exact_fn(cloud.x, cloud.y)) ** 2)))
+    print(
+        f"Solved in {result.compute_time:.4f} s | RMSE = {rmse:.3e} | iters = {result.iterations}"
+    )
 
-if __name__ == '__main__':                                                                                                              # Entry point guard.
-    main()                                                                                                                              # Run main.
+    result.plot(
+        save=False,
+        show=True,
+        filename="01_poisson_result",
+        title="mGFD Solution: Poisson on Star Domain",
+    )
+
+
+if __name__ == "__main__":
+    main()

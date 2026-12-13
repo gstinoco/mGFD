@@ -41,20 +41,20 @@ Last Modification:
     December, 2026.
 """
 
-from mGFD.utils.adapters import (                                                                                                       # Soft-dependency data adapters.
-    extract_cloud,                                                                                                                      # Multi-container cloud extractor.
-    repack_solution,                                                                                                                    # Solution repacker.
-    solution_to_dataframe,                                                                                                              # pandas DataFrame exporter.
-    solution_to_xarray,                                                                                                                 # xarray Dataset exporter.
-)                                                                                                                                       # End adapter imports.
-from mGFD.utils.core_utils import get_aspect_and_bounds, get_valid_triangulation, poly_area                                             # Geometry and plotting helpers.
+from mGFD.utils.adapters import (
+    extract_cloud,
+    repack_solution,
+    solution_to_dataframe,
+    solution_to_xarray,
+)
+from mGFD.utils.core_utils import get_aspect_and_bounds, get_valid_triangulation, poly_area
 
-__all__ = [                                                                                                                             # Public utility symbols.
-    "poly_area",                                                                                                                        # Shoelace polygon area.
-    "get_valid_triangulation",                                                                                                          # Edge-filtered triangulation.
-    "get_aspect_and_bounds",                                                                                                            # Isometric plotting bounds.
-    "extract_cloud",                                                                                                                    # Multi-container cloud extractor.
-    "repack_solution",                                                                                                                  # Solution repacker.
-    "solution_to_dataframe",                                                                                                            # pandas DataFrame exporter.
-    "solution_to_xarray",                                                                                                               # xarray Dataset exporter.
-]                                                                                                                                       # End public exports.
+__all__ = [
+    "poly_area",
+    "get_valid_triangulation",
+    "get_aspect_and_bounds",
+    "extract_cloud",
+    "repack_solution",
+    "solution_to_dataframe",
+    "solution_to_xarray",
+]

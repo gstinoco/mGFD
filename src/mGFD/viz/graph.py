@@ -26,14 +26,14 @@ Credits:
         gerardo.tinoco@umich.mx
 
     With the funding of:
-        Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
-        Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
         Aula CIMNE-Morelia. México.
         SIIIA-MATH: Soluciones de Ingeniería. México.
 
     Based on the theoretical concepts presented in:
         "mGFD: A meshless generalized finite difference method",
-        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres, 
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
         Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
         Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
         https://doi.org/10.1016/j.camwa.2025.07.034
@@ -45,27 +45,33 @@ Last Modification:
     August, 2026.
 """
 
-## Library importation.
-import logging                                                                                                                          # Standard logging module.
-import matplotlib                                                                                                                       # Plotting interface.
-import numpy as np                                                                                                                      # Core numerical operations.
-import matplotlib.pyplot as plt                                                                                                         # Matplotlib plotting interface.
+import logging
+from typing import Any, Callable, List, Optional, Tuple, Union
 
-from matplotlib import animation                                                                                                        # Animation framework.
-from matplotlib.animation import FuncAnimation                                                                                          # Animation helper.
-from typing import Callable, Optional, Tuple, List, Any, Union                                                                          # Type hinting.
+import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib import animation
+from matplotlib.animation import FuncAnimation
 
-from mGFD.utils.core_utils import get_valid_triangulation, get_aspect_and_bounds                                                        # Geometry utilities.
+from mGFD.utils.core_utils import get_aspect_and_bounds, get_valid_triangulation
 
-logger = logging.getLogger(__name__)                                                                                                    # Module level logger.
+logger = logging.getLogger(__name__)
 
-def _setup_3d_axes(ax: Any, angle_view: bool, box_aspect: Tuple[float, float, float],                                                   # Format 3D axes parameters.
-                   x_bounds: List[float], y_bounds: List[float],                                                                        # Horizontal axes limits.
-                   z_bounds: List[float], z_label: str) -> None:                                                                        # Set camera, aspect, and labels.
+
+def _setup_3d_axes(
+    ax: Any,
+    angle_view: bool,
+    box_aspect: Tuple[float, float, float],
+    x_bounds: List[float],
+    y_bounds: List[float],
+    z_bounds: List[float],
+    z_label: str,
+) -> None:
     """
     _setup_3d_axes
     Helper function to standardize the formatting and limits of 3D axes in Matplotlib.
-    
+
     Input:
         ax                          Any             The 3D axes object to format.
         angle_view                  bool            If True, sets a perspective view; if False, sets a top-down view.
@@ -76,42 +82,48 @@ def _setup_3d_axes(ax: Any, angle_view: bool, box_aspect: Tuple[float, float, fl
         z_label                     str             Label for the Z-axis.
     """
     # 1. Appearance and labels
-    ax.set_box_aspect(box_aspect)                                                                                                       # Apply physical aspect ratio to axes.
-    ax.xaxis.pane.fill               = False                                                                                            # Make X pane transparent.
-    ax.yaxis.pane.fill               = False                                                                                            # Make Y pane transparent.
-    ax.zaxis.pane.fill               = False                                                                                            # Make Z pane transparent.
-    ax.xaxis.pane.set_edgecolor('w')                                                                                                    # Set X pane edge color to white.
-    ax.yaxis.pane.set_edgecolor('w')                                                                                                    # Set Y pane edge color to white.
-    ax.zaxis.pane.set_edgecolor('w')                                                                                                    # Set Z pane edge color to white.
-    ax.grid(True, linestyle=':', alpha=0.6, color='gray')                                                                               # Enable grid lines with transparency.
-    ax.set_xlabel('X', labelpad=10)                                                                                                     # Set X-axis label with padding.
-    ax.set_ylabel('Y', labelpad=10)                                                                                                     # Set Y-axis label with padding.
-    
+    ax.set_box_aspect(box_aspect)
+    ax.xaxis.pane.fill = False
+    ax.yaxis.pane.fill = False
+    ax.zaxis.pane.fill = False
+    ax.xaxis.pane.set_edgecolor("w")
+    ax.yaxis.pane.set_edgecolor("w")
+    ax.zaxis.pane.set_edgecolor("w")
+    ax.grid(True, linestyle=":", alpha=0.6, color="gray")
+    ax.set_xlabel("X", labelpad=10)
+    ax.set_ylabel("Y", labelpad=10)
+
     # 2. Bounds
-    ax.set_xlim(x_bounds)                                                                                                               # Set X-axis limits.
-    ax.set_ylim(y_bounds)                                                                                                               # Set Y-axis limits.
-    ax.set_zlim(z_bounds)                                                                                                               # Set Z-axis limits.
-    ax.autoscale(False)                                                                                                                 # Disable automatic scaling.
+    ax.set_xlim(x_bounds)
+    ax.set_ylim(y_bounds)
+    ax.set_zlim(z_bounds)
+    ax.autoscale(False)
 
     # 3. Camera angle
-    if angle_view:                                                                                                                      # Evaluate condition.
-        ax.dist = 6.2                                                                                                                   # Adjust camera zoom for perspective.
-        ax.view_init(elev=20, azim=-45)                                                                                                 # Set perspective viewing angle.
-        ax.set_zlabel(z_label, labelpad=10)                                                                                             # Set Z-axis label with padding.
-    else:                                                                                                                               # Interactive mode.
-        ax.dist = 5.2                                                                                                                   # Adjust camera zoom for top view.
-        ax.set_zticks([])                                                                                                               # Remove Z-axis ticks for top view.
-        ax.view_init(elev=90, azim=270)                                                                                                 # Set top-down viewing angle.
+    if angle_view:
+        ax.dist = 6.2
+        ax.view_init(elev=20, azim=-45)
+        ax.set_zlabel(z_label, labelpad=10)
+    else:
+        ax.dist = 5.2
+        ax.set_zticks([])
+        ax.view_init(elev=90, azim=270)
 
 
-def _render_surface(ax: Any, p: Union[np.ndarray, Any], data: Union[np.ndarray, Any],                                                   # Render surface on 3D axes.
-                    triangles: Optional[Union[np.ndarray, Any]], cmap: Any,                                                             # Triangulation and colormap.
-                    vmin: float, vmax: float) -> Any:                                                                                   # Plot trisurf or scatter.
+def _render_surface(
+    ax: Any,
+    p: Union[np.ndarray, Any],
+    data: Union[np.ndarray, Any],
+    triangles: Optional[Union[np.ndarray, Any]],
+    cmap: Any,
+    vmin: float,
+    vmax: float,
+) -> Any:
     """
     _render_surface
-    Helper function to render a 3D surface plot using a valid Delaunay triangulation, 
+    Helper function to render a 3D surface plot using a valid Delaunay triangulation,
     or fallback to a 3D scatter plot if the triangulation is unavailable.
-    
+
     Input:
         ax                          Any             The 3D axes object to draw on.
         p           m x 2           ndarray         Point cloud [x, y] coordinates.
@@ -120,57 +132,61 @@ def _render_surface(ax: Any, p: Union[np.ndarray, Any], data: Union[np.ndarray, 
         cmap                        Any             Matplotlib colormap.
         vmin                        float           Minimum value for color scaling.
         vmax                        float           Maximum value for color scaling.
-        
+
     Output:
         artist                      Any             The created Matplotlib Poly3DCollection or PathCollection.
     """
     # 1. Rendering
-    if triangles is not None:                                                                                                           # Check if triangulation is available.
-        return ax.plot_trisurf(p[:, 0], p[:, 1], data, triangles=triangles, cmap=cmap,                                                  # Return output values.
-                                vmin=vmin, vmax=vmax, edgecolors='none',                                                                # Assign vmin.
-                                linewidth=0, antialiased=False)                                                                         # Plot surface using valid triangulation.
-    else:                                                                                                                               # Interactive mode.
-        return ax.scatter(p[:, 0], p[:, 1], zs=data, c=data, cmap=cmap, s=1, vmin=vmin, vmax=vmax)                                      # Fallback to plotting scattered points.
+    if triangles is not None:
+        return ax.plot_trisurf(
+            p[:, 0],
+            p[:, 1],
+            data,
+            triangles=triangles,
+            cmap=cmap,
+            vmin=vmin,
+            vmax=vmax,
+            edgecolors="none",
+            linewidth=0,
+            antialiased=False,
+        )
+    else:
+        return ax.scatter(p[:, 0], p[:, 1], zs=data, c=data, cmap=cmap, s=1, vmin=vmin, vmax=vmax)
 
 
-def _prepare_plot_data(p: Union[np.ndarray, Any], u: Union[np.ndarray, Any],                                                            # Prepare common plot geometry.
-                       nom: str) -> Tuple[float, float, Tuple[float, float, float],                                                     # Compute data range and aspect.
-                                          List[float], List[float], Optional[Union[np.ndarray, Any]]]:                                  # Return plot data tuple.
-    """
-    _prepare_plot_data
-    Helper to compute common plotting bounds, color scales, and triangulation.
-    
-    Input:
-        p           m x 4           ndarray         Point cloud with columns [x, y, flag, region].
-        u           m               ndarray         Array or Matrix with the solution evaluated at all nodes.
-        nom                         str             Base filename for the saved output (used to load cached triangulation).
-        
-    Output:
-        min_val                     float           Minimum value of the solution array.
-        max_val                     float           Maximum value of the solution array.
-        box_aspect                  Tuple           Physical aspect ratio scaling for the axes box.
-        x_bounds                    List            [x_min, x_max] physical bounds.
-        y_bounds                    List            [y_min, y_max] physical bounds.
-        triangles                   ndarray         Valid Delaunay simplices (or None for fallback).
-    """
+def _prepare_plot_data(p: Union[np.ndarray, Any], u: Union[np.ndarray, Any], nom: str) -> Tuple[
+    float,
+    float,
+    Tuple[float, float, float],
+    List[float],
+    List[float],
+    Optional[Union[np.ndarray, Any]],
+]:
+    """Compute color limits, 3D axis bounds, and boundary-aware triangulation."""
     # 1. Calculate extrema
-    min_val, max_val               = float(u.min()), float(u.max())                                                                     # Shared color scale from the data.
-    
-    if min_val == max_val: max_val += 1e-6                                                                                              # Prevent zero-range error in matplotlib.
-    
+    min_val, max_val = float(u.min()), float(u.max())
+
+    if min_val == max_val:
+        max_val += 1e-6
+
     # 2. Fetch triangulation and bounds
-    box_aspect, x_bounds, y_bounds = get_aspect_and_bounds(p)                                                                           # Compute bounds and aspect ratio.
-    triangles                      = get_valid_triangulation(p, nom)                                                                    # Attempt to compute/load valid triangulation.
-    
-    return min_val, max_val, box_aspect, x_bounds, y_bounds, triangles                                                                  # Return preparation components.
+    box_aspect, x_bounds, y_bounds = get_aspect_and_bounds(p)
+    triangles = get_valid_triangulation(p, nom)
+
+    return min_val, max_val, box_aspect, x_bounds, y_bounds, triangles
 
 
-def _generate_static_views(render_func: Callable, title: str, save_path: Optional[str] = None,                                          # Generate static plot views.
-                           show: bool = False, verbose: bool = True) -> None:                                                           # Render perspective and top views.
+def _generate_static_views(
+    render_func: Callable,
+    title: str,
+    save_path: Optional[str] = None,
+    show: bool = False,
+    verbose: bool = True,
+) -> None:
     """
     _generate_static_views
     Helper to generate both perspective and top views for a static snapshot.
-    
+
     Input:
         render_func                 Callable        Callback function to render the specific snapshot on a given axis.
         title                       str             Title for the figure.
@@ -179,145 +195,180 @@ def _generate_static_views(render_func: Callable, title: str, save_path: Optiona
         verbose                     bool            If True, prints confirmation of saved figures.
     """
     # 1. View definition
-    views = [(True, 'Perspective', ''), (False, 'Top View', '_top')]                                                                    # Define angle, name, and suffix for both views.
-    
+    views = [(True, "Perspective", ""), (False, "Top View", "_top")]
+
     # 2. View iteration
-    for angle_view, view_name, suffix in views:                                                                                         # Iterate through views.
-        fig, ax = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))                                                  # Create figure and 3D axis with larger size.
-        fig.suptitle(f'{title} ({view_name})', fontsize=16, fontweight='bold', y=0.95)                                                  # Set main title for the figure centered and bold.
-        render_func(fig, ax, angle_view)                                                                                                # Execute the rendering callback.
-        
+    for angle_view, view_name, suffix in views:
+        fig, ax = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))
+        fig.suptitle(f"{title} ({view_name})", fontsize=16, fontweight="bold", y=0.95)
+        render_func(fig, ax, angle_view)
+
         # 3. Save handling
-        if save_path:                                                                                                                   # Check if a save path was provided.
-            plt.savefig(f'{save_path}{suffix}.png', bbox_inches='tight')                                                                # Save figure to disk.
-            
-            if verbose:                                                                                                                 # Check verbosity flag.
-                logger.info(f'\tSaved figure to {save_path}{suffix}.png')                                                               # Print confirmation of save.
-            
-            plt.close(fig)                                                                                                              # Close figure to release memory.
-        elif not show:                                                                                                                  # If not saved and not displayed.
-            plt.close(fig)                                                                                                              # Close figure to release memory.
-            
+        if save_path:
+            plt.savefig(f"{save_path}{suffix}.png", bbox_inches="tight")
+
+            if verbose:
+                logger.info(f"\tSaved figure to {save_path}{suffix}.png")
+
+            plt.close(fig)
+        elif not show:
+            plt.close(fig)
+
     # 4. Interactive display
-    if show:                                                                                                                            # Check if figures should be shown.
-        plt.show()                                                                                                                      # Display the interactive plot window.
+    if show:
+        plt.show()
 
 
-def plot_stationary(p: Union[np.ndarray, Any], u: Union[np.ndarray, Any],                                                               # Render stationary solution plot.
-                    save: bool = False, show: bool = True, nom: str = '',                                                               # Output visualization flags.
-                    title: str = 'Solution', verbose: bool = True) -> None:                                                             # Plot stationary PDE solution.
+def plot_stationary(
+    p: Union[np.ndarray, Any],
+    u: Union[np.ndarray, Any],
+    save: bool = False,
+    show: bool = True,
+    nom: str = "",
+    title: str = "Solution",
+    verbose: bool = True,
+) -> None:
+    """Render perspective and top-down 3D surface plots of a stationary solution.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud coordinates and boundary flags.
+    u : ndarray of float, shape (m,)
+        Nodal solution values.
+    save : bool, default=False
+        Save PNG files to disk instead of opening an interactive window.
+    show : bool, default=True
+        Display the interactive Matplotlib window.
+    nom : str, default=""
+        Base filename stem used when ``save=True``.
+    title : str, default="Solution"
+        Figure title.
+    verbose : bool, default=True
+        Log progress messages.
     """
-    plot_stationary
-    Render a single 3D scatter plot of the solution for a stationary PDE problem.
-
-    Input:
-        p           m x 4           ndarray         Point cloud with columns [x, y, flag, region].
-        u           m               ndarray         Array with the solution evaluated at all nodes.
-        save                        bool            If True, saves the figure to disk instead of displaying.
-        show                        bool            If True, displays interactive plot window.
-        nom                         str             Base filename for the saved output (if save=True).
-        title                       str             Title for the figure and Z-axis label.
-        verbose                     bool            If True, prints progress and errors to console.
-    """
-    if not save and not show:                                                                                                           # Short-circuit if neither saving nor showing.
-        return                                                                                                                          # Return immediately without rendering.
+    if not save and not show:
+        return
 
     # 1. Plot data preparation
-    min_val, max_val, box_aspect, x_bounds, y_bounds, triangles = _prepare_plot_data(p, u, nom)                                         # Assign min_val, max_val, box_aspect, x_bounds, y_bounds, triangles.
+    min_val, max_val, box_aspect, x_bounds, y_bounds, triangles = _prepare_plot_data(p, u, nom)
 
     # 2. Helper function definition
-    def draw_plot(fig_obj: Any, ax1: Any, angle_view: bool = True) -> None:                                                             # Draw stationary plot surface.
+    def draw_plot(fig_obj: Any, ax1: Any, angle_view: bool = True) -> None:
         """
         draw_plot
         Helper function to render a single stationary plot.
-        
+
         Input:
             fig_obj                 Any             Matplotlib figure object.
             ax1                     Any             The 3D axes object to draw on.
             angle_view              bool            If True, sets a perspective view; if False, sets a top-down view.
         """
-        surf = _render_surface(ax1, p, u, triangles, matplotlib.colormaps['coolwarm'], min_val, max_val)                                # Render solution surface.
-        _setup_3d_axes(ax1, angle_view, box_aspect, x_bounds, y_bounds, [min_val, max_val], 'U(x, y)')                                  # Format axes for the solution.
-        
-        if not angle_view and not hasattr(fig_obj, 'colorbar_added'):                                                                   # Check if a colorbar is needed.
-            fig_obj.colorbar(surf, ax=ax1, fraction=0.046, pad=0.04)                                                                    # Add colorbar to the plot.
-            fig_obj.colorbar_added = True                                                                                               # Mark colorbar as added.
+        surf = _render_surface(
+            ax1, p, u, triangles, matplotlib.colormaps["coolwarm"], min_val, max_val
+        )
+        _setup_3d_axes(
+            ax1, angle_view, box_aspect, x_bounds, y_bounds, [min_val, max_val], "U(x, y)"
+        )
+
+        if not angle_view and not hasattr(fig_obj, "colorbar_added"):
+            fig_obj.colorbar(surf, ax=ax1, fraction=0.046, pad=0.04)
+            fig_obj.colorbar_added = True
 
     # 3. Render execution
-    if save:                                                                                                                            # Check if save flag is enabled.
-        _generate_static_views(draw_plot, title, save_path=nom, verbose=verbose)                                                        # Generate and save static views.
-    else:                                                                                                                               # Interactive mode.
-        _generate_static_views(draw_plot, title, show=True, verbose=verbose)                                                            # Generate and show interactive views.
+    if save:
+        _generate_static_views(draw_plot, title, save_path=nom, verbose=verbose)
+    else:
+        _generate_static_views(draw_plot, title, show=True, verbose=verbose)
 
 
-def plot_transient(p: Union[np.ndarray, Any], u: Union[np.ndarray, Any],                                                                # Render transient solution plot.
-                   save: bool = False, show: bool = True, nom: str = '',                                                                # Output and animation flags.
-                   title: str = 'Solution', verbose: bool = True,                                                                       # Title and logging control.
-                   t_span: Tuple[float, float] = (0.0, 1.0)) -> None:                                                                   # Plot transient PDE solution.
+def plot_transient(
+    p: Union[np.ndarray, Any],
+    u: Union[np.ndarray, Any],
+    save: bool = False,
+    show: bool = True,
+    nom: str = "",
+    title: str = "Solution",
+    verbose: bool = True,
+    t_span: Tuple[float, float] = (0.0, 1.0),
+) -> None:
+    """Render or export a 3D animation of a transient PDE solution.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud coordinates and boundary flags.
+    u : ndarray of float, shape (m, t)
+        Space-time solution matrix.
+    save : bool, default=False
+        Export MP4/GIF animation files to disk.
+    show : bool, default=True
+        Display the interactive Matplotlib window.
+    nom : str, default=""
+        Base filename stem used when ``save=True``.
+    title : str, default="Solution"
+        Animation title.
+    verbose : bool, default=True
+        Log progress messages.
+    t_span : tuple of (float, float), default=(0.0, 1.0)
+        Physical time interval displayed on each frame.
     """
-    plot_transient
-    Render a single 3D scatter plot of the solution for a transient PDE problem,
-    and optionally save it as an animation.
-
-    Input:
-        p           m x 4           ndarray         Point cloud with columns [x, y, flag, region].
-        u           m x t           ndarray         Matrix with the solution evaluated at all nodes at each time step.
-        save                        bool            If True, saves the animation to disk instead of displaying interactively.
-        show                        bool            If True, displays interactive plot window.
-        nom                         str             Base filename for the saved output (if save=True).
-        title                       str             Title for the figure and Z-axis label.
-        verbose                     bool            If True, prints progress and errors to console.
-        t_span      Tuple[float]                    Physical time domain tuple (t_start, t_end). Default (0.0, 1.0).
-    """
-    if not save and not show:                                                                                                           # Short-circuit if neither saving nor showing.
-        return                                                                                                                          # Return immediately without rendering.
+    if not save and not show:
+        return
 
     # 1. Variable initialization
-    t                                                           = int(u.shape[1])                                                       # Get total number of time steps.
-    step                                                        = max(1, t // 50)                                                       # Calculate step size to limit frame count.
-    T                                                           = np.linspace(t_span[0], t_span[1], t)                                  # Generate array of physical time values.
-    min_val, max_val, box_aspect, x_bounds, y_bounds, triangles = _prepare_plot_data(p, u, nom)                                         # Assign min_val, max_val, box_aspect, x_bounds, y_bounds, triangles.
+    t = int(u.shape[1])
+    step = max(1, t // 50)
+    T = np.linspace(t_span[0], t_span[1], t)
+    min_val, max_val, box_aspect, x_bounds, y_bounds, triangles = _prepare_plot_data(p, u, nom)
 
     # 2. Helper function definition
-    def draw_frame(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:                                                    # Draw transient animation frame.
+    def draw_frame(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:
         """
         draw_frame
         Helper function to render a single animation frame.
-        
+
         Input:
             fig_obj                 Any             Matplotlib figure object.
             ax1                     Any             The 3D axes object to draw on.
             k                       int             Current time step index.
             angle_view              bool            If True, sets a perspective view; if False, sets a top-down view.
         """
-        if not hasattr(fig_obj, 'surf_artists'):                                                                                        # Evaluate condition.
-            s1                   = _render_surface(ax1, p, u[:, k], triangles, matplotlib.colormaps['coolwarm'], min_val, max_val)      # Render solution surface.
-            fig_obj.surf_artists = {'s1': s1}                                                                                           # Cache surface artists for animation updates.
-            _setup_3d_axes(ax1, angle_view, box_aspect, x_bounds, y_bounds, [min_val, max_val], 'U(x, y)')                              # Format axes for the solution.
-            
-            if not angle_view and not hasattr(fig_obj, 'colorbar_added'):                                                               # Evaluate condition.
-                fig_obj.colorbar(s1, ax=ax1, fraction=0.046, pad=0.04)                                                                  # Add colorbar to the plot.
-                fig_obj.colorbar_added = True                                                                                           # Mark colorbar as added.
-        else:                                                                                                                           # Execute fallback branch.
-            if triangles is not None:                                                                                                   # Check if triangulation is available.
-                artist = fig_obj.surf_artists['s1']                                                                                     # Retrieve cached surface artist.
-                z_data = u[:, k]                                                                                                        # Extract Z data for current step.
-                verts  = np.stack((p[triangles, 0], p[triangles, 1], z_data[triangles]), axis=-1)                                       # Compute new 3D vertices for the surface.
-                artist.set_verts(verts)                                                                                                 # Update surface geometry in animation.
-                artist.set_array(np.mean(z_data[triangles], axis=1))                                                                    # Update surface colors based on new Z heights.
-            else:                                                                                                                       # Execute fallback branch.
-                artist            = fig_obj.surf_artists['s1']                                                                          # Retrieve cached surface artist.
-                z_data            = u[:, k]                                                                                             # Extract Z data for current step.
-                artist._offsets3d = (p[:, 0], p[:, 1], z_data)                                                                          # Update scatter coordinates directly.
-                artist.set_array(z_data)                                                                                                # Update scatter colors.
+        if not hasattr(fig_obj, "surf_artists"):
+            s1 = _render_surface(
+                ax1, p, u[:, k], triangles, matplotlib.colormaps["coolwarm"], min_val, max_val
+            )
+            fig_obj.surf_artists = {"s1": s1}
+            _setup_3d_axes(
+                ax1, angle_view, box_aspect, x_bounds, y_bounds, [min_val, max_val], "U(x, y)"
+            )
+
+            if not angle_view and not hasattr(fig_obj, "colorbar_added"):
+                fig_obj.colorbar(s1, ax=ax1, fraction=0.046, pad=0.04)
+                fig_obj.colorbar_added = True
+        else:
+            if triangles is not None:
+                artist = fig_obj.surf_artists["s1"]
+                z_data = u[:, k]
+                verts = np.stack((p[triangles, 0], p[triangles, 1], z_data[triangles]), axis=-1)
+                artist.set_verts(verts)
+                artist.set_array(np.mean(z_data[triangles], axis=1))
+            else:
+                artist = fig_obj.surf_artists["s1"]
+                z_data = u[:, k]
+                artist._offsets3d = (p[:, 0], p[:, 1], z_data)
+                artist.set_array(z_data)
 
     # 3. Render execution
-    if save:                                                                                                                            # Check if save flag is enabled.
-        def save_animation(angle_view: bool, view_name: str, suffix: str, verbose: bool = verbose) -> None:                             # Save animated video or GIF.
+    if save:
+
+        def save_animation(
+            angle_view: bool, view_name: str, suffix: str, verbose: bool = verbose
+        ) -> None:
             """
             save_animation
             Helper function to initialize and save an animation for a specific view.
-            
+
             Input:
                 angle_view          bool            If True, sets a perspective view; if False, sets a top-down view.
                 view_name           str             Name of the view for the title (e.g. 'Perspective').
@@ -325,136 +376,167 @@ def plot_transient(p: Union[np.ndarray, Any], u: Union[np.ndarray, Any],        
                 verbose             bool            If True, prints confirmation of saved animations.
             """
             # 1. Create figure and frame update callback
-            fig, ax = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))                                              # Create figure and 3D axis for animation.
-            
-            def update(frame: int) -> None:                                                                                             # Update animation frame artists.
+            fig, ax = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))
+
+            def update(frame: int) -> None:
                 """
                 update
-                
+
                 Updates the scatter plot colors for a given animation frame.
-                
+
                 Input:
                     frame                       int             The current frame index to render.
-                    
+
                 Output:
                                                 None
                 """
-                tin = float(T[frame])                                                                                                   # Get the current time step value.
-                fig.suptitle(f'{title} at t = {tin:1.3f} s ({view_name})', fontsize=16, fontweight='bold', y=0.95)                      # Set main title for the figure.
-                draw_frame(fig, ax, frame, angle_view=angle_view)                                                                       # Render the current frame.
+                tin = float(T[frame])
+                fig.suptitle(
+                    f"{title} at t = {tin:1.3f} s ({view_name})",
+                    fontsize=16,
+                    fontweight="bold",
+                    y=0.95,
+                )
+                draw_frame(fig, ax, frame, angle_view=angle_view)
 
             # 2. Initialize FuncAnimation and resolve filename
-            ani     = FuncAnimation(fig, update, frames=np.arange(0, t, step), blit=False)                                              # type: ignore[arg-type]
-            out_nom = nom                                                                                                               # Set initial output filename.
-            
-            if suffix:                                                                                                                  # Check if suffix is provided.
-                out_nom = nom.replace('.mp4', f'{suffix}.mp4').replace('.gif', f'{suffix}.gif')                                         # Append suffix before extension.
-                if out_nom == nom: out_nom = nom + suffix                                                                               # Fallback suffix append.
-                
-            # 3. Check video writer availability (ffmpeg or pillow)
-            if not animation.writers.is_available('ffmpeg'):                                                                            # Check if ffmpeg is available on the system.
-                try:                                                                                                                    # Attempt fallback to imageio_ffmpeg.
-                    import imageio_ffmpeg                                                                                               # Import imageio_ffmpeg for pre-compiled binary.
-                    matplotlib.rcParams['animation.ffmpeg_path'] = imageio_ffmpeg.get_ffmpeg_exe()                                      # Configure Matplotlib ffmpeg path.
-                except ImportError:                                                                                                     # Handle missing imageio_ffmpeg.
-                    pass                                                                                                                # Fall back to default writers.
+            ani = FuncAnimation(fig, update, frames=np.arange(0, t, step), blit=False)  # type: ignore[arg-type]
+            out_nom = nom
 
-            if animation.writers.is_available('ffmpeg'):                                                                                # Check if ffmpeg is available.
-                writer   = 'ffmpeg'                                                                                                     # Use hardware-accelerated FFMpegWriter.
-                save_nom = out_nom if out_nom.endswith('.mp4') else out_nom + '.mp4'                                                    # Ensure output is MP4.
-            else:                                                                                                                       # Fallback for systems without FFMpeg.
-                writer   = 'pillow'                                                                                                     # Use standard PillowWriter.
-                save_nom = out_nom if out_nom.endswith('.gif') else out_nom + '.gif'                                                    # Ensure output is GIF.
-                
+            if suffix:
+                out_nom = nom.replace(".mp4", f"{suffix}.mp4").replace(".gif", f"{suffix}.gif")
+                if out_nom == nom:
+                    out_nom = nom + suffix
+
+            # 3. Check video writer availability (ffmpeg or pillow)
+            if not animation.writers.is_available("ffmpeg"):
+                try:
+                    import imageio_ffmpeg
+
+                    matplotlib.rcParams["animation.ffmpeg_path"] = imageio_ffmpeg.get_ffmpeg_exe()
+                except ImportError:
+                    pass
+
+            if animation.writers.is_available("ffmpeg"):
+                writer = "ffmpeg"
+                save_nom = out_nom if out_nom.endswith(".mp4") else out_nom + ".mp4"
+            else:
+                writer = "pillow"
+                save_nom = out_nom if out_nom.endswith(".gif") else out_nom + ".gif"
+
             # 4. Save animation file and cleanup figure
-            ani.save(save_nom, writer=writer, fps=10)                                                                                   # Save the compiled animation file.
-            
-            if verbose:                                                                                                                 # Check verbosity flag.
-                logger.info(f'\tSaved animation to {save_nom}')                                                                         # Print confirmation of save.
-                
-            plt.close(fig)                                                                                                              # Close figure to release memory.
-            
-        save_animation(True, 'Perspective', '', verbose=verbose)                                                                        # Save perspective animation.
-        save_animation(False, 'Top View', '_top', verbose=verbose)                                                                      # Save top view animation.
+            ani.save(save_nom, writer=writer, fps=10)
+
+            if verbose:
+                logger.info(f"\tSaved animation to {save_nom}")
+
+            plt.close(fig)
+
+        save_animation(True, "Perspective", "", verbose=verbose)
+        save_animation(False, "Top View", "_top", verbose=verbose)
 
     # 4. Interactive animation
-    else:                                                                                                                               # Interactive mode.
-        fig, ax1       = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))                                           # Create figure for perspective view.
-        fig_top, ax1_t = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))                                           # Create figure for top view.
-        
-        for k in range(0, t, step):                                                                                                     # Iterate over collection.
-            tin = float(T[k])                                                                                                           # Get physical time value.
-            fig.suptitle(f'{title} at t = {tin:1.3f} s (Perspective)', fontsize=16, fontweight='bold', y=0.95)                          # Set main title for the figure.
-            fig_top.suptitle(f'{title} at t = {tin:1.3f} s (Top View)', fontsize=16, fontweight='bold', y=0.95)                         # Set main title for the top view figure.
-            draw_frame(fig, ax1, k, angle_view=True)                                                                                    # Render the current frame.
-            draw_frame(fig_top, ax1_t, k, angle_view=False)                                                                             # Render top view frame.
-            plt.pause(0.01)                                                                                                             # Pause to allow UI to update.
-            
-        tin = float(T[-1])                                                                                                              # Get final time value.
-        fig.suptitle(f'{title} at t = {tin:1.3f} s (Perspective)', fontsize=16, fontweight='bold', y=0.95)                              # Set main title for the figure.
-        fig_top.suptitle(f'{title} at t = {tin:1.3f} s (Top View)', fontsize=16, fontweight='bold', y=0.95)                             # Set main title for the top view figure.
-        draw_frame(fig, ax1, t - 1, angle_view=True)                                                                                    # Render the current frame.
-        draw_frame(fig_top, ax1_t, t - 1, angle_view=False)                                                                             # Render final top view frame.
-        plt.pause(0.1)                                                                                                                  # Pause to allow UI to update.
-        plt.show()                                                                                                                      # Display interactive plot window.
+    else:
+        fig, ax1 = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))
+        fig_top, ax1_t = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))
+
+        for k in range(0, t, step):
+            tin = float(T[k])
+            fig.suptitle(
+                f"{title} at t = {tin:1.3f} s (Perspective)", fontsize=16, fontweight="bold", y=0.95
+            )
+            fig_top.suptitle(
+                f"{title} at t = {tin:1.3f} s (Top View)", fontsize=16, fontweight="bold", y=0.95
+            )
+            draw_frame(fig, ax1, k, angle_view=True)
+            draw_frame(fig_top, ax1_t, k, angle_view=False)
+            plt.pause(0.01)
+
+        tin = float(T[-1])
+        fig.suptitle(
+            f"{title} at t = {tin:1.3f} s (Perspective)", fontsize=16, fontweight="bold", y=0.95
+        )
+        fig_top.suptitle(
+            f"{title} at t = {tin:1.3f} s (Top View)", fontsize=16, fontweight="bold", y=0.95
+        )
+        draw_frame(fig, ax1, t - 1, angle_view=True)
+        draw_frame(fig_top, ax1_t, t - 1, angle_view=False)
+        plt.pause(0.1)
+        plt.show()
 
 
-def plot_transient_steps(p: Union[np.ndarray, Any], u: Union[np.ndarray, Any],                                                          # Plot transient step snapshots.
-                         nom: str, title: str = 'Solution', verbose: bool = True,                                                       # File naming and display titles.
-                         t_span: Tuple[float, float] = (0.0, 1.0)) -> None:                                                             # Render snapshot time series.
-    """
-    plot_transient_steps
-    Render and save static single 3D scatter plots of the solution at a few key time steps
-    during a transient PDE problem.
+def plot_transient_steps(
+    p: Union[np.ndarray, Any],
+    u: Union[np.ndarray, Any],
+    nom: str,
+    title: str = "Solution",
+    verbose: bool = True,
+    t_span: Tuple[float, float] = (0.0, 1.0),
+) -> None:
+    """Save static 3D surface snapshots at evenly spaced steps of a transient run.
 
-    Input:
-        p           m x 4           ndarray         Point cloud with columns [x, y, flag, region].
-        u           m x t           ndarray         Matrix with the solution evaluated at all nodes at each time step.
-        nom                         str             Base filename for the saved output.
-        title                       str             Title for the figure and Z-axis label.
-        verbose                     bool            If True, prints confirmation of saved figures.
-        t_span      Tuple[float]                    Physical time domain tuple (t_start, t_end). Default (0.0, 1.0).
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud coordinates and boundary flags.
+    u : ndarray of float, shape (m, t)
+        Space-time solution matrix.
+    nom : str
+        Base filename stem for saved PNG snapshots.
+    title : str, default="Solution"
+        Figure title.
+    verbose : bool, default=True
+        Log saved figure paths.
+    t_span : tuple of (float, float), default=(0.0, 1.0)
+        Physical time interval.
     """
     # 1. Variable initialization
-    t                                                           = int(u.shape[1])                                                       # Get total number of time steps.
-    step                                                        = max(1, t // 3)                                                        # Calculate step size to limit frame count.
-    T                                                           = np.linspace(t_span[0], t_span[1], t)                                  # Generate array of physical time values.
-    min_val, max_val, box_aspect, x_bounds, y_bounds, triangles = _prepare_plot_data(p, u, nom)                                         # Assign min_val, max_val, box_aspect, x_bounds, y_bounds, triangles.
+    t = int(u.shape[1])
+    step = max(1, t // 3)
+    T = np.linspace(t_span[0], t_span[1], t)
+    min_val, max_val, box_aspect, x_bounds, y_bounds, triangles = _prepare_plot_data(p, u, nom)
 
     # 2. Helper function definition
-    def draw_snapshot(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:                                                 # Render snapshot frame surface.
+    def draw_snapshot(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:
         """
         draw_snapshot
         Helper function to render a specific snapshot step.
-        
+
         Input:
             fig_obj                 Any             Matplotlib figure object.
             ax1                     Any             The 3D axes object to draw on.
             k                       int             Current time step index.
             angle_view              bool            If True, sets a perspective view; if False, sets a top-down view.
         """
-        surf = _render_surface(ax1, p, u[:, k], triangles, matplotlib.colormaps['coolwarm'], min_val, max_val)                          # Render solution surface.
-        _setup_3d_axes(ax1, angle_view, box_aspect, x_bounds, y_bounds, [min_val, max_val], 'U(x, y)')                                  # Format axes for the solution.
-        if not angle_view and not hasattr(fig_obj, 'colorbar_added'):                                                                   # Check if a colorbar is needed.
-            fig_obj.colorbar(surf, ax=ax1, fraction=0.046, pad=0.04)                                                                    # Add colorbar to the plot.
-            fig_obj.colorbar_added = True                                                                                               # Mark colorbar as added.
+        surf = _render_surface(
+            ax1, p, u[:, k], triangles, matplotlib.colormaps["coolwarm"], min_val, max_val
+        )
+        _setup_3d_axes(
+            ax1, angle_view, box_aspect, x_bounds, y_bounds, [min_val, max_val], "U(x, y)"
+        )
+        if not angle_view and not hasattr(fig_obj, "colorbar_added"):
+            fig_obj.colorbar(surf, ax=ax1, fraction=0.046, pad=0.04)
+            fig_obj.colorbar_added = True
 
     # 3. Snapshot iteration
-    for k in range(0, t + 1, step):                                                                                                     # Iterate through selected snapshots.
-        if k >= t: k = int(t - 1)                                                                                                       # Ensure index does not exceed limits.
-        tin = float(T[k])                                                                                                               # Assign tin.
-        nok = nom + '_' + str(format(T[k], '.2f'))                                                                                      # Format snapshot filename.
+    for k in range(0, t + 1, step):
+        if k >= t:
+            k = int(t - 1)
+        tin = float(T[k])
+        nok = nom + "_" + str(format(T[k], ".2f"))
 
-        def render_cb(fig: Any, ax: Any, angle_view: bool) -> None:                                                                     # Snapshot render callback.
+        def render_cb(fig: Any, ax: Any, angle_view: bool) -> None:
             """
             render_cb
             Callback function to execute the snapshot rendering with the fixed time step k.
-            
+
             Input:
                 fig                 Any             Matplotlib figure object.
                 ax                  Any             The 3D axes object to draw on.
                 angle_view          bool            If True, sets a perspective view; if False, sets a top-down view.
             """
-            draw_snapshot(fig, ax, int(k), angle_view)                                                                                  # Execute draw_snapshot with the captured step k.
-            
-        _generate_static_views(render_cb, f'{title} at t = {tin:1.3f} s', save_path=nok + 's', verbose=verbose)                         # Generate and save views.
+            draw_snapshot(fig, ax, int(k), angle_view)
+
+        _generate_static_views(
+            render_cb, f"{title} at t = {tin:1.3f} s", save_path=nok + "s", verbose=verbose
+        )
