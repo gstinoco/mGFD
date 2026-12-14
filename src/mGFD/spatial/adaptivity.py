@@ -58,15 +58,17 @@ SUPPORTED_ERROR_INDICATORS: Tuple[str, ...] = (
 
 
 def _parse_error_indicator(method: str) -> str:
-    """
-    _parse_error_indicator
-    Validate and normalize the requested a posteriori error indicator method name.
+    """Validate and normalize the requested a posteriori error indicator method name.
 
-    Input:
-        method                      str             Error indicator identifier.
+    Parameters
+    ----------
+    method : str
+        Error indicator identifier.
 
-    Output:
-        normalized                  str             Canonical lowercase indicator name.
+    Returns
+    -------
+    normalized : str
+        Canonical lowercase indicator name.
     """
     if not isinstance(method, str):
         raise ValueError(
@@ -81,15 +83,17 @@ def _parse_error_indicator(method: str) -> str:
 
 
 def _local_node_spacing(p_xy: np.ndarray) -> np.ndarray:
-    """
-    _local_node_spacing
-    Compute the nearest-neighbor Euclidean spacing h_i for every node in a 2D point cloud.
+    """Compute the nearest-neighbor Euclidean spacing h_i for every node in a 2D point cloud.
 
-    Input:
-        p_xy        m x 2           ndarray         2D node coordinates [x, y].
+    Parameters
+    ----------
+    p_xy : m x 2 ndarray
+        2D node coordinates [x, y].
 
-    Output:
-        h           m               ndarray         Distance to the closest distinct node for each point.
+    Returns
+    -------
+    h : m ndarray
+        Distance to the closest distinct node for each point.
     """
     m = p_xy.shape[0]
     if m < 2:
@@ -102,16 +106,19 @@ def _local_node_spacing(p_xy: np.ndarray) -> np.ndarray:
 def _evaluate_source_array(
     p: np.ndarray, source: Optional[Union[Callable, np.ndarray, float, int]]
 ) -> np.ndarray:
-    """
-    _evaluate_source_array
-    Evaluate a stationary PDE source specification (callable, array, or scalar) at all cloud nodes.
+    """Evaluate a stationary PDE source specification (callable, array, or scalar) at all cloud nodes.
 
-    Input:
-        p           m x 3           ndarray         Point cloud array [x, y, flag].
-        source                      Optional        Forcing function f(x, y), 1D array, scalar, or None.
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Point cloud array [x, y, flag].
+    source : Optional
+        Forcing function f(x, y), 1D array, scalar, or None.
 
-    Output:
-        f_vec       m               ndarray         Evaluated source values at all nodes.
+    Returns
+    -------
+    f_vec : m ndarray
+        Evaluated source values at all nodes.
     """
     m = p.shape[0]
     if source is None:

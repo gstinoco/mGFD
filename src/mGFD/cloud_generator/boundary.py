@@ -48,16 +48,19 @@ logger = logging.getLogger(__name__)
 
 @nb.njit(cache=True, fastmath=True)
 def _generate_boundary_points_jit(contour: np.ndarray, cloud_size: float) -> np.ndarray:
-    """
-    _generate_boundary_points_jit
-    Numba JIT helper to interpolate points along each segment of a boundary contour.
+    """Numba JIT helper to interpolate points along each segment of a boundary contour.
 
-    Input:
-        contour         n x 2 ndarray   Ordered contour coordinates.
-        cloud_size      float           Target spacing between perimeter points.
+    Parameters
+    ----------
+    contour : n x 2 ndarray
+        Ordered contour coordinates.
+    cloud_size : float
+        Target spacing between perimeter points.
 
-    Output:
-        points          m x 2 ndarray   Interpolated (x, y) boundary coordinates.
+    Returns
+    -------
+    points : m x 2 ndarray
+        Interpolated (x, y) boundary coordinates.
     """
     # Preallocate an expandable coordinate buffer since Numba cannot append Python lists.
     n_pts = contour.shape[0]
@@ -150,13 +153,14 @@ def extract_preserved_boundary(contour: List[Tuple[float, float]]) -> np.ndarray
 
 
 def check_boundary_interior_consistency(boundary_points: np.ndarray, cloud_size: float) -> None:
-    """
-    check_boundary_interior_consistency
-    Warn when the interior spacing exceeds three times the average boundary step size.
+    """Warn when the interior spacing exceeds three times the average boundary step size.
 
-    Input:
-        boundary_points     m x 2 ndarray       Boundary coordinates.
-        cloud_size          float               Target interior spacing.
+    Parameters
+    ----------
+    boundary_points : m x 2 ndarray
+        Boundary coordinates.
+    cloud_size : float
+        Target interior spacing.
     """
     # Compare average boundary step size h_b against interior target spacing;
     # overly dense boundaries (ratio > 3) create skewed boundary-adjacent stars.

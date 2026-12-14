@@ -59,16 +59,19 @@ logger = logging.getLogger(__name__)
 
 
 def _create_polydata(p: np.ndarray, cloud_path: Optional[str] = None) -> pv.PolyData:
-    """
-    _create_polydata
-    Helper function to construct a PyVista PolyData surface from point coordinates and triangles.
+    """Helper function to construct a PyVista PolyData surface from point coordinates and triangles.
 
-    Input:
-        p           m x 3           ndarray         Point cloud coordinates and boundary flags.
-        cloud_path                  str             (Optional) Path to external triangulation source.
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Point cloud coordinates and boundary flags.
+    cloud_path : str
+        (Optional) Path to external triangulation source.
 
-    Output:
-        poly                        pv.PolyData     The constructed PyVista PolyData with bound point data.
+    Returns
+    -------
+    poly : pv.PolyData
+        The constructed PyVista PolyData with bound point data.
     """
     # 1. 3D point creation
     points = np.column_stack([p[:, 0], p[:, 1], np.zeros(p.shape[0])])

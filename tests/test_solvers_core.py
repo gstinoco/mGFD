@@ -501,3 +501,78 @@ def test_cloud_properties_and_pde_factories() -> None:
 
     with pytest.raises(ValueError, match="advection_diffusion"):
         PDE.advection_diffusion(order=2)
+
+
+def test_cloud_geometry_builders_and_result_error() -> None:
+    """Validates Cloud.unit_square, Cloud.disk, and SolverResult.error() for stationary and transient PDEs."""
+    sq = Cloud.unit_square(n=13, x_bounds=(-1.0, 1.0), y_bounds=(0.0, 2.0), jitter=0.15, seed=3)
+    assert len(sq) == 169
+    assert int(np.sum(sq.boundary_mask)) == 48 and int(np.sum(sq.interior_mask)) == 121
+    assert np.all((sq.x >= -1.0) & (sq.x <= 1.0) & (sq.y >= 0.0) & (sq.y <= 2.0))
+
+    dk = Cloud.disk(n_radial=10, radius=1.5, center=(0.5, -0.5), jitter=0.12, seed=5)
+    assert int(np.sum(dk.boundary_mask)) > 0 and int(np.sum(dk.interior_mask)) > 0
+    radii = np.hypot(dk.x - 0.5, dk.y + 0.5)
+    assert np.allclose(radii[dk.boundary_mask], 1.5, atol=1e-12)
+    assert np.all(radii[dk.interior_mask] < 1.5)
+
+    u_ex = lambda x, y: np.sin(x) * np.cos(y)
+    res_s = Solver(
+        dk.set_boundary(Dirichlet(u_ex)),
+        PDE.poisson(source=lambda x, y: -2.0 * np.sin(x) * np.cos(y)),
+        spatial_order=4,
+        verbose=False,
+    ).solve()
+    err_callable = res_s.error(u_ex)
+    err_array = res_s.error(u_ex(dk.x, dk.y))
+    assert np.isclose(err_callable["rmse"], err_array["rmse"])
+    assert err_callable["rmse"] < 1e-4 and err_callable["max_abs"] >= err_callable["rmse"]
+    assert err_callable["rel_l2"] < 1e-4
+
+    with pytest.raises(ValueError, match="n >= 3"):
+        Cloud.unit_square(n=2)
+    with pytest.raises(ValueError, match="radius > 0"):
+        Cloud.disk(radius=0.0)
+
+
+def test_bdf_time_schemes_and_fourth_order_heat() -> None:
+    """Validates BDF2/3/4 parabolic time schemes and automatic O(h^4) BDF4 temporal order."""
+    # Exact quadratic polynomial in space => zero O(h^4) spatial error, isolating temporal order.
+    cloud = Cloud.unit_square(n=11, jitter=0.12, seed=9)
+    nu = 0.1
+    u_ex = lambda x, y, t: np.exp(-2.0 * t) * (x**2 + y**2)
+    src = lambda x, y, t: np.exp(-2.0 * t) * (-2.0 * (x**2 + y**2) - 4.0 * nu)
+    dom = cloud.set_boundary(Dirichlet(u_ex))
+    pde = PDE.heat(nu=nu, ic=lambda x, y: u_ex(x, y, 0.0), source=src)
+
+    res_cn = Solver(dom, pde, spatial_order=4, time_scheme="theta", verbose=False).solve(
+        t_span=(0.0, 0.5), dt=0.025
+    )
+    res_bdf2 = Solver(dom, pde, spatial_order=4, time_scheme="bdf2", verbose=False).solve(
+        t_span=(0.0, 0.5), dt=0.025
+    )
+    res_bdf3 = Solver(dom, pde, spatial_order=4, time_scheme="bdf3", verbose=False).solve(
+        t_span=(0.0, 0.5), dt=0.025
+    )
+    res_auto_coarse = Solver(dom, pde, spatial_order=4, time_scheme="auto", verbose=False).solve(
+        t_span=(0.0, 0.5), dt=0.05
+    )
+    res_auto = Solver(dom, pde, spatial_order=4, time_scheme="auto", verbose=False).solve(
+        t_span=(0.0, 0.5), dt=0.025
+    )
+
+    assert res_cn.converged and res_bdf2.converged and res_bdf3.converged and res_auto.converged
+    err_cn = res_cn.error(u_ex)["rmse"]
+    err_bdf3 = res_bdf3.error(u_ex)["rmse"]
+    err_bdf4_c = res_auto_coarse.error(u_ex)["rmse"]
+    err_bdf4 = res_auto.error(u_ex)["rmse"]
+    err_full = res_auto.error(u_ex, final_only=False)["rmse"]
+    bdf4_order = float(np.log(err_bdf4_c / err_bdf4) / np.log(2.0))
+
+    assert err_bdf3 < 0.25 * err_cn
+    assert err_bdf4 < 0.05 * err_cn
+    assert bdf4_order > 3.5
+    assert err_full < 1e-5
+
+    with pytest.raises(ValueError, match="time_scheme"):
+        Solver(dom, pde, time_scheme="rk99")

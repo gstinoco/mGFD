@@ -15,8 +15,8 @@ encoded in `PDE(operator=...)` as the 6-element vector `[D, E, 2*A, B, 2*C, F]` 
 The temporal order is controlled by `order`:
 
 - `order=0`: stationary elliptic problems ($L u = F_{\text{source}}$).
-- `order=1`: first-order parabolic transients ($u_t = L u + F_{\text{source}}$), integrated with the implicit $\theta$-method (default Crank-Nicolson, $\theta = 0.5$) or explicit Euler with automatic 2D von Neumann diffusive CFL estimation ($\Delta t \propto h_{\text{in,min}}^2 / 4\nu$).
-- `order=2`: second-order hyperbolic waves ($u_{tt} + \eta u_t = L u + F_{\text{source}}$), integrated with explicit leapfrog or implicit Newmark-β / Hilber-Hughes-Taylor (HHT-α, default $\alpha = 0.0$ for energy conservation).
+- `order=1`: first-order parabolic transients ($u_t = L u + F_{\text{source}}$), integrated with the implicit $\theta$-method (default Crank-Nicolson, $\theta = 0.5$, for `spatial_order=2`), implicit `BDF2`/`BDF3`/`BDF4` (`time_scheme="auto"` selects `BDF4` at `spatial_order=4`), or explicit Euler with automatic 2D von Neumann diffusive CFL estimation ($\Delta t \propto h_{\text{in,min}}^2 / 4\nu$).
+- `order=2`: second-order hyperbolic waves ($u_{tt} + \eta u_t = L u + F_{\text{source}}$), integrated with explicit leapfrog or implicit Newmark-$\beta$ ($\beta = 0.25$) / Hilber-Hughes-Taylor (HHT-$\alpha$, default $\alpha = 0.0$) paired with third-order real resolvent velocity filtering (`wave_filter=True`) or optional second-order conservative symmetrization (`symmetric=True`).
 
 ## Local Taylor stencils
 
@@ -41,15 +41,25 @@ with $\Lambda_{\max} = 6.0$ in the interior and a tighter $\Lambda_{\max} = 1.5$
 ## Mixed boundary conditions and operator-split upwinding
 
 - **Dirichlet ($\Gamma_D$):** enforced directly via exact identity rows ($u(p_i) = g_D$).
-- **Neumann ($\Gamma_N$):** outward unit normals $\hat{n}_i = (n_x, n_y)$ are computed via boundary PCA (`estimate_normals`), normal fluxes use zero-sum directional stencils ($\Gamma_0^{(\hat{n})} + \sum_j \Gamma_j^{(\hat{n})} = 0$) with boundary-cycle protection, and pure-Neumann stationary problems automatically pin one reference gauge node ($u(p_0) = 0$).
+- **Neumann ($\Gamma_N$):** outward unit normals $\hat{n}_i = (n_x, n_y)$ are computed with separate outer/island KD-trees, local quadratic curve tangents, and sharp-corner angle bisectors (`estimate_normals`). Diffusive and wave operators enforce Neumann fluxes through parameter-free algebraic ghost-node elimination (`apply_ghost_neumann`) without enlarging the $m \times m$ matrix, with Gershgorin-safe directional flux fallbacks on extreme tips and automatic reference gauge pinning ($u(p_0) = 0$) for pure-Neumann stationary problems.
 - **Operator-split upwinding:** for mixed advection-diffusion (`upwind=True`), diffusive/reactive terms assemble on isotropic balanced stars while first-order advective terms assemble on upstream half-plane stars ($\vec{v}(p_i) \cdot (\Delta x_j, \Delta y_j) \le 0$) and sum into the same sparse operator $K$.
 
-## Conservative Laplacian symmetrization for waves
+## Third-order resolvent wave filtering and optional symmetrization
 
-Directed $k$-NN graphs on irregular clouds contain 18% to 24% one-way edges, producing skew-symmetric components $K_{\text{skew}} = \frac{1}{2}(K - K^T) \ne 0$ that pump artificial energy into undamped wave equations. At second order (`spatial_order=2`, `symmetric=True`), `mGFD` symmetrizes the positive off-diagonal interior-interior entries $G_{\Omega\Omega} = \max(0, K_{\Omega\Omega,\text{off}})$ while preserving 100% of the interior-to-boundary entries $K_{\Omega\Gamma}$ and rebalancing the interior diagonal:
+Directed $k$-NN graphs on irregular clouds contain 18% to 24% one-way edges, producing skew-symmetric components $K_{\text{skew}} = \frac{1}{2}(K - K^T) \ne 0$. High-frequency grid modes appear as complex conjugate pairs $\lambda = -\mu \pm i \omega$ whose semi-discrete wave growth rate is $\operatorname{Re}(\sqrt{\lambda}) \approx |\omega| / (2\sqrt{\mu}) \propto c/h > 0$.
+
+By default (`symmetric=False`, `wave_filter=True`), implicit hyperbolic solves apply a parameter-free third-order real resolvent filter to velocity after each Newmark/HHT step:
 
 $$
-G_{\Omega\Omega,\text{sym}} = \frac{1}{2}(G_{\Omega\Omega} + G_{\Omega\Omega}^T), \qquad D_{ii} = -\sum_{j \ne i} G_{ij}, \qquad K_{\Omega\Omega} = K_{\Omega\Omega}^T \le 0.
+R = (I - \tau_f K)^{-1}, \qquad \tau_f = \frac{h_{\text{avg}}^2}{c^2}, \qquad F_3(\mathbf{v}) = 3 R \mathbf{v} - 3 R^2 \mathbf{v} + R^3 \mathbf{v}.
 $$
 
-Every eigenvalue of the active interior operator becomes strictly real and non-positive ($\operatorname{Im}(\lambda) \equiv 0$), giving unconditional stability over long wave integration horizons on arbitrary irregular clouds without attenuating boundary coupling.
+Its modal response $F_3(\lambda) = 1 + (\tau_f \lambda)^3 / (1 - \tau_f \lambda)^3 = 1 - O((k h_{\text{avg}})^6)$ per step keeps cumulative filter error at $O(h^5)$ on resolved waves (preserving both `spatial_order=2` and `spatial_order=4` convergence) while damping grid modes at rate $O(c/h)$ with constant $O(1)$ conditioning on $I - \tau_f K$.
+
+When strictly symmetric interior operators are explicitly requested at second order (`spatial_order=2, symmetric=True`), `mGFD` symmetrizes the positive off-diagonal interior-interior entries $G_{\Omega\Omega} = \max(0, K_{\Omega\Omega,\text{off}})$ while preserving 100% of the interior-to-boundary entries $K_{\Omega\Gamma}$ and rebalancing the interior diagonal:
+
+$$
+G_{\Omega\Omega,\text{sym}} = \frac{1}{2}(G_{\Omega\Omega} + G_{\Omega\Omega}^T), \qquad D_{ii} = -\sum_{j \ne i} G_{ij}, \qquad K_{\Omega\Omega} = K_{\Omega\Omega}^T \le 0,
+$$
+
+yielding strictly real non-positive interior eigenvalues ($\operatorname{Im}(\lambda) \equiv 0$) without needing `wave_filter`.

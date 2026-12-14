@@ -86,15 +86,17 @@ SUPPORTED_PRECONDITIONERS: Tuple[str, ...] = (
 
 
 def _parse_linear_solver(linear_solver: Optional[str]) -> str:
-    """
-    _parse_linear_solver
-    Validate and normalize a linear solver identifier, resolving common aliases.
+    """Validate and normalize a linear solver identifier, resolving common aliases.
 
-    Input:
-        linear_solver   Optional[str]   Solver name ('spsolve', 'cg', 'bicgstab', 'gmres', 'amg') or alias.
+    Parameters
+    ----------
+    linear_solver : Optional[str]
+        Solver name ('spsolve', 'cg', 'bicgstab', 'gmres', 'amg') or alias.
 
-    Output:
-        normalized      str             Canonical solver identifier.
+    Returns
+    -------
+    normalized : str
+        Canonical solver identifier.
     """
     if linear_solver is None:
         return "spsolve"
@@ -119,15 +121,17 @@ def _parse_linear_solver(linear_solver: Optional[str]) -> str:
 
 
 def _parse_preconditioner(preconditioner: Optional[str]) -> str:
-    """
-    _parse_preconditioner
-    Validate and normalize a preconditioner identifier, resolving common aliases.
+    """Validate and normalize a preconditioner identifier, resolving common aliases.
 
-    Input:
-        preconditioner  Optional[str]   Preconditioner name ('none', 'jacobi', 'ilu', 'amg') or None.
+    Parameters
+    ----------
+    preconditioner : Optional[str]
+        Preconditioner name ('none', 'jacobi', 'ilu', 'amg') or None.
 
-    Output:
-        normalized      str             Canonical preconditioner identifier.
+    Returns
+    -------
+    normalized : str
+        Canonical preconditioner identifier.
     """
     if preconditioner is None:
         return "none"
@@ -161,25 +165,37 @@ def _call_krylov(
     max_iter: int,
     restart: Optional[int] = None,
 ) -> Tuple[Any, int, int]:
-    """
-    _call_krylov
-    Invoke a SciPy or CuPy Krylov solver (cg, bicgstab, gmres) with version-safe rtol/tol arguments
+    """Invoke a SciPy or CuPy Krylov solver (cg, bicgstab, gmres) with version-safe rtol/tol arguments
+
     and exact iteration counting via callback.
 
-    Input:
-        solver_fn                       Callable        SciPy or CuPy iterative solver function.
-        A               n x n           spmatrix        Sparse linear operator.
-        b               n               ndarray         Right-hand side vector.
-        M                               Optional        Preconditioner LinearOperator or None.
-        x0                              Optional        Optional initial guess vector.
-        tol                             float           Relative residual tolerance.
-        max_iter                        int             Maximum number of iterations.
-        restart                         Optional[int]   Restart parameter for GMRES (ignored for cg/bicgstab).
+    Parameters
+    ----------
+    solver_fn : Callable
+        SciPy or CuPy iterative solver function.
+    A : n x n spmatrix
+        Sparse linear operator.
+    b : n ndarray
+        Right-hand side vector.
+    M : Optional
+        Preconditioner LinearOperator or None.
+    x0 : Optional
+        Optional initial guess vector.
+    tol : float
+        Relative residual tolerance.
+    max_iter : int
+        Maximum number of iterations.
+    restart : Optional[int]
+        Restart parameter for GMRES (ignored for cg/bicgstab).
 
-    Output:
-        x               n               ndarray         Computed solution iterate.
-        info                            int             Convergence exit code (0 = converged).
-        iters                           int             Number of Krylov iterations executed.
+    Returns
+    -------
+    x : n ndarray
+        Computed solution iterate.
+    info : int
+        Convergence exit code (0 = converged).
+    iters : int
+        Number of Krylov iterations executed.
     """
     iters = [0]
 
@@ -352,15 +368,17 @@ class LinearSystemSolver:
             self._M_op = self._build_preconditioner_cuda(A_pos)
 
     def _build_preconditioner_cpu(self, A_pos: sp.csr_matrix) -> Any:
-        """
-        _build_preconditioner_cpu
-        Build the requested CPU preconditioner LinearOperator for positive-diagonal matrix A_pos.
+        """Build the requested CPU preconditioner LinearOperator for positive-diagonal matrix A_pos.
 
-        Input:
-            A_pos           n x n           csr_matrix      Reduced active sparse system matrix.
+        Parameters
+        ----------
+        A_pos : n x n csr_matrix
+            Reduced active sparse system matrix.
 
-        Output:
-            M                               Optional        SciPy LinearOperator or None.
+        Returns
+        -------
+        M : Optional
+            SciPy LinearOperator or None.
         """
         n = int(A_pos.shape[0])
         if self.preconditioner == "none":
@@ -390,15 +408,17 @@ class LinearSystemSolver:
         return None
 
     def _build_preconditioner_cuda(self, A_pos: sp.csr_matrix) -> Any:
-        """
-        _build_preconditioner_cuda
-        Build the requested CUDA VRAM-resident preconditioner LinearOperator for A_pos.
+        """Build the requested CUDA VRAM-resident preconditioner LinearOperator for A_pos.
 
-        Input:
-            A_pos           n x n           csr_matrix      CPU copy of reduced active sparse matrix.
+        Parameters
+        ----------
+        A_pos : n x n csr_matrix
+            CPU copy of reduced active sparse matrix.
 
-        Output:
-            M                               Optional        CuPy LinearOperator or None.
+        Returns
+        -------
+        M : Optional
+            CuPy LinearOperator or None.
         """
         import cupy as cp
         import cupyx.scipy.sparse as cpsp

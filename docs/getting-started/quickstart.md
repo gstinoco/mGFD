@@ -72,7 +72,7 @@ On the 1,694-node Scale 2 Lake Pátzcuaro cloud, this configuration reaches `RMS
 
 ## 3. Transient heat and wave equations
 
-Transient solvers accept `order=1` (parabolic Crank-Nicolson / $\theta$-method) and `order=2` (hyperbolic Newmark-β / HHT-α with Conservative Laplacian Symmetrization on irregular clouds).
+Transient solvers accept `order=1` (parabolic Crank-Nicolson / $\theta$-method and automatic `BDF4` at fourth order) and `order=2` (hyperbolic Newmark-$\beta$ / HHT-$\alpha$ with third-order real resolvent velocity filtering on irregular clouds).
 
 === "Heat Equation (`order=1`)"
 
@@ -108,8 +108,7 @@ Transient solvers accept `order=1` (parabolic Crank-Nicolson / $\theta$-method) 
     solver = Solver(
         domain,
         pde,
-        spatial_order=2,
-        symmetric=True,
+        spatial_order=4,
         cfl=0.5,
     )
     wave_res = solver.solve(t_span=(0.0, 1.0))

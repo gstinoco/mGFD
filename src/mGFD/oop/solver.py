@@ -24,7 +24,10 @@ from mGFD.oop.domain import Domain
 from mGFD.oop.pde import PDE
 from mGFD.solvers._backends._common import LinearSolverConfig
 from mGFD.solvers._backends.stationary import solve_stationary
-from mGFD.solvers._backends.time_derivative1 import solve_time_derivative1
+from mGFD.solvers._backends.time_derivative1 import (
+    SUPPORTED_TIME_SCHEMES,
+    solve_time_derivative1,
+)
 from mGFD.solvers._backends.time_derivative2 import solve_time_derivative2
 from mGFD.solvers.linear_solvers import (
     _parse_amg_backend,
@@ -54,8 +57,9 @@ class Solver:
         Courant-Friedrichs-Lewy safety factor for automatic time stepping.
     implicit : bool, default=True
         Use implicit time stepping when ``True`` (explicit Euler/leapfrog when ``False``).
-    lam : float, default=0.5
-        Implicit time integration parameter (theta for order 1, Newmark beta for order 2).
+    lam : float, optional
+        Implicit time integration parameter (defaults to ``0.5`` Crank-Nicolson
+        theta for ``order=1`` and ``0.25`` trapezoidal Newmark beta for ``order=2``).
     nvec : int, optional
         Neighbors per stencil star. Defaults to ``15`` for ``spatial_order=2`` and
         ``25`` for ``spatial_order=4``.
@@ -63,8 +67,10 @@ class Solver:
         Enable operator-split upwind advection stencils.
     verbose : bool, default=True
         Log progress messages during execution.
-    symmetric : bool, default=True
-        Apply conservative interior Laplacian symmetrization for ``order=2`` waves.
+    symmetric : bool, default=False
+        Apply conservative interior Laplacian symmetrization for ``order=2`` waves
+        (disables the resolvent velocity filter and uses algebraic Neumann rows for
+        strictly energy-conserving second-order wave runs).
     spatial_order : {2, 4}, default=2
         Spatial Taylor reconstruction order.
     linear_solver : {'spsolve', 'cg', 'pcg', 'bicgstab', 'gmres', 'amg'}, default='spsolve'
@@ -78,6 +84,14 @@ class Solver:
     amg_backend : {'auto', 'pyamg', 'native'}, default='auto'
         Multigrid engine selector (``'auto'`` uses PyAMG on CPU if installed,
         otherwise ``NativeAMG``).
+    time_scheme : {'auto', 'theta', 'bdf2', 'bdf3', 'bdf4'}, default='auto'
+        Implicit time-integration scheme for first-order transient PDEs
+        (``order=1``). ``'auto'`` uses Crank-Nicolson (``'theta'``) at
+        ``spatial_order=2`` and 4th-order ``'bdf4'`` at ``spatial_order=4``.
+    wave_filter : bool, default=True
+        Apply the third-order real resolvent velocity filter
+        :math:`F_3(v) = 3 R v - 3 R^2 v + R^3 v` (:math:`R = (I - (h_{\text{avg}}^2 / c^2) K)^{-1}`)
+        on implicit ``order=2`` wave solves when ``symmetric=False``.
     """
 
     def __init__(
@@ -87,17 +101,19 @@ class Solver:
         device: str = "cpu",
         cfl: float = 0.5,
         implicit: bool = True,
-        lam: float = 0.5,
+        lam: Optional[float] = None,
         nvec: Optional[int] = None,
         upwind: Optional[bool] = None,
         verbose: bool = True,
-        symmetric: bool = True,
+        symmetric: bool = False,
         spatial_order: int = 2,
         linear_solver: str = "spsolve",
         preconditioner: Optional[str] = None,
         tol: float = 1e-10,
         max_iter: Optional[int] = None,
         amg_backend: str = "auto",
+        time_scheme: str = "auto",
+        wave_filter: bool = True,
     ) -> None:
         # Validate discretization and linear solver options eagerly before solving;
         # standalone AMG automatically sets preconditioner='amg' and O(h^4) expands nvec to 25.
@@ -105,6 +121,11 @@ class Solver:
         lin_val = _parse_linear_solver(linear_solver)
         precond_val = _parse_preconditioner(preconditioner)
         amg_val = _parse_amg_backend(amg_backend)
+        scheme_val = time_scheme.strip().lower()
+        if scheme_val not in SUPPORTED_TIME_SCHEMES:
+            raise ValueError(
+                f"Unsupported time_scheme='{time_scheme}'. Supported: {SUPPORTED_TIME_SCHEMES}."
+            )
         if lin_val == "amg":
             precond_val = "amg"
 
@@ -113,7 +134,7 @@ class Solver:
         self.device = device.lower()
         self.cfl = cfl
         self.implicit = implicit
-        self.lam = lam
+        self.lam = float(lam) if lam is not None else (0.25 if pde.order == 2 else 0.5)
         self.nvec = int(nvec) if nvec is not None else (25 if order_val == 4 else 15)
         self.upwind = upwind
         self.verbose = verbose
@@ -124,6 +145,8 @@ class Solver:
         self.tol = float(tol)
         self.max_iter = max_iter
         self.amg_backend = amg_val
+        self.time_scheme = scheme_val
+        self.wave_filter = bool(wave_filter)
 
     def _build_solver_config(self) -> LinearSolverConfig:
         """Package hardware and linear-algebra settings for backend routines."""
@@ -295,6 +318,7 @@ class Solver:
                 neumann_val=neu_in,
                 spatial_order=self.spatial_order,
                 stats=solver_stats,
+                time_scheme=self.time_scheme,
             )
             self.domain.cloud.neighbors = vec
             return SolverResult(
@@ -309,6 +333,7 @@ class Solver:
                 linear_solver=self.linear_solver,
                 preconditioner=self.preconditioner,
                 iterations=solver_stats.get("iterations"),
+                t_span=t_span,
             )
 
         # 3. Second-order hyperbolic wave PDEs (order=2: u_tt + eta u_t = L u + F)
@@ -325,7 +350,8 @@ class Solver:
                 )
             g_val = getattr(self.pde, "g", 0.0)
             g_val = 0.0 if g_val is None else g_val
-            symmetric_val = getattr(self.pde, "symmetric", getattr(self, "symmetric", True))
+            symmetric_val = getattr(self.pde, "symmetric", getattr(self, "symmetric", False))
+            wave_filter_val = getattr(self.pde, "wave_filter", getattr(self, "wave_filter", True))
 
             dt_use, t_use, actual_cfl, coef_val = self._resolve_time_stepping(
                 p, op, vec, t_span, dt, order=2
@@ -357,6 +383,7 @@ class Solver:
                 neumann_val=neu_in,
                 spatial_order=self.spatial_order,
                 stats=solver_stats,
+                wave_filter=wave_filter_val,
             )
             self.domain.cloud.neighbors = vec
             return SolverResult(
@@ -371,6 +398,7 @@ class Solver:
                 linear_solver=self.linear_solver,
                 preconditioner=self.preconditioner,
                 iterations=solver_stats.get("iterations"),
+                t_span=t_span,
             )
 
         raise ValueError(f"Unsupported PDE order: {self.pde.order}")

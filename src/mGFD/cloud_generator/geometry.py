@@ -95,15 +95,17 @@ def calculate_cloud_size(region_points: List[Tuple[float, float]]) -> float:
 
 
 def create_closed_contour(points: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
-    """
-    create_closed_contour
-    Ensure a polygon contour starts and ends at the same vertex.
+    """Ensure a polygon contour starts and ends at the same vertex.
 
-    Input:
-        points              List[Tuple[float, float]]       Ordered contour vertices.
+    Parameters
+    ----------
+    points : List[Tuple[float, float]]
+        Ordered contour vertices.
 
-    Output:
-        closed_contour      List[Tuple[float, float]]       Closed vertex sequence.
+    Returns
+    -------
+    closed_contour : List[Tuple[float, float]]
+        Closed vertex sequence.
     """
     if len(points) < 3:
         raise ValueError("At least 3 points are needed to create a contour")
@@ -114,15 +116,17 @@ def create_closed_contour(points: List[Tuple[float, float]]) -> List[Tuple[float
 
 
 def make_valid_polygon(contour: List[Tuple[float, float]]) -> Any:
-    """
-    make_valid_polygon
-    Construct a Shapely Polygon from a closed contour and repair self-intersections if needed.
+    """Construct a Shapely Polygon from a closed contour and repair self-intersections if needed.
 
-    Input:
-        contour             List[Tuple[float, float]]       Closed contour vertices.
+    Parameters
+    ----------
+    contour : List[Tuple[float, float]]
+        Closed contour vertices.
 
-    Output:
-        polygon             Polygon or MultiPolygon         Valid Shapely geometry.
+    Returns
+    -------
+    polygon : Polygon or MultiPolygon
+        Valid Shapely geometry.
     """
     # Shapely's zero-width buffer heals bow-tie vertices and minor contour
     # self-intersections before downstream boolean or containment queries.
@@ -133,16 +137,19 @@ def make_valid_polygon(contour: List[Tuple[float, float]]) -> Any:
 
 
 def filter_points_outside_holes(points: np.ndarray, hole_polygons: List[Any]) -> np.ndarray:
-    """
-    filter_points_outside_holes
-    Exclude any 2D points that fall strictly inside any of the supplied hole polygons.
+    """Exclude any 2D points that fall strictly inside any of the supplied hole polygons.
 
-    Input:
-        points              m x 2 ndarray                   Candidate interior coordinates.
-        hole_polygons       List[Any]                       Shapely hole geometries.
+    Parameters
+    ----------
+    points : m x 2 ndarray
+        Candidate interior coordinates.
+    hole_polygons : List[Any]
+        Shapely hole geometries.
 
-    Output:
-        clean_points        k x 2 ndarray                   Points strictly outside all holes.
+    Returns
+    -------
+    clean_points : k x 2 ndarray
+        Points strictly outside all holes.
     """
     if not hole_polygons or len(points) == 0:
         return points
@@ -158,17 +165,21 @@ def filter_points_outside_holes(points: np.ndarray, hole_polygons: List[Any]) ->
 def calculate_dynamic_boundary_refinement(
     points: np.ndarray, cloud_size: Optional[float] = None
 ) -> float:
-    """
-    calculate_dynamic_boundary_refinement
-    Estimate an appropriate boundary classification distance tolerance from point density,
+    """Estimate an appropriate boundary classification distance tolerance from point density,
+
     domain dimensions, and optional cloud spacing.
 
-    Input:
-        points              m x 2 ndarray                   Point cloud coordinates.
-        cloud_size          Optional[float]                 Target cloud spacing.
+    Parameters
+    ----------
+    points : m x 2 ndarray
+        Point cloud coordinates.
+    cloud_size : Optional[float]
+        Target cloud spacing.
 
-    Output:
-        dynamic_refinement  float                           Boundary distance tolerance.
+    Returns
+    -------
+    dynamic_refinement : float
+        Boundary distance tolerance.
     """
     if len(points) < 2:
         return CLOUD_FACTORS["boundary_refinement"]
@@ -218,19 +229,25 @@ def calculate_dynamic_boundary_refinement(
 
 
 def extract_poly_contours(geometry: Any) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    extract_poly_contours
-    Decompose a Shapely Polygon or MultiPolygon into flattened exterior and hole coordinate
+    """Decompose a Shapely Polygon or MultiPolygon into flattened exterior and hole coordinate
+
     arrays with CSR-style offsets.
 
-    Input:
-        geometry        Polygon or MultiPolygon     Target geometric object to decompose.
+    Parameters
+    ----------
+    geometry : Polygon or MultiPolygon
+        Target geometric object to decompose.
 
-    Output:
-        flat_ext        n x 2 ndarray               Flattened exterior boundary vertices.
-        ext_offsets     e ndarray                   CSR offsets for each exterior contour.
-        flat_holes      m x 2 ndarray               Flattened hole boundary vertices.
-        hole_offsets    k ndarray                   CSR offsets for each hole contour.
+    Returns
+    -------
+    flat_ext : n x 2 ndarray
+        Flattened exterior boundary vertices.
+    ext_offsets : e ndarray
+        CSR offsets for each exterior contour.
+    flat_holes : m x 2 ndarray
+        Flattened hole boundary vertices.
+    hole_offsets : k ndarray
+        CSR offsets for each hole contour.
     """
     # Collect exterior shells and interior hole rings from Shapely Polygon,
     # MultiPolygon, duck-typed geometry containers, or raw coordinate lists.
@@ -348,16 +365,19 @@ def _is_point_in_multipoly_with_holes_jit(
 
 
 def create_fast_polygon_checker(polygon: Any) -> Callable[[float, float], bool]:
-    """
-    create_fast_polygon_checker
-    Return a fast point-in-polygon predicate supporting holes and multipolygons, using
+    """Return a fast point-in-polygon predicate supporting holes and multipolygons, using
+
     Shapely GEOS with a Numba JIT ray-casting fallback.
 
-    Input:
-        polygon         Polygon or MultiPolygon     Shapely domain geometry.
+    Parameters
+    ----------
+    polygon : Polygon or MultiPolygon
+        Shapely domain geometry.
 
-    Output:
-        contains        Callable                    Predicate (x, y) -> bool.
+    Returns
+    -------
+    contains : Callable
+        Predicate (x, y) -> bool.
     """
     # Probe Shapely's C-level GEOS containment once; if the geometry is not a
     # Shapely object or GEOS raises an error, fall back to CSR Numba ray-casting.

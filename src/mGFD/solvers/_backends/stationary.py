@@ -86,6 +86,7 @@ def solve_stationary(
     boun_n, inne_n, has_neumann, is_diri, is_neu, is_inner = classify_nodes(p, bc_types)
     evaluate_stationary_dirichlet(p, is_diri, phi, u_ap)
 
+    use_ghost = has_neumann and (normals is not None) and Gammas.supports_ghost_neumann(operator)
     K, vec = Gammas.assemble_operator_matrix(
         p,
         operator,
@@ -93,11 +94,32 @@ def solve_stationary(
         vec=vec,
         upwind=upwind,
         vel_sign=1.0,
-        bc_types=bc_types,
-        normals=normals,
+        bc_types=None if use_ghost else bc_types,
+        normals=None if use_ghost else normals,
         spatial_order=spatial_order,
     )
+    c_neu = np.zeros(m, dtype=np.float64)
+    is_ghost_pde = np.zeros(m, dtype=bool)
+    if use_ghost:
+        K, c_neu, is_ghost_pde = Gammas.apply_ghost_neumann(
+            K,
+            p,
+            vec,
+            operator,
+            bc_types,
+            normals,
+            spatial_order=spatial_order,
+            upwind=upwind,
+        )
+
     R = Gammas.RHS(p, boun_n, inne_n, phi, source, bc_types=bc_types, neumann_val=neumann_val)
+    if np.any(is_ghost_pde):
+        # Ghost-eliminated rows satisfy K_eff u + c_neu g_N = f  =>  K_eff u = f - c_neu g_N.
+        g_n_ghost = R[is_ghost_pde].copy()
+        f_ghost = np.zeros(m, dtype=np.float64)
+        Gammas._assign_rhs_segment(f_ghost, is_ghost_pde, p, source)
+        R[is_ghost_pde] = f_ghost[is_ghost_pde] - c_neu[is_ghost_pde] * g_n_ghost
+
     K, R = apply_pure_neumann_gauge(K, R, has_neumann, is_diri, verbose=cfg.verbose, log=logger)
 
     # 2. Solve K u = R via direct sparse LU, preconditioned Krylov, or AMG

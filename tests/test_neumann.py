@@ -50,6 +50,8 @@ import numpy as np
 from conftest import HAS_CUPY, NESS_CLOUD_PATH, generate_disk_cloud, generate_square_cloud
 
 from mGFD import PDE, Cloud, Dirichlet, Domain, Neumann, Solver
+from mGFD.spatial.assembly import assemble_operator_matrix
+from mGFD.spatial.ghost import apply_ghost_neumann
 from mGFD.spatial.normals import estimate_cloud_normals
 from mGFD.spatial.stencils import _solve_neumann_stencil_jit
 
@@ -308,3 +310,211 @@ def test_pure_neumann_wave_reflection() -> None:
         and np.all(np.isfinite(res.solution))
         and float(np.max(np.abs(res.solution))) < 2.0
     )
+
+
+def test_quadratic_normals_and_high_order_neumann_on_disk() -> None:
+    """Validates O(h^2) quadratic boundary normals on an irregular ellipse and high-order Neumann accuracy on a disk."""
+    # 1. Irregularly spaced ellipse: quadratic curve fit removes O(h) PCA tilt
+    rng = np.random.default_rng(42)
+    a, b = 2.0, 0.6
+    n_b = 120
+    th = np.linspace(0.0, 2.0 * np.pi, n_b, endpoint=False)
+    th += rng.uniform(-0.35, 0.35, size=n_b) * (2.0 * np.pi / n_b)
+    xb, yb = a * np.cos(th), b * np.sin(th)
+    nx_ex, ny_ex = np.cos(th) / a, np.sin(th) / b
+    nn = np.hypot(nx_ex, ny_ex)
+    nx_ex, ny_ex = nx_ex / nn, ny_ex / nn
+
+    r_in = np.sqrt(rng.uniform(0.0, 0.85, size=n_b * 3))
+    t_in = rng.uniform(0.0, 2.0 * np.pi, size=n_b * 3)
+    p_ell = np.vstack(
+        [
+            np.column_stack([xb, yb, np.ones(n_b)]),
+            np.column_stack(
+                [a * r_in * np.cos(t_in), b * r_in * np.sin(t_in), np.zeros(len(r_in))]
+            ),
+        ]
+    )
+    est = estimate_cloud_normals(p_ell)[:n_b]
+    ang_err_deg = np.degrees(np.arccos(np.clip(est[:, 0] * nx_ex + est[:, 1] * ny_ex, -1.0, 1.0)))
+    assert float(np.median(ang_err_deg)) < 0.20
+
+    # 2. Mixed Dirichlet-Neumann Poisson on a curved disk with Taylor SVD Neumann stencils
+    cloud = Cloud.disk(n_radial=14, radius=1.0, jitter=0.1, seed=7)
+    u_ex = lambda x, y: np.exp(0.5 * x + 0.3 * y)
+    src = lambda x, y: (0.25 + 0.09) * np.exp(0.5 * x + 0.3 * y)
+
+    def flux(x: Any, y: Any, nx: Any, ny: Any) -> Any:
+        return (0.5 * nx + 0.3 * ny) * np.exp(0.5 * x + 0.3 * y)
+
+    dom = Domain(
+        cloud,
+        [
+            Neumann(flux, where=lambda x, y: y < 0.0),
+            Dirichlet(u_ex, where=lambda x, y: y >= 0.0),
+        ],
+    )
+    pde = PDE.poisson(source=src)
+    res_o2 = Solver(dom, pde, spatial_order=2, verbose=False).solve()
+    res_o4 = Solver(dom, pde, spatial_order=4, verbose=False).solve()
+    err_o2 = res_o2.error(u_ex)["rmse"]
+    err_o4 = res_o4.error(u_ex)["rmse"]
+    assert res_o2.converged and res_o4.converged
+    assert err_o2 < 5e-4 and err_o4 < 1e-4
+
+
+def test_ghost_neumann_corners_bdf4_explicit_and_amg() -> None:
+    """Validates corner-bisector normals, ghost nullspace, O4 Heat BDF4, explicit Euler, and NativeAMG."""
+    # 1. Exact 45-degree corner bisector normals on a unit square
+    sq = Cloud.unit_square(15)
+    nm_sq = estimate_cloud_normals(sq.p)
+    for cx, cy, ex_nx, ex_ny in (
+        (0.0, 0.0, -np.sqrt(0.5), -np.sqrt(0.5)),
+        (1.0, 0.0, np.sqrt(0.5), -np.sqrt(0.5)),
+        (0.0, 1.0, -np.sqrt(0.5), np.sqrt(0.5)),
+        (1.0, 1.0, np.sqrt(0.5), np.sqrt(0.5)),
+    ):
+        idx_c = int(np.argmin((sq.p[:, 0] - cx) ** 2 + (sq.p[:, 1] - cy) ** 2))
+        assert np.allclose(nm_sq[idx_c], [ex_nx, ex_ny], atol=1e-2)
+
+    # 2. Constant nullspace preservation of apply_ghost_neumann
+    dk = Cloud.disk(n_radial=10, radius=1.0)
+    dk.estimate_normals()
+    bc_all_neu = np.where(dk.p[:, 2] != 0, 2, 0).astype(np.int32)
+    L_lap = np.array([0.0, 0.0, 2.0, 0.0, 2.0, 0.0])
+    K_base, vec = assemble_operator_matrix(dk.p, L_lap, 25, spatial_order=4)
+    K_gh, c_neu, is_gp = apply_ghost_neumann(
+        K_base, dk.p, vec, L_lap, bc_all_neu, dk.normals, spatial_order=4
+    )
+    assert np.all(is_gp[bc_all_neu == 2]) and np.all(c_neu[is_gp] > 0.0)
+    assert float(np.max(np.abs(K_gh @ np.ones(dk.p.shape[0])))) < 1e-10
+
+    # 3. High-order O4 BDF4 Heat_Neumann and explicit Euler on a curved disk
+    nu = 0.2
+    u_h = (
+        lambda x, y, t=0.0, coef=None: np.exp(-2.0 * np.pi**2 * nu * t)
+        * np.sin(np.pi * x)
+        * np.sin(np.pi * y)
+    )
+
+    def flux_h(
+        x: Any, y: Any, t: float = 0.0, coef: Any = None, nx: Any = None, ny: Any = None
+    ) -> Any:
+        dec = np.exp(-2.0 * np.pi**2 * nu * t)
+        ux = np.pi * dec * np.cos(np.pi * x) * np.sin(np.pi * y)
+        uy = np.pi * dec * np.sin(np.pi * x) * np.cos(np.pi * y)
+        return nx * ux + ny * uy
+
+    dom_h = Domain(
+        Cloud.disk(n_radial=14, radius=1.0),
+        [Neumann(flux_h, where=lambda x, y: y < 0.0), Dirichlet(u_h, where=lambda x, y: y >= 0.0)],
+    )
+    pde_h = PDE.heat(nu=nu, ic=lambda x, y: u_h(x, y, 0.0))
+    res_cn = Solver(dom_h, pde_h, spatial_order=2, time_scheme="theta", verbose=False).solve(
+        t_span=(0.0, 0.2), dt=0.01
+    )
+    res_bdf4 = Solver(dom_h, pde_h, spatial_order=4, time_scheme="bdf4", verbose=False).solve(
+        t_span=(0.0, 0.2), dt=0.01
+    )
+    err_cn = res_cn.error(u_h)["rmse"]
+    err_bdf4 = res_bdf4.error(u_h)["rmse"]
+    assert res_cn.converged and res_bdf4.converged
+    assert err_bdf4 < 8e-4 and err_bdf4 < 0.25 * err_cn
+
+    res_exp = Solver(dom_h, pde_h, spatial_order=2, implicit=False, verbose=False).solve(
+        t_span=(0.0, 0.05), dt=5e-4
+    )
+    assert res_exp.converged and res_exp.error(u_h)["rmse"] < 5e-3
+
+    # 4. Mixed Poisson_Neumann O4 on UnitSquare with NativeAMG (CPU & CUDA parity)
+    sq_fine = Cloud.unit_square(31)
+    u_p = lambda x, y: 2.0 * np.exp(2.0 * x + y)
+    f_p = lambda x, y: 10.0 * np.exp(2.0 * x + y)
+    g_p = lambda x, y, nx, ny: (4.0 * nx + 2.0 * ny) * np.exp(2.0 * x + y)
+    dom_p = Domain(
+        sq_fine,
+        [Neumann(g_p, where=lambda x, y: y < 0.5), Dirichlet(u_p, where=lambda x, y: y >= 0.5)],
+    )
+    pde_p = PDE.poisson(source=f_p)
+    res_dir = Solver(dom_p, pde_p, spatial_order=4, verbose=False).solve()
+    res_amg = Solver(
+        dom_p, pde_p, spatial_order=4, linear_solver="amg", amg_backend="native", verbose=False
+    ).solve()
+    assert res_dir.converged and res_amg.converged
+    assert res_dir.error(u_p)["rmse"] < 2e-3
+    assert float(np.max(np.abs(res_amg.solution - res_dir.solution))) < 1e-6
+
+    if HAS_CUPY:
+        res_gpu = Solver(
+            dom_p,
+            pde_p,
+            device="cuda",
+            spatial_order=4,
+            linear_solver="amg",
+            amg_backend="native",
+            verbose=False,
+        ).solve()
+        assert res_gpu.converged
+        assert float(np.max(np.abs(res_gpu.solution - res_dir.solution))) < 1e-6
+
+
+def test_wave_resolvent_filter_o4_and_cuda() -> None:
+    """Validates O(h^4) Wave and Wave_Neumann accuracy, stability, and CPU/CUDA parity with F3."""
+    c = 1.0
+    omega = c * np.pi * np.sqrt(2.0)
+    u_w = lambda x, y, t=0.0, coef=None: np.cos(omega * t) * np.sin(np.pi * x) * np.sin(np.pi * y)
+
+    def flux_w(
+        x: Any, y: Any, t: float = 0.0, coef: Any = None, nx: Any = None, ny: Any = None
+    ) -> Any:
+        osc = np.cos(omega * t)
+        ux = np.pi * osc * np.cos(np.pi * x) * np.sin(np.pi * y)
+        uy = np.pi * osc * np.sin(np.pi * x) * np.cos(np.pi * y)
+        return nx * ux + ny * uy
+
+    # 1. Mixed Dirichlet-Neumann Wave on a curved jittered disk: O4 outperforms O2 cleanly
+    dk = Cloud.disk(n_radial=14, radius=1.0, jitter=0.1, seed=11)
+    dom_w = Domain(
+        dk,
+        [Neumann(flux_w, where=lambda x, y: y < 0.0), Dirichlet(u_w, where=lambda x, y: y >= 0.0)],
+    )
+    pde_w = PDE.wave(c=c, ic=lambda x, y: u_w(x, y, 0.0), g=0.0)
+    r_o2 = Solver(dom_w, pde_w, spatial_order=2, verbose=False).solve(t_span=(0.0, 0.3))
+    r_o4 = Solver(dom_w, pde_w, spatial_order=4, verbose=False).solve(t_span=(0.0, 0.3))
+    e_o2 = r_o2.error(u_w)["rmse"]
+    e_o4 = r_o4.error(u_w)["rmse"]
+    assert r_o2.converged and r_o4.converged
+    assert e_o2 < 1.2e-2 and e_o4 < 4e-3 and e_o4 < 0.4 * e_o2
+
+    # 2. Pure Dirichlet O4 Wave on Lake Ness with CPU and CUDA NativeAMG parity
+    cloud_n = Cloud.from_csv(str(NESS_CLOUD_PATH))
+    dom_n = Domain(cloud_n, Dirichlet(u_w))
+    r_lu = Solver(dom_n, pde_w, spatial_order=4, nvec=25, verbose=False).solve(t_span=(0.0, 0.4))
+    r_amg = Solver(
+        dom_n,
+        pde_w,
+        spatial_order=4,
+        nvec=25,
+        linear_solver="amg",
+        amg_backend="native",
+        tol=1e-9,
+        verbose=False,
+    ).solve(t_span=(0.0, 0.4))
+    assert r_lu.converged and r_amg.converged
+    assert r_lu.error(u_w)["rmse"] < 2e-5
+    assert float(np.max(np.abs(r_amg.solution - r_lu.solution))) < 1e-6
+
+    if HAS_CUPY:
+        r_gpu = Solver(
+            dom_n,
+            pde_w,
+            device="cuda",
+            spatial_order=4,
+            nvec=25,
+            linear_solver="amg",
+            amg_backend="native",
+            tol=1e-9,
+            verbose=False,
+        ).solve(t_span=(0.0, 0.4))
+        assert r_gpu.converged
+        assert float(np.max(np.abs(r_gpu.solution - r_lu.solution))) < 1e-5

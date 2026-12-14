@@ -68,18 +68,24 @@ def _setup_3d_axes(
     z_bounds: List[float],
     z_label: str,
 ) -> None:
-    """
-    _setup_3d_axes
-    Helper function to standardize the formatting and limits of 3D axes in Matplotlib.
+    """Helper function to standardize the formatting and limits of 3D axes in Matplotlib.
 
-    Input:
-        ax                          Any             The 3D axes object to format.
-        angle_view                  bool            If True, sets a perspective view; if False, sets a top-down view.
-        box_aspect                  Tuple           Physical aspect ratio scaling for the axes box.
-        x_bounds                    List            [x_min, x_max] physical bounds.
-        y_bounds                    List            [y_min, y_max] physical bounds.
-        z_bounds                    List            [z_min, z_max] physical bounds.
-        z_label                     str             Label for the Z-axis.
+    Parameters
+    ----------
+    ax : Any
+        The 3D axes object to format.
+    angle_view : bool
+        If True, sets a perspective view; if False, sets a top-down view.
+    box_aspect : Tuple
+        Physical aspect ratio scaling for the axes box.
+    x_bounds : List
+        [x_min, x_max] physical bounds.
+    y_bounds : List
+        [y_min, y_max] physical bounds.
+    z_bounds : List
+        [z_min, z_max] physical bounds.
+    z_label : str
+        Label for the Z-axis.
     """
     # 1. Appearance and labels
     ax.set_box_aspect(box_aspect)
@@ -119,22 +125,31 @@ def _render_surface(
     vmin: float,
     vmax: float,
 ) -> Any:
-    """
-    _render_surface
-    Helper function to render a 3D surface plot using a valid Delaunay triangulation,
+    """Helper function to render a 3D surface plot using a valid Delaunay triangulation,
+
     or fallback to a 3D scatter plot if the triangulation is unavailable.
 
-    Input:
-        ax                          Any             The 3D axes object to draw on.
-        p           m x 2           ndarray         Point cloud [x, y] coordinates.
-        data        m               ndarray         Z-values (e.g., solution amplitude or error) at each point.
-        triangles                   ndarray         Valid Delaunay simplices (or None for fallback).
-        cmap                        Any             Matplotlib colormap.
-        vmin                        float           Minimum value for color scaling.
-        vmax                        float           Maximum value for color scaling.
+    Parameters
+    ----------
+    ax : Any
+        The 3D axes object to draw on.
+    p : m x 2 ndarray
+        Point cloud [x, y] coordinates.
+    data : m ndarray
+        Z-values (e.g., solution amplitude or error) at each point.
+    triangles : ndarray
+        Valid Delaunay simplices (or None for fallback).
+    cmap : Any
+        Matplotlib colormap.
+    vmin : float
+        Minimum value for color scaling.
+    vmax : float
+        Maximum value for color scaling.
 
-    Output:
-        artist                      Any             The created Matplotlib Poly3DCollection or PathCollection.
+    Returns
+    -------
+    artist : Any
+        The created Matplotlib Poly3DCollection or PathCollection.
     """
     # 1. Rendering
     if triangles is not None:
@@ -183,16 +198,20 @@ def _generate_static_views(
     show: bool = False,
     verbose: bool = True,
 ) -> None:
-    """
-    _generate_static_views
-    Helper to generate both perspective and top views for a static snapshot.
+    """Helper to generate both perspective and top views for a static snapshot.
 
-    Input:
-        render_func                 Callable        Callback function to render the specific snapshot on a given axis.
-        title                       str             Title for the figure.
-        save_path                   str             Base filename for the saved output (None if interactive).
-        show                        bool            If True, calls plt.show() after rendering.
-        verbose                     bool            If True, prints confirmation of saved figures.
+    Parameters
+    ----------
+    render_func : Callable
+        Callback function to render the specific snapshot on a given axis.
+    title : str
+        Title for the figure.
+    save_path : str
+        Base filename for the saved output (None if interactive).
+    show : bool
+        If True, calls plt.show() after rendering.
+    verbose : bool
+        If True, prints confirmation of saved figures.
     """
     # 1. View definition
     views = [(True, "Perspective", ""), (False, "Top View", "_top")]
@@ -255,14 +274,16 @@ def plot_stationary(
 
     # 2. Helper function definition
     def draw_plot(fig_obj: Any, ax1: Any, angle_view: bool = True) -> None:
-        """
-        draw_plot
-        Helper function to render a single stationary plot.
+        """Helper function to render a single stationary plot.
 
-        Input:
-            fig_obj                 Any             Matplotlib figure object.
-            ax1                     Any             The 3D axes object to draw on.
-            angle_view              bool            If True, sets a perspective view; if False, sets a top-down view.
+        Parameters
+        ----------
+        fig_obj : Any
+            Matplotlib figure object.
+        ax1 : Any
+            The 3D axes object to draw on.
+        angle_view : bool
+            If True, sets a perspective view; if False, sets a top-down view.
         """
         surf = _render_surface(
             ax1, p, u, triangles, matplotlib.colormaps["coolwarm"], min_val, max_val
@@ -324,15 +345,18 @@ def plot_transient(
 
     # 2. Helper function definition
     def draw_frame(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:
-        """
-        draw_frame
-        Helper function to render a single animation frame.
+        """Helper function to render a single animation frame.
 
-        Input:
-            fig_obj                 Any             Matplotlib figure object.
-            ax1                     Any             The 3D axes object to draw on.
-            k                       int             Current time step index.
-            angle_view              bool            If True, sets a perspective view; if False, sets a top-down view.
+        Parameters
+        ----------
+        fig_obj : Any
+            Matplotlib figure object.
+        ax1 : Any
+            The 3D axes object to draw on.
+        k : int
+            Current time step index.
+        angle_view : bool
+            If True, sets a perspective view; if False, sets a top-down view.
         """
         if not hasattr(fig_obj, "surf_artists"):
             s1 = _render_surface(
@@ -365,30 +389,31 @@ def plot_transient(
         def save_animation(
             angle_view: bool, view_name: str, suffix: str, verbose: bool = verbose
         ) -> None:
-            """
-            save_animation
-            Helper function to initialize and save an animation for a specific view.
+            """Helper function to initialize and save an animation for a specific view.
 
-            Input:
-                angle_view          bool            If True, sets a perspective view; if False, sets a top-down view.
-                view_name           str             Name of the view for the title (e.g. 'Perspective').
-                suffix              str             Filename suffix for saving (e.g. '_top').
-                verbose             bool            If True, prints confirmation of saved animations.
+            Parameters
+            ----------
+            angle_view : bool
+                If True, sets a perspective view; if False, sets a top-down view.
+            view_name : str
+                Name of the view for the title (e.g. 'Perspective').
+            suffix : str
+                Filename suffix for saving (e.g. '_top').
+            verbose : bool
+                If True, prints confirmation of saved animations.
             """
             # 1. Create figure and frame update callback
             fig, ax = plt.subplots(1, 1, subplot_kw={"projection": "3d"}, figsize=(10, 8))
 
             def update(frame: int) -> None:
                 """
-                update
 
                 Updates the scatter plot colors for a given animation frame.
 
-                Input:
-                    frame                       int             The current frame index to render.
-
-                Output:
-                                                None
+                Parameters
+                ----------
+                frame : int
+                    The current frame index to render.
                 """
                 tin = float(T[frame])
                 fig.suptitle(
@@ -498,15 +523,18 @@ def plot_transient_steps(
 
     # 2. Helper function definition
     def draw_snapshot(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:
-        """
-        draw_snapshot
-        Helper function to render a specific snapshot step.
+        """Helper function to render a specific snapshot step.
 
-        Input:
-            fig_obj                 Any             Matplotlib figure object.
-            ax1                     Any             The 3D axes object to draw on.
-            k                       int             Current time step index.
-            angle_view              bool            If True, sets a perspective view; if False, sets a top-down view.
+        Parameters
+        ----------
+        fig_obj : Any
+            Matplotlib figure object.
+        ax1 : Any
+            The 3D axes object to draw on.
+        k : int
+            Current time step index.
+        angle_view : bool
+            If True, sets a perspective view; if False, sets a top-down view.
         """
         surf = _render_surface(
             ax1, p, u[:, k], triangles, matplotlib.colormaps["coolwarm"], min_val, max_val
@@ -526,14 +554,16 @@ def plot_transient_steps(
         nok = nom + "_" + str(format(T[k], ".2f"))
 
         def render_cb(fig: Any, ax: Any, angle_view: bool) -> None:
-            """
-            render_cb
-            Callback function to execute the snapshot rendering with the fixed time step k.
+            """Callback function to execute the snapshot rendering with the fixed time step k.
 
-            Input:
-                fig                 Any             Matplotlib figure object.
-                ax                  Any             The 3D axes object to draw on.
-                angle_view          bool            If True, sets a perspective view; if False, sets a top-down view.
+            Parameters
+            ----------
+            fig : Any
+                Matplotlib figure object.
+            ax : Any
+                The 3D axes object to draw on.
+            angle_view : bool
+                If True, sets a perspective view; if False, sets a top-down view.
             """
             draw_snapshot(fig, ax, int(k), angle_view)
 

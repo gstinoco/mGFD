@@ -48,30 +48,64 @@ from typing import Callable, Optional, Tuple, Union
 
 import numpy as np
 from scipy.sparse import csr_matrix, diags
+from scipy.spatial import cKDTree
 
 from mGFD.spatial.stencils import (
+    NEUMANN_LEBESGUE_MAX,
+    NEUMANN_SYMMETRIC_LEBESGUE_MAX,
     _compute_cloud_stencil_jit,
     _compute_K_matvec_numba,
     _parse_spatial_order,
 )
 
 
+def _populate_neumann_interior_stars(
+    p_np: np.ndarray, vec_np: np.ndarray, bc_types: Optional[np.ndarray]
+) -> np.ndarray:
+    """Assign each Neumann boundary node its nearest interior nodes so high-order
+    directional Taylor stencils have a full inward star without boundary cycles."""
+    if bc_types is None:
+        return vec_np
+    bc_arr = np.asarray(bc_types, dtype=np.int32)
+    neu_idx = np.where(bc_arr == 2)[0]
+    if len(neu_idx) == 0:
+        return vec_np
+    inner_idx = np.where(p_np[:, 2] == 0)[0]
+    if len(inner_idx) < 6:
+        return vec_np
+
+    vec_eff = vec_np.copy()
+    k_q = min(vec_eff.shape[1], len(inner_idx))
+    _, rel = cKDTree(p_np[inner_idx, :2]).query(p_np[neu_idx, :2], k=k_q)
+    if k_q == 1:
+        rel = rel[:, None]
+    vec_eff[neu_idx, :] = -1
+    vec_eff[neu_idx, :k_q] = inner_idx[rel]
+    return vec_eff
+
+
 def _prepare_bc_and_normals(
     m: int, bc_types: Optional[np.ndarray], normals: Optional[np.ndarray]
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
-    """
-    _prepare_bc_and_normals
-    Normalize optional bc_types and normals arrays for Numba stencil routines.
+    """Normalize optional bc_types and normals arrays for Numba stencil routines.
 
-    Input:
-        m                               int                 Total number of nodes in point cloud.
-        bc_types        m               Optional[ndarray]   Boundary classification flags (0=in, 1=Diri, 2=Neu).
-        normals         m x 2           Optional[ndarray]   Unit outward boundary normal vectors.
+    Parameters
+    ----------
+    m : int
+        Total number of nodes in point cloud.
+    bc_types : m Optional[ndarray]
+        Boundary classification flags (0=in, 1=Diri, 2=Neu).
+    normals : m x 2 Optional[ndarray]
+        Unit outward boundary normal vectors.
 
-    Output:
-        bc_types_np     m               ndarray[int32]      Normalized int32 classification array.
-        normals_np      m x 2           ndarray[float64]    Normalized float64 normals array.
-        has_neumann                     bool                True if any node has bc_types == 2.
+    Returns
+    -------
+    bc_types_np : m ndarray[int32]
+        Normalized int32 classification array.
+    normals_np : m x 2 ndarray[float64]
+        Normalized float64 normals array.
+    has_neumann : bool
+        True if any node has bc_types == 2.
     """
     if bc_types is not None:
         bc_types_np = np.asarray(bc_types, dtype=np.int32)
@@ -135,18 +169,18 @@ def _assign_rhs_segment(
     p: np.ndarray,
     val: Optional[Union[Callable, np.ndarray, float, int]],
 ) -> None:
-    """
-    _assign_rhs_segment
-    Evaluate and assign a callable, array, or scalar field into RHS entries selected by mask.
+    """Evaluate and assign a callable, array, or scalar field into RHS entries selected by mask.
 
-    Input:
-        R               m               ndarray             Target right-hand side vector (modified in-place).
-        mask            m               ndarray[bool]       Boolean mask selecting target entries.
-        p               m x 3           ndarray             Point cloud coordinates [x, y, flag].
-        val                             Optional[Union]     Callable f(x, y), nodal array, or scalar constant.
-
-    Output:
-        None
+    Parameters
+    ----------
+    R : m ndarray
+        Target right-hand side vector (modified in-place).
+    mask : m ndarray[bool]
+        Boolean mask selecting target entries.
+    p : m x 3 ndarray
+        Point cloud coordinates [x, y, flag].
+    val : Optional[Union]
+        Callable f(x, y), nodal array, or scalar constant.
     """
     if val is None or not np.any(mask):
         return
@@ -209,6 +243,8 @@ def CloudStencil(
     normals: Optional[np.ndarray] = None,
     spatial_order: int = 2,
     diag_sign_guard: int = 0,
+    neumann_lebesgue_max: float = NEUMANN_LEBESGUE_MAX,
+    allow_deg3_o2: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Compute compact stencil coefficients ``(diag, w)`` without dense allocation.
 
@@ -228,6 +264,11 @@ def CloudStencil(
         Spatial Taylor reconstruction order.
     diag_sign_guard : int, default=0
         Optional 4th-order diagonal sign check (``0`` auto, ``-1`` negative, ``+1`` positive).
+    neumann_lebesgue_max : float, default=2.5
+        Maximum Lebesgue ratio accepted for Neumann directional stencils.
+    allow_deg3_o2 : bool, default=True
+        Allow degree-3 (9-monomial) cubic error cancellation on ``spatial_order=2``
+        interior stars (disabled for conservatively symmetrized wave operators).
 
     Returns
     -------
@@ -242,7 +283,16 @@ def CloudStencil(
     order_val = _parse_spatial_order(spatial_order)
     bc_arr, norm_arr, has_neu = _prepare_bc_and_normals(p_np.shape[0], bc_types, normals)
     return _compute_cloud_stencil_jit(
-        p_np, vec_np, L_np, bc_arr, norm_arr, has_neu, order_val, int(diag_sign_guard)
+        p_np,
+        vec_np,
+        L_np,
+        bc_arr,
+        norm_arr,
+        has_neu,
+        order_val,
+        int(diag_sign_guard),
+        float(neumann_lebesgue_max),
+        bool(allow_deg3_o2),
     )
 
 
@@ -277,18 +327,19 @@ def compute_K_matvec(
         Function ``matvec(x) -> ndarray`` evaluating ``K @ x`` without assembling
         a sparse matrix.
     """
+    p_np = np.asarray(p, dtype=np.float64)
+    vec_eff = _populate_neumann_interior_stars(p_np, np.asarray(vec, dtype=np.int64), bc_types)
     diag, w = CloudStencil(
-        p,
-        vec,
+        p_np,
+        vec_eff,
         L,
         bc_types=bc_types,
         normals=normals,
         spatial_order=spatial_order,
     )
-    vec_i64 = np.asarray(vec, dtype=np.int64)
 
     def matvec(x: np.ndarray) -> np.ndarray:
-        return _compute_K_matvec_numba(np.asarray(x, dtype=np.float64), diag, w, vec_i64)
+        return _compute_K_matvec_numba(np.asarray(x, dtype=np.float64), diag, w, vec_eff)
 
     return matvec
 
@@ -332,25 +383,31 @@ def compute_sparse_matrix(
     scipy.sparse.csr_matrix
         Sparse ``(m, m)`` operator matrix.
     """
-    # 1. Stencil calculation
+    # 1. Stencil calculation (Neumann nodes use dedicated inward interior stars;
+    # conservative symmetric wave matrices keep monotone Neumann coupling).
     order_val = _parse_spatial_order(spatial_order)
+    p_np = np.asarray(p, dtype=np.float64)
+    vec_eff = _populate_neumann_interior_stars(p_np, np.asarray(vec, dtype=np.int64), bc_types)
+    neu_leb = NEUMANN_SYMMETRIC_LEBESGUE_MAX if symmetric else NEUMANN_LEBESGUE_MAX
     diag, w = CloudStencil(
-        p,
-        vec,
+        p_np,
+        vec_eff,
         L,
         bc_types=bc_types,
         normals=normals,
         spatial_order=order_val,
         diag_sign_guard=diag_sign_guard,
+        neumann_lebesgue_max=neu_leb,
+        allow_deg3_o2=not symmetric,
     )
-    m = p.shape[0]
+    m = p_np.shape[0]
 
     # 2. Sparse CSR assembly
-    valid = vec != -1
+    valid = vec_eff != -1
     rows = np.concatenate(
-        [np.repeat(np.arange(m), vec.shape[1]).reshape(m, -1)[valid], np.arange(m)]
+        [np.repeat(np.arange(m), vec_eff.shape[1]).reshape(m, -1)[valid], np.arange(m)]
     )
-    cols = np.concatenate([vec[valid], np.arange(m)])
+    cols = np.concatenate([vec_eff[valid], np.arange(m)])
     data = np.concatenate([w[valid], diag])
     K_mat = csr_matrix((data, (rows, cols)), shape=(m, m))
 
@@ -452,7 +509,7 @@ def assemble_operator_matrix(
     has_diff = bool(np.any(L_flat[2:5] != 0.0)) or (
         L_flat.size >= 14 and bool(np.any(L_flat[5:14] != 0.0))
     )
-    min_nb = min(int(nvec), 20) if order_v == 4 else 9
+    min_nb = min(int(nvec), 20) if order_v == 4 else (9 if symmetric else min(int(nvec), 14))
 
     # 1. Pure isotropic / non-upwind path
     if not has_adv:

@@ -27,7 +27,7 @@ from mGFD.spatial.neighbors import compute_neighbors, compute_node_spacing
 from mGFD.temporal.cfl import estimate_cfl_dt
 
 # Semantic version.
-__version__ = "0.13.1"
+__version__ = "0.13.2"
 
 __all__ = [
     "__version__",

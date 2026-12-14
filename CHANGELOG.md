@@ -5,6 +5,28 @@ All notable changes to the `mGFD` core Python library are documented in this fil
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.2] - 2026-12-14
+
+### Added
+- Parameter-free ghost-node Neumann elimination (`mGFD.spatial.ghost`, `mGFD.spatial.gammas`, CPU and CUDA backends):
+  - Added `apply_ghost_neumann` and `supports_ghost_neumann` to eliminate a virtual exterior ghost node $p_i^* = p_i + h_i \hat{n}_i$ along the outward normal directly from the local Taylor SVD PDE and normal-flux stencils without enlarging the $m \times m$ sparse matrix.
+  - Added automatic Gershgorin-safe algebraic flux fallbacks on extreme sharp tips and surgical interior Lebesgue caps on rows adjacent to Neumann boundaries or fallback nodes.
+  - Integrated ghost-node flux forcing across stationary (`stationary.py`), first-order transient (`time_derivative1.py`), and second-order transient (`time_derivative2.py`) solvers on CPU and CUDA, while keeping optional conservatively symmetrized $O(h^2)$ wave operators (`symmetric=True`) on algebraic Neumann rows.
+- Third-order real resolvent velocity filter for hyperbolic waves (`mGFD.solvers._backends.time_derivative2`, `mGFD.oop.Solver`):
+  - Added `wave_filter: bool = True` applying $F_3(v) = 3 R v - 3 R^2 v + R^3 v$ with $R = (I - \tau_f K)^{-1}$ and parameter-free cutoff $\tau_f = h_{\text{avg}}^2 / c^2$ after each implicit Newmark/HHT step, damping asymmetric high-frequency grid modes at $O(c/h)$ while keeping global filter error at $O(h^5)$ on smooth waves (preserving both $O(h^2)$ and $O(h^4)$ spatial convergence).
+  - Added fourth-order boundary time derivatives (`_time_deriv4`) for filtered boundary velocities at `spatial_order=4`, pre-factorized SuperLU filtering on CPU `spsolve`, and fast Jacobi-BiCGSTAB filtering on iterative CPU and CUDA backends without constructing a second AMG hierarchy.
+- High-order implicit BDF time integration (`mGFD.solvers._backends.time_derivative1`, `mGFD.oop.Solver`):
+  - Added `time_scheme` (`"auto"`, `"theta"`, `"bdf2"`, `"bdf3"`, `"bdf4"`) on both CPU and CUDA backends, auto-selecting `BDF4` with substepped Crank-Nicolson Lagrange startup for `spatial_order=4` parabolic PDEs.
+- Convenience geometry and error helpers (`mGFD.oop.cloud`, `mGFD.solvers.results`):
+  - Added `Cloud.unit_square(...)`, `Cloud.disk(...)`, and `SolverResult.error(exact)`.
+
+### Changed
+- Changed `Solver` defaults for hyperbolic waves (`order=2`) to `symmetric=False`, `wave_filter=True`, and `lam=0.25` (trapezoidal Newmark-$\beta$, keeping `lam=0.5` Crank-Nicolson $\theta$ for `order=1`); Conservative Laplacian Symmetrization (`symmetric=True`) remains available at `spatial_order=2`.
+- Improved outward boundary normal estimation (`mGFD.spatial.normals`): separated outer (`flag == 1`) and island (`flag == 2`) KD-trees, added sharp-corner and hairpin angle-bisector detection, quadratic local boundary curve fitting ($O(h^2)$ tangents on curved domains), and nearest-interior outward orientation with local curve-coherence flip checks.
+- Enabled cubic (9-monomial) error cancellation on non-symmetric `spatial_order=2` interior stars (`mGFD.spatial.stencils`, `mGFD.spatial.assembly`).
+- Standardized institutional affiliation spelling to `SIIIA MATH` across source headers and documentation.
+- **Full `v0.13.2` experimental validation (`gstinoco/mGFD-research`):** Re-executed all 5,770 multi-lake runs (4,590 primary runs + 1,180 focused study runs) with zero execution errors and zero divergences across all 20 lakes, 9 PDE families, and 5 scales at both `O(h^2)` and `O(h^4)`, archiving versioned metric snapshots (`results/history/v0.13.1/` and `results/history/v0.13.2/`). Relative to `v0.13.1` at Scale 5 (20-lake median RMSE), accuracy improved across all 9 PDE families: `Wave` `O(h^4)` stabilized from `3.97e+15` blowup to `8.58e-08` (order `3.16`), `Wave_Neumann` `O(h^4)` dropped `796,971x` to `3.29e-07` (order `4.03`), `Poisson_Neumann` `O(h^4)` dropped `34,797x` to `5.80e-07`, `Heat_Neumann` `O(h^4)` dropped `3,955x` to `1.18e-07`, `Wave_Neumann` `O(h^2)` dropped `2,993x` to `4.94e-06`, `Poisson_Neumann` `O(h^2)` dropped `2,408x` to `9.34e-06`, `Wave` `O(h^2)` dropped `1,227x` to `1.19e-06`, `Heat` `O(h^4)` dropped `1,172x` to `9.16e-11`, `Heat_Neumann` `O(h^2)` dropped `233x` to `2.46e-06`, `Advection_Diffusion` `O(h^4)` dropped `85.6x` to `1.75e-09`, and `Poisson` `O(h^2)` dropped `84.9x` to `1.31e-06`.
+
 ## [0.13.1] - 2026-12-13
 
 ### Added
@@ -185,6 +207,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mGFD.solvers.results` module defining the `SolverResult` dataclass.
 - `mGFD.utils.adapters` for native Pandas DataFrames and Xarray DataArrays support.
 
+[0.13.2]: https://github.com/gstinoco/mGFD/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/gstinoco/mGFD/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/gstinoco/mGFD/releases/tag/v0.13.0
 [0.12.1]: https://github.com/gstinoco/mGFD/compare/v0.12.0...v0.12.1

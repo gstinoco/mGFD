@@ -30,7 +30,7 @@ print(result.linear_solver, result.preconditioner, result.iterations)
 | :--- | :--- | :--- |
 | Stationary Poisson / mixed Neumann | `linear_solver="amg"`, `preconditioner="amg"` | `device="cuda"`, `linear_solver="amg"` |
 | Transient Heat / Advection-Diffusion | `spsolve` (small $N$) or `amg` (large $N$) | `device="cuda"`, `linear_solver="amg"` |
-| Transient Wave ($O(h^2)$, `symmetric=True`) | `linear_solver="amg"` (warm-started) | `device="cuda"`, `linear_solver="amg"` |
+| Transient Wave ($O(h^2)$ or $O(h^4)$, `wave_filter=True`) | `spsolve` (high accuracy) or `amg` (warm-started) | `device="cuda"`, `linear_solver="amg"` |
 | Advection-dominated `Perturbation` ($D \ll 1$) | `linear_solver="bicgstab"`, `preconditioner="ilu"` | `spsolve` on CPU or `bicgstab` + `jacobi` |
 
 ## How `NativeAMG` works

@@ -51,12 +51,14 @@ from mGFD.spatial.adaptivity import (
     refine_cloud,
 )
 from mGFD.spatial.assembly import assemble_operator_matrix, compute_K_matvec, compute_sparse_matrix
+from mGFD.spatial.ghost import apply_ghost_neumann, supports_ghost_neumann
 from mGFD.spatial.normals import estimate_cloud_normals
 from mGFD.spatial.stencils import SUPPORTED_SPATIAL_ORDERS
 
 __all__ = [
     "SUPPORTED_ERROR_INDICATORS",
     "SUPPORTED_SPATIAL_ORDERS",
+    "apply_ghost_neumann",
     "assemble_operator_matrix",
     "compute_error_indicator",
     "compute_gradient",
@@ -64,4 +66,5 @@ __all__ = [
     "compute_sparse_matrix",
     "estimate_cloud_normals",
     "refine_cloud",
+    "supports_ghost_neumann",
 ]

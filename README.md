@@ -32,7 +32,7 @@ A Python library for unstructured 2D point cloud generation and partial differen
 
 ## Overview and PDE Formulation
 
-`mGFD` discretizes stationary elliptic (`order=0`), transient parabolic (`order=1`), and transient hyperbolic (`order=2`) Partial Differential Equations directly on scattered 2D point clouds without polygonal meshing. Spatial stencils use parameter-free, row-scaled Moore-Penrose SVD Taylor reconstruction at second (`spatial_order=2`) and fourth (`spatial_order=4`) order, paired with quadrant-balanced stars, operator-split upwinding, conservative interior Laplacian symmetrization for waves, Dörfler $h$-adaptivity (`Solver.solve_adaptive()`), and CPU/CUDA `NativeAMG` linear solvers.
+`mGFD` discretizes stationary elliptic (`order=0`), transient parabolic (`order=1`), and transient hyperbolic (`order=2`) Partial Differential Equations directly on scattered 2D point clouds without polygonal meshing. Spatial stencils use parameter-free, row-scaled Moore-Penrose SVD Taylor reconstruction at second (`spatial_order=2`) and fourth (`spatial_order=4`) order, paired with quadrant-balanced stars, ghost-node Neumann elimination, operator-split upwinding, automatic `BDF4` parabolic stepping, third-order real resolvent wave filtering (with optional conservative interior symmetrization), Dörfler $h$-adaptivity (`Solver.solve_adaptive()`), and CPU/CUDA `NativeAMG` linear solvers.
 
 ### Standard Equations and General Linear Operator
 
@@ -179,22 +179,23 @@ Full user guides, mathematical notes, and auto-generated API documentation live 
 
 Full mathematical derivations, 20 real-world lake geometries (Lake Pátzcuaro, Loch Ness, Lake Baikal, Caspian Sea, Lake Titicaca, Lake Huron, and 14 others), and reproducible scripts are maintained in [gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research) (100 pre-generated clouds and Scale 2 visual archive on Zenodo: [DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)).
 
-Across **100 area-calibrated point clouds** (20 lakes $\times$ 5 scales, 418 to 46,229 nodes; median Scale 5 $N_{\text{med}} = 36{,}501$), the `v0.13.1` suite completed **5,770 validated runs with zero execution errors** (4,590 primary runs across 9 PDE families plus 1,180 study runs on fourth-order Biharmonic operators, Dörfler $h$-adaptivity, and CPU/CUDA `NativeAMG` scaling):
+Across **100 area-calibrated point clouds** (20 lakes $\times$ 5 scales, 418 to 46,229 nodes; median Scale 5 $N_{\text{med}} = 36{,}501$), the `v0.13.2` suite completed **5,770 validated runs with zero execution errors** (4,590 primary runs across 9 PDE families plus 1,180 study runs on fourth-order Biharmonic operators, Dörfler $h$-adaptivity, and CPU/CUDA `NativeAMG` scaling):
 
-- **Fourth-order accuracy at Scale 5:** `spatial_order=4` cuts median RMSE by `1.50Mx` on `Poisson` (`6.44e-11`, up to `8.00Mx` on `Ladoga`), `37.8kx` on `Advection_Reaction_Diffusion` (`5.46e-10`), `90.1x` on `Heat` (`1.07e-07`), and `88.9x` on `Advection_Diffusion` (`1.49e-07`). The coupled Biharmonic BVP reaches `8.16e-11` (`504,555x` below `O(h^2)`).
-- **Unconditional `O(h^2)` wave stability:** Conservative Laplacian Symmetrization (`symmetric=True`) converges on `2,295 / 2,295` runs across all 20 lakes, 9 PDEs, and 5 scales with zero divergences (`Wave` RMSE `1.46e-03`).
-- **CUDA `NativeAMG` speedups (`RTX 4060`):** Faster than `CPU spsolve` on 8 of 9 PDEs at `O(h^4)` Scale 5 (`4.63x` `Wave_Neumann`, `3.97x` `Wave`, `2.58x` `Poisson`, `2.23x` `Advection_Reaction_Diffusion`, `1.94x` `Advection_Diffusion` and `Poisson_Neumann`) and `3.29x` on `O(h^2)` `Wave`.
+- **Fourth-order accuracy and auto-BDF4 at Scale 5:** `spatial_order=4` reaches median RMSE `6.44e-11` on `Poisson` (`17.7kx` below `O(h^2)`, up to `115kx` on `Ladoga`), `9.16e-11` on `Heat` (`2,227x` below `O(h^2)` and `1,172x` below `v0.13.1` via automatic `BDF4`), `1.75e-09` on `Advection_Diffusion` (`432x` below `O(h^2)`), and `4.30e-10` on `Advection_Reaction_Diffusion` (`856x` below `O(h^2)`). The coupled Biharmonic BVP reaches `8.16e-11` (`16,291x` below `O(h^2)`).
+- **Ghost-node Neumann elimination:** Eliminating a virtual exterior node along the outward normal cuts Scale 5 median RMSE by `34,797x` on `Poisson_Neumann` `O(h^4)` (`5.80e-07`, down to `1.45e-08` on `Malawi`), `3,955x` on `Heat_Neumann` `O(h^4)` (`1.18e-07`, down to `3.16e-09` on `Malawi`), and `796,971x` on `Wave_Neumann` `O(h^4)` (`3.29e-07`, down to `1.14e-08` on `Malawi`) relative to `v0.13.1`, without expanding the $m \times m$ matrix.
+- **Stable $O(h^2)$ and $O(h^4)$ wave propagation (`wave_filter=True`):** The parameter-free third-order real resolvent velocity filter $F_3(v) = 3 R v - 3 R^2 v + R^3 v$ ($\tau_f = h_{\text{avg}}^2 / c^2$) converges on all `4,590 / 4,590` primary runs across all 20 lakes, 9 PDEs, and 5 scales with zero divergences, lowering `Wave` median RMSE to `1.19e-06` at `O(h^2)` (`1,227x` below `v0.13.1`, order `2.24`) and `8.58e-08` at `O(h^4)` (stabilized from `3.97e+15`, order `3.16`, `16.7x` below `O(h^2)`).
+- **CUDA `NativeAMG` speedups (`RTX 4060`):** Faster than `CPU spsolve` on 8 of 9 PDEs at `O(h^4)` Scale 5 (`5.95x` `Wave`, `4.25x` `Wave_Neumann`, `2.70x` `Advection_Reaction_Diffusion`, `2.58x` `Poisson`, `2.11x` `Advection_Diffusion`) and on all 9 of 9 PDEs at `O(h^2)` Scale 5 (`5.15x` `Wave`, `4.03x` `Wave_Neumann`, `2.92x` `Advection_Reaction_Diffusion`, `1.99x` `Advection_Diffusion`, `1.76x` `Poisson`).
 
 <div align="center">
   <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/benchmarks/fig1_convergence_o2_vs_o4.png" alt="Spatial convergence across 20 lakes and 9 PDE families" width="840"><br/>
-  <sub>Median and IQR spatial error convergence across 20 real lakes and 9 PDE families (Scales 1 to 5, 4,590 primary runs, mGFD v0.13.1).</sub>
+  <sub>Median and IQR spatial error convergence across 20 real lakes and 9 PDE families (Scales 1 to 5, 4,590 primary runs, mGFD v0.13.2).</sub>
 </div>
 
 <br/>
 
 <div align="center">
   <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/benchmarks/fig6_cpu_vs_cuda_speedup.png" alt="Scale 5 NativeAMG speedup vs CPU spsolve" width="840"><br/>
-  <sub>Scale 5 median speedup of CPU NativeAMG and CUDA NativeAMG relative to CPU spsolve across all 20 lakes and 9 PDE families (mGFD v0.13.1).</sub>
+  <sub>Scale 5 median speedup of CPU NativeAMG and CUDA NativeAMG relative to CPU spsolve across all 20 lakes and 9 PDE families (mGFD v0.13.2).</sub>
 </div>
 
 ## Repository Structure
@@ -210,7 +211,7 @@ mGFD/
 │   ├── io/, utils/, viz/     # Multi-format I/O, VTK export, adapters, triangulation, 3D plotting
 ├── docs/                     # Material for MkDocs portal and visual assets
 ├── examples/                 # 5 standalone runnable tutorials
-├── tests/                    # 7 thematic pytest modules and fixtures (81 passing tests)
+├── tests/                    # 7 thematic pytest modules and fixtures (87 passing tests)
 └── pyproject.toml            # PEP 621 package metadata, extras, black/isort config
 ```
 

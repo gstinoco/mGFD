@@ -78,16 +78,19 @@ def _load_regions_geojson(json_file: str) -> List[List[Tuple[float, float]]]:
 
 
 def load_regions(csv_file: str) -> List[List[Tuple[float, float]]]:
-    """
-    load_regions
-    Parse boundary contours from a CSV ('x', 'y', optional 'region') or GeoJSON/JSON
+    """Parse boundary contours from a CSV ('x', 'y', optional 'region') or GeoJSON/JSON
+
     polygon file, returning contours ordered by region (exterior first, holes following).
 
-    Input:
-        csv_file    str                                 Path to the input CSV or GeoJSON file.
+    Parameters
+    ----------
+    csv_file : str
+        Path to the input CSV or GeoJSON file.
 
-    Output:
-        regions     List[List[Tuple[float, float]]]     Ordered list of region contours.
+    Returns
+    -------
+    regions : List[List[Tuple[float, float]]]
+        Ordered list of region contours.
     """
     # Dispatch GeoJSON files directly; otherwise parse CSV rows grouped by 'region'
     if os.path.splitext(csv_file)[1].lower() in (".geojson", ".json"):
@@ -149,19 +152,25 @@ def load_regions(csv_file: str) -> List[List[Tuple[float, float]]]:
 def export_to_csv(
     points: np.ndarray, classifications: List[str], regions_list: List[int], output_file: str
 ) -> bool:
-    """
-    export_to_csv
-    Write generated point cloud coordinates, region IDs, and classifications to CSV,
+    """Write generated point cloud coordinates, region IDs, and classifications to CSV,
+
     then verify that the written row count matches the input array.
 
-    Input:
-        points              m x 2 ndarray   Node coordinates [x, y].
-        classifications     List[str]       Node labels ('boundary' or 'interior').
-        regions_list        List[int]       Region identifier per node.
-        output_file         str             Target CSV file path.
+    Parameters
+    ----------
+    points : m x 2 ndarray
+        Node coordinates [x, y].
+    classifications : List[str]
+        Node labels ('boundary' or 'interior').
+    regions_list : List[int]
+        Region identifier per node.
+    output_file : str
+        Target CSV file path.
 
-    Output:
-        success             bool            True if written and verified, False otherwise.
+    Returns
+    -------
+    success : bool
+        True if written and verified, False otherwise.
     """
     try:
         if not output_file.lower().endswith(".csv"):

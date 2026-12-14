@@ -4,7 +4,8 @@ TimeDerivative2 Backend - Unified CPU/CUDA Solver for Hyperbolic PDEs
 Overview:
     Unified CPU and CUDA execution routine for second-order transient PDEs (u_tt + eta u_t = L u + F)
     using explicit leapfrog or exact Hilber-Hughes-Taylor (HHT-alpha) / Newmark-beta integration
-    with pre-factorized LU, Krylov, or Algebraic Multigrid solvers.
+    with an optional third-order real resolvent velocity filter (F_3 = 3R - 3R^2 + R^3) and
+    pre-factorized LU, Krylov, or Algebraic Multigrid solvers.
 
 Public API:
     solve_time_derivative2      Execute second-order transient PDE solve on CPU or CUDA.
@@ -51,8 +52,42 @@ from mGFD.solvers._backends._common import (
     import_cupy,
     make_step_solver,
 )
+from mGFD.solvers.linear_solvers import _parse_linear_solver
+from mGFD.spatial.neighbors import compute_node_spacing
 
 logger = logging.getLogger(__name__)
+
+
+def _time_deriv4(arr: np.ndarray, dt: float) -> np.ndarray:
+    """Compute fourth-order accurate time derivative along axis 1 of ``arr``."""
+    n_rows, n_t = arr.shape
+    if n_rows == 0 or n_t <= 1:
+        return np.zeros_like(arr, dtype=np.float64)
+    if n_t == 2:
+        return np.asarray(np.gradient(arr, dt, axis=1, edge_order=1), dtype=np.float64)
+    if n_t < 5:
+        return np.asarray(np.gradient(arr, dt, axis=1, edge_order=2), dtype=np.float64)
+
+    inv_12dt = 1.0 / (12.0 * dt)
+    out = np.empty_like(arr, dtype=np.float64)
+    out[:, 2:-2] = (-arr[:, 4:] + 8.0 * arr[:, 3:-1] - 8.0 * arr[:, 1:-3] + arr[:, :-4]) * inv_12dt
+    out[:, 0] = (
+        -25.0 * arr[:, 0] + 48.0 * arr[:, 1] - 36.0 * arr[:, 2] + 16.0 * arr[:, 3] - 3.0 * arr[:, 4]
+    ) * inv_12dt
+    out[:, 1] = (
+        -3.0 * arr[:, 0] - 10.0 * arr[:, 1] + 18.0 * arr[:, 2] - 6.0 * arr[:, 3] + arr[:, 4]
+    ) * inv_12dt
+    out[:, -2] = (
+        -arr[:, -5] + 6.0 * arr[:, -4] - 18.0 * arr[:, -3] + 10.0 * arr[:, -2] + 3.0 * arr[:, -1]
+    ) * inv_12dt
+    out[:, -1] = (
+        3.0 * arr[:, -5]
+        - 16.0 * arr[:, -4]
+        + 36.0 * arr[:, -3]
+        - 48.0 * arr[:, -2]
+        + 25.0 * arr[:, -1]
+    ) * inv_12dt
+    return out
 
 
 def solve_time_derivative2(
@@ -73,12 +108,13 @@ def solve_time_derivative2(
     t_span: Tuple[float, float] = (0.0, 1.0),
     damping: float = 0.0,
     alpha: float = 0.0,
-    symmetric: bool = True,
+    symmetric: bool = False,
     bc_types: Optional[np.ndarray] = None,
     normals: Optional[np.ndarray] = None,
     neumann_val: Optional[Any] = None,
     spatial_order: int = 2,
     stats: Optional[Dict[str, Any]] = None,
+    wave_filter: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
     """
     solve_time_derivative2
@@ -102,9 +138,7 @@ def solve_time_derivative2(
     u_ap = np.zeros((m, t), dtype=np.float64)
     _, _, has_neumann, is_diri, is_neu, is_inner = classify_nodes(p, bc_types)
 
-    inne_idx = np.where(is_inner)[0]
     diri_idx = np.where(is_diri)[0]
-    neu_idx = np.where(is_neu)[0]
 
     u_ap[:, 0] = evaluate_nodal_field(ic, p, float(T[0]), coef, name="ic")
     if len(diri_idx) > 0 and bc is not None and t > 1:
@@ -127,9 +161,15 @@ def solve_time_derivative2(
     g_eval = evaluate_nodal_field(g, p, float(T[0]), coef, allow_2d_col0=False, name="g")
     F_mat = evaluate_space_time_field(source, p, T, coef) if source is not None else None
 
-    # 2. Assemble spatial operator K_spatial (with optional conservative interior symmetrization)
+    # 2. Assemble spatial operator K_spatial. Conservatively symmetrized order=2 wave
+    # operators keep algebraic Neumann flux rows so the symmetric interior energy norm stays
+    # bounded for arbitrarily long undamped integrations; high-order (O4) and unsymmetrized
+    # wave operators use ghost-node Neumann elimination.
     L = np.asarray(operator, dtype=float).flatten()
     use_sym = symmetric and (spatial_order == 2) and (L[0] == 0.0 and L[1] == 0.0)
+    use_ghost = (
+        has_neumann and (normals is not None) and (not use_sym) and Gammas.supports_ghost_neumann(L)
+    )
     K_spatial, vec = Gammas.assemble_operator_matrix(
         p,
         L,
@@ -138,24 +178,51 @@ def solve_time_derivative2(
         upwind=upwind,
         vel_sign=-1.0,
         symmetric=use_sym,
-        bc_types=bc_types,
-        normals=normals,
+        bc_types=None if use_ghost else bc_types,
+        normals=None if use_ghost else normals,
         spatial_order=spatial_order,
     )
+    c_neu = np.zeros(m, dtype=np.float64)
+    is_ghost_pde = np.zeros(m, dtype=bool)
+    if use_ghost:
+        K_spatial, c_neu, is_ghost_pde = Gammas.apply_ghost_neumann(
+            K_spatial,
+            p,
+            vec,
+            L,
+            bc_types,
+            normals,
+            spatial_order=spatial_order,
+            upwind=upwind,
+        )
     K_sp_csr = K_spatial.tocsr()
     K = (dt**2) * K_spatial
+
+    # Ghost-eliminated Neumann nodes evolve directly under u_tt + eta u_t = K_spatial u + F + c_neu g_N;
+    # Dirichlet and rare algebraic fallback nodes remain constrained on non-PDE rows.
+    is_pde = is_inner | is_ghost_pde
+    is_fb = is_neu & (~is_ghost_pde)
+    pde_idx = np.where(is_pde)[0]
+    fb_idx = np.where(is_fb)[0]
+
+    F_eff_mat: Optional[np.ndarray]
+    if np.any(is_ghost_pde):
+        F_eff_mat = F_mat.copy() if F_mat is not None else np.zeros((m, t), dtype=np.float64)
+        F_eff_mat[is_ghost_pde, :] += c_neu[is_ghost_pde, None] * g_N_mat[is_ghost_pde, :]
+    else:
+        F_eff_mat = F_mat
 
     # 3. Map active arrays and operators onto CPU (NumPy) or CUDA (CuPy VRAM)
     xp = cp if (is_cuda and cp is not None) else np
     to_arr = xp.asarray
     to_csr = cp_csr_matrix if (is_cuda and cp_csr_matrix is not None) else (lambda M: M.tocsr())
     u_dev = to_arr(u_ap)
-    F_dev = to_arr(F_mat) if F_mat is not None else None
+    F_dev = to_arr(F_eff_mat) if F_eff_mat is not None else None
     g_N_dev = to_arr(g_N_mat) if has_neumann else None
-    inne_dev = to_arr(inne_idx)
+    pde_dev = to_arr(pde_idx)
     diri_dev = to_arr(diri_idx)
-    neu_dev = to_arr(neu_idx)
-    boun_dev = to_arr(~is_inner)
+    fb_dev = to_arr(fb_idx)
+    non_pde_dev = to_arr(~is_pde)
 
     damp_scale = damping * dt
     all_converged = True
@@ -173,15 +240,15 @@ def solve_time_derivative2(
             if k == 1:
                 un = K2_dev.dot(u_dev[:, 0]) + dt * g_dev
                 if F_dev is not None:
-                    un[inne_dev] = un[inne_dev] + (0.5 * dt**2) * F_dev[inne_dev, 0]
+                    un[pde_dev] = un[pde_dev] + (0.5 * dt**2) * F_dev[pde_dev, 0]
             else:
                 un = K4_dev.dot(u_dev[:, k - 1]) + K_prev_dev.dot(u_dev[:, k - 2])
                 if F_dev is not None:
-                    un[inne_dev] = un[inne_dev] + (dt**2) * F_dev[inne_dev, k - 1]
-            u_dev[inne_dev, k] = un[inne_dev]
-            if len(neu_idx) > 0:
+                    un[pde_dev] = un[pde_dev] + (dt**2) * F_dev[pde_dev, k - 1]
+            u_dev[pde_dev, k] = un[pde_dev]
+            if len(fb_idx) > 0:
                 u_curr = cp.asnumpy(u_dev[:, k]) if (is_cuda and cp is not None) else u_dev[:, k]
-                enforce_explicit_neumann(u_curr, K_sp_csr, neu_idx, g_N_mat[:, k])
+                enforce_explicit_neumann(u_curr, K_sp_csr, fb_idx, g_N_mat[:, k])
                 if is_cuda and cp is not None:
                     u_dev[:, k] = cp.asarray(u_curr)
     else:
@@ -194,22 +261,71 @@ def solve_time_derivative2(
         c_lhs = 1.0 + (1.0 + alpha) * gamma_n * damp_scale
         b_dt2 = beta_ef * (dt**2)
 
-        Id_inner = diags(is_inner.astype(float))
+        Id_pde = diags(is_pde.astype(float))
         Id_diri = diags(is_diri.astype(float))
-        Id_neu = diags(is_neu.astype(float))
+        Id_fb = diags(is_fb.astype(float))
         A = (
-            Id_inner @ (c_lhs * eye(m) - beta_ef * (1.0 + alpha) * K) + Id_diri + Id_neu @ K_spatial
+            Id_pde @ (c_lhs * eye(m) - beta_ef * (1.0 + alpha) * K) + Id_diri + Id_fb @ K_spatial
         ).tocsr()
         K_sp_dev = to_csr(K_spatial)
         step_solve = make_step_solver(A, cfg)
 
-        # Initialize velocity v_0 and PDE-consistent acceleration a_0 = K_sp u_0 - eta v_0 + F_0
+        # Optional 3rd-order real resolvent velocity filter F_3(v) = 3R v - 3R^2 v + R^3 v,
+        # where R = (I - tau_f K_spatial)^{-1} and tau_f = h_avg^2 / c^2. On smooth wave modes
+        # F_3(lam) = 1 - O(h^6) per step (preserving full O(h^2)/O(h^4) accuracy), while
+        # grid-scale spurious complex modes from non-symmetric k-NN stars are damped at rate O(c/h).
+        # Because tau_f ||K|| = O(1) independent of N, A_f has O(1) condition number so iterative
+        # CPU/GPU solvers converge in ~6 Jacobi-BiCGSTAB iterations without a second AMG setup.
+        c2_wave = 0.25 * abs(float(L[2]) + float(L[4]))
+        use_filter = bool(wave_filter) and (not use_sym) and (t > 1) and (c2_wave > 1e-15)
+        tau_f = 0.0
+        filt_solve = None
+        v_diri_dev = None
+        dg_N_fb_dev = None
+        dF_neu_pde_dev = None
+        if use_filter:
+            _, h_avg = compute_node_spacing(p)
+            tau_f = (float(h_avg) ** 2) / c2_wave
+            A_f = (Id_pde @ (eye(m) - tau_f * K_spatial) + Id_diri + Id_fb @ K_spatial).tocsr()
+            if is_cuda:
+                filt_cfg = LinearSolverConfig(
+                    device="cuda",
+                    method="spsolve",
+                    preconditioner="none",
+                    tol=cfg.tol,
+                    max_iter=200,
+                    verbose=False,
+                )
+            elif _parse_linear_solver(cfg.method) == "spsolve":
+                filt_cfg = LinearSolverConfig(device="cpu", method="spsolve", verbose=False)
+            else:
+                filt_cfg = LinearSolverConfig(
+                    device="cpu",
+                    method="bicgstab",
+                    preconditioner="jacobi",
+                    tol=cfg.tol,
+                    max_iter=200,
+                    verbose=False,
+                )
+            filt_solve = make_step_solver(A_f, filt_cfg)
+
+            if len(diri_idx) > 0:
+                v_diri_dev = to_arr(_time_deriv4(u_ap[diri_idx, :], dt))
+            if has_neumann:
+                dg_N_full = _time_deriv4(g_N_mat, dt)
+                if len(fb_idx) > 0:
+                    dg_N_fb_dev = to_arr(dg_N_full[fb_idx, :])
+                if np.any(is_ghost_pde):
+                    dF_neu_pde_dev = to_arr(c_neu[pde_idx, None] * dg_N_full[pde_idx, :])
+
+        # Initialize velocity v_0 and PDE-consistent acceleration a_0 = K_sp u_0 - eta v_0 + F_eff_0
         v_curr = to_arr(g_eval.copy())
         a_curr = K_sp_dev.dot(u_dev[:, 0]) - damping * v_curr
         if F_dev is not None:
             a_curr = a_curr + F_dev[:, 0]
-        a_curr[boun_dev] = 0.0
+        a_curr[non_pde_dev] = 0.0
         x_prev = u_dev[:, 0].copy()
+        rhs_f = xp.zeros(m, dtype=xp.float64) if use_filter else None
 
         for k in range(1, t):
             # Newmark kinematic predictors for displacement and velocity
@@ -219,23 +335,23 @@ def solve_time_derivative2(
 
             # Assemble HHT-alpha right-hand side combining inertial, damping, stiffness, and forcing
             RHS = xp.zeros(m, dtype=xp.float64)
-            rhs_in = c_lhs * u_pred[inne_dev]
+            rhs_in = c_lhs * u_pred[pde_dev]
             if damping != 0.0:
                 rhs_in = rhs_in + b_dt2 * (
-                    alpha * damping * v_curr[inne_dev] - (1.0 + alpha) * damping * v_pred[inne_dev]
+                    alpha * damping * v_curr[pde_dev] - (1.0 + alpha) * damping * v_pred[pde_dev]
                 )
             if alpha != 0.0:
-                rhs_in = rhs_in - (b_dt2 * alpha) * K_sp_dev.dot(u_prev)[inne_dev]
+                rhs_in = rhs_in - (b_dt2 * alpha) * K_sp_dev.dot(u_prev)[pde_dev]
             if F_dev is not None:
                 rhs_in = rhs_in + b_dt2 * (
-                    (1.0 + alpha) * F_dev[inne_dev, k] - alpha * F_dev[inne_dev, k - 1]
+                    (1.0 + alpha) * F_dev[pde_dev, k] - alpha * F_dev[pde_dev, k - 1]
                 )
-            RHS[inne_dev] = rhs_in
+            RHS[pde_dev] = rhs_in
 
             if len(diri_idx) > 0:
                 RHS[diri_dev] = u_dev[diri_dev, k]
-            if g_N_dev is not None and len(neu_idx) > 0:
-                RHS[neu_dev] = g_N_dev[neu_dev, k]
+            if g_N_dev is not None and len(fb_idx) > 0:
+                RHS[fb_dev] = g_N_dev[fb_dev, k]
 
             x_prev, step_ok, n_it = step_solve(RHS, x_prev)
             u_dev[:, k] = x_prev
@@ -244,9 +360,43 @@ def solve_time_derivative2(
 
             # Correct acceleration and velocity from the newly solved displacement
             a_new = xp.zeros(m, dtype=xp.float64)
-            a_new[inne_dev] = (x_prev[inne_dev] - u_pred[inne_dev]) / b_dt2
+            a_new[pde_dev] = (x_prev[pde_dev] - u_pred[pde_dev]) / b_dt2
             v_new = v_pred + gamma_n * dt * a_new
-            v_new[boun_dev] = (x_prev[boun_dev] - u_prev[boun_dev]) / dt
+            v_new[non_pde_dev] = (x_prev[non_pde_dev] - u_prev[non_pde_dev]) / dt
+
+            if use_filter and filt_solve is not None and rhs_f is not None:
+                if v_diri_dev is not None:
+                    v_new[diri_dev] = v_diri_dev[:, k]
+                w_cur = v_new
+                w1 = v_new
+                w2 = v_new
+                w3 = v_new
+                for stage_i in range(3):
+                    rhs_f.fill(0.0)
+                    if dF_neu_pde_dev is not None:
+                        rhs_f[pde_dev] = w_cur[pde_dev] + tau_f * dF_neu_pde_dev[:, k]
+                    else:
+                        rhs_f[pde_dev] = w_cur[pde_dev]
+                    if v_diri_dev is not None:
+                        rhs_f[diri_dev] = v_diri_dev[:, k]
+                    if dg_N_fb_dev is not None:
+                        rhs_f[fb_dev] = dg_N_fb_dev[:, k]
+                    w_cur, f_ok, _ = filt_solve(rhs_f, w_cur)
+                    all_converged = all_converged and f_ok
+                    if stage_i == 0:
+                        w1 = w_cur
+                    elif stage_i == 1:
+                        w2 = w_cur
+                    else:
+                        w3 = w_cur
+                v_new = 3.0 * w1 - 3.0 * w2 + w3
+                if v_diri_dev is not None:
+                    v_new[diri_dev] = v_diri_dev[:, k]
+                a_new = K_sp_dev.dot(x_prev) - damping * v_new
+                if F_dev is not None:
+                    a_new = a_new + F_dev[:, k]
+                a_new[non_pde_dev] = 0.0
+
             v_curr, a_curr = v_new, a_new
 
     if stats is not None:

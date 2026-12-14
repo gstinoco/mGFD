@@ -62,16 +62,19 @@ from scipy.spatial import KDTree
 
 @nb.njit(cache=True, fastmath=True)
 def _check_stencil_condition_jit(dx: np.ndarray, dy: np.ndarray) -> float:
-    """
-    _check_stencil_condition_jit
-    Numba JIT-compiled helper to compute the condition number of the local geometric matrix.
+    """Numba JIT-compiled helper to compute the condition number of the local geometric matrix.
 
-    Input:
-        dx          n x 1           ndarray         x-offsets of the selected neighbors.
-        dy          n x 1           ndarray         y-offsets of the selected neighbors.
+    Parameters
+    ----------
+    dx : n x 1 ndarray
+        x-offsets of the selected neighbors.
+    dy : n x 1 ndarray
+        y-offsets of the selected neighbors.
 
-    Output:
-        cond                        float           Condition number of the M^T M geometric matrix.
+    Returns
+    -------
+    cond : float
+        Condition number of the M^T M geometric matrix.
     """
     # 1. Variable initialization
     n = len(dx)
@@ -116,22 +119,31 @@ def _find_neighbors_balanced_jit(
     target_per_quad: int,
     min_neighbors: int = 9,
 ) -> np.ndarray:
-    """
-    _find_neighbors_balanced_jit
-    Numba JIT-compiled helper to extract quadrant-balanced and condition-aware neighbors.
+    """Numba JIT-compiled helper to extract quadrant-balanced and condition-aware neighbors.
 
-    Input:
-        p               m x 3       ndarray         Array with the coordinates of the nodes and the boundary flag.
-        indices         m x k       ndarray         Array with neighbor indices from KDTree query.
-        distances       m x k       ndarray         Array with neighbor distances from KDTree query.
-        dist                        float           Search radius.
-        m                           int             Total number of nodes.
-        nvec                        int             Maximum number of neighbors per node.
-        target_per_quad             int             Number of neighbors to attempt extracting per quadrant.
-        min_neighbors               int             Minimum neighbor count before early stopping on condition < 100.
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Array with the coordinates of the nodes and the boundary flag.
+    indices : m x k ndarray
+        Array with neighbor indices from KDTree query.
+    distances : m x k ndarray
+        Array with neighbor distances from KDTree query.
+    dist : float
+        Search radius.
+    m : int
+        Total number of nodes.
+    nvec : int
+        Maximum number of neighbors per node.
+    target_per_quad : int
+        Number of neighbors to attempt extracting per quadrant.
+    min_neighbors : int
+        Minimum neighbor count before early stopping on condition < 100.
 
-    Output:
-        vec             m x nvec    ndarray         Array with the correspondence of the neighbors of each node.
+    Returns
+    -------
+    vec : m x nvec ndarray
+        Array with the correspondence of the neighbors of each node.
     """
     vec = np.zeros((m, nvec), dtype=np.int64) - 1
     max_cand = indices.shape[1]
@@ -238,21 +250,29 @@ def _find_neighbors_adv_jit(
     m: int,
     nvec: int,
 ) -> np.ndarray:
-    """
-    _find_neighbors_adv_jit
-    Numba JIT-compiled helper to extract upwind-biased neighbors from KDTree candidate pool.
+    """Numba JIT-compiled helper to extract upwind-biased neighbors from KDTree candidate pool.
 
-    Input:
-        p           m x 3           ndarray         Array with the coordinates of the nodes and the boundary flag.
-        indices     m x k           ndarray         Array with neighbor indices from KDTree query.
-        distances   m x k           ndarray         Array with neighbor distances from KDTree query.
-        a, b                        float           Advection direction components.
-        tol                         float           Tolerance for upwind dot product.
-        m                           int             Total number of nodes.
-        nvec                        int             Maximum number of neighbors per node.
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Array with the coordinates of the nodes and the boundary flag.
+    indices : m x k ndarray
+        Array with neighbor indices from KDTree query.
+    distances : m x k ndarray
+        Array with neighbor distances from KDTree query.
+    a, b : float
+        Advection direction components.
+    tol : float
+        Tolerance for upwind dot product.
+    m : int
+        Total number of nodes.
+    nvec : int
+        Maximum number of neighbors per node.
 
-    Output:
-        vec         m x nvec        ndarray         Array with the correspondence of the neighbors of each node.
+    Returns
+    -------
+    vec : m x nvec ndarray
+        Array with the correspondence of the neighbors of each node.
     """
     vec = np.zeros((m, nvec), dtype=np.int64) - 1
     max_cand = indices.shape[1]
@@ -315,20 +335,24 @@ def _find_neighbors_adv_jit(
 
 
 def compute_neighbors(p: np.ndarray, nvec: int, min_neighbors: int = 9) -> np.ndarray:
-    """
-    compute_neighbors
-    Convenience function to build the neighbor list vec for a point cloud.
+    """Convenience function to build the neighbor list vec for a point cloud.
 
     This wrapper computes a characteristic search radius dist from the point distribution (KDTree-based)
     and then calls find_neighbors_balanced().
 
-    Input:
-        p               m x 3       ndarray         Array with the coordinates of the nodes and the boundary flag.
-        nvec                        int             Maximum number of neighbors for each node.
-        min_neighbors               int             Minimum neighbors before dynamic early stopping (default: 9).
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Array with the coordinates of the nodes and the boundary flag.
+    nvec : int
+        Maximum number of neighbors for each node.
+    min_neighbors : int
+        Minimum neighbors before dynamic early stopping (default: 9).
 
-    Output:
-        vec             m x nvec    ndarray         Array with the correspondence of the neighbors of each node.
+    Returns
+    -------
+    vec : m x nvec ndarray
+        Array with the correspondence of the neighbors of each node.
     """
     # 1. Estimate search radius
     dist = find_distances(p)
@@ -344,20 +368,24 @@ def compute_neighbors(p: np.ndarray, nvec: int, min_neighbors: int = 9) -> np.nd
 
 
 def compute_upwind_neighbors(p: np.ndarray, a: float, b: float, nvec: int) -> np.ndarray:
-    """
-    compute_upwind_neighbors
-    Convenience function to build an upwind-biased neighbor list for a point cloud.
+    """Convenience function to build an upwind-biased neighbor list for a point cloud.
 
     This wrapper computes a characteristic search radius dist and then calls find_neighbors_adv(), which
     selects neighbors preferentially in the upwind direction defined by (a, b).
 
-    Input:
-        p           m x 3           ndarray         Array with the coordinates of the nodes and the boundary flag.
-        a, b                        float           Advection direction components.
-        nvec                        int             Maximum number of neighbors for each node.
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Array with the coordinates of the nodes and the boundary flag.
+    a, b : float
+        Advection direction components.
+    nvec : int
+        Maximum number of neighbors for each node.
 
-    Output:
-        vec         m x nvec        ndarray         Array with the correspondence of the neighbors of each node.
+    Returns
+    -------
+    vec : m x nvec ndarray
+        Array with the correspondence of the neighbors of each node.
     """
     dist = find_distances(p)
 
@@ -372,19 +400,21 @@ def compute_upwind_neighbors(p: np.ndarray, a: float, b: float, nvec: int) -> np
 
 
 def find_distances(p: np.ndarray) -> float:
-    """
-    find_distances
-    Estimate a characteristic spacing from the point cloud and convert it to a search radius dist.
+    """Estimate a characteristic spacing from the point cloud and convert it to a search radius dist.
 
     The output dist is defined as (3/2) times the maximum nearest-neighbor distance.
     This provides a radius that tends to include a small neighborhood around each
     point even under moderate spacing non-uniformity.
 
-    Input:
-        p           m x 3           ndarray         Array with the coordinates of the nodes and the boundary flag.
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Array with the coordinates of the nodes and the boundary flag.
 
-    Output:
-        dist                        float           Search radius used to collect candidate neighbors.
+    Returns
+    -------
+    dist : float
+        Search radius used to collect candidate neighbors.
     """
     # 1. KDTree-based search
     tree = KDTree(p[:, :2])
@@ -398,19 +428,25 @@ def find_distances(p: np.ndarray) -> float:
 def find_neighbors_balanced(
     p: np.ndarray, dist: float, nvec: int, min_neighbors: int = 9
 ) -> np.ndarray:
-    """
-    find_neighbors_balanced
-    Find up to nvec neighbors for each point with a balanced spatial distribution by
+    """Find up to nvec neighbors for each point with a balanced spatial distribution by
+
     attempting to select an equal number of neighbors from each of the 4 geometric quadrants.
 
-    Input:
-        p               m x 3       ndarray         Array with the coordinates of the nodes and the boundary flag.
-        dist                        float           Search radius.
-        nvec                        int             Maximum number of neighbors.
-        min_neighbors               int             Minimum neighbors before dynamic early stopping (default: 9).
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Array with the coordinates of the nodes and the boundary flag.
+    dist : float
+        Search radius.
+    nvec : int
+        Maximum number of neighbors.
+    min_neighbors : int
+        Minimum neighbors before dynamic early stopping (default: 9).
 
-    Output:
-        vec             m x nvec    ndarray         Array with the correspondence of the neighbors of each node.
+    Returns
+    -------
+    vec : m x nvec ndarray
+        Array with the correspondence of the neighbors of each node.
     """
     # 1. Variable initialization
     m = int(p.shape[0])
@@ -470,22 +506,27 @@ def find_neighbors_balanced(
 
 
 def find_neighbors_adv(p: np.ndarray, dist: float, a: float, b: float, nvec: int) -> np.ndarray:
-    """
-    find_neighbors_adv
-    Find up to nvec neighbors per node with an upwind preference for direction (a, b).
+    """Find up to nvec neighbors per node with an upwind preference for direction (a, b).
 
     The procedure collects a set of KDTree candidate neighbors for each node, sorts them by distance,
     then splits them into upwind (dx*a + dy*b <= tol) and downwind groups. Upwind candidates are taken
     first, and remaining slots are filled with downwind candidates.
 
-    Input:
-        p           m x 3           ndarray         Array with the coordinates of the nodes and the boundary flag.
-        dist                        float           Search radius.
-        a, b                        float           Advection direction components.
-        nvec                        int             Maximum number of neighbors.
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Array with the coordinates of the nodes and the boundary flag.
+    dist : float
+        Search radius.
+    a, b : float
+        Advection direction components.
+    nvec : int
+        Maximum number of neighbors.
 
-    Output:
-        vec         m x nvec        ndarray         Array with the correspondence of the neighbors of each node.
+    Returns
+    -------
+    vec : m x nvec ndarray
+        Array with the correspondence of the neighbors of each node.
     """
     # 1. Variable initialization
     m = int(p.shape[0])
@@ -520,17 +561,21 @@ def find_neighbors_adv(p: np.ndarray, dist: float, a: float, b: float, nvec: int
 
 
 def compute_node_spacing(p: np.ndarray, vec: Optional[np.ndarray] = None) -> Tuple[float, float]:
-    """
-    compute_node_spacing
-    Compute characteristic spatial node spacing (h_min, h_avg) for a 2D point cloud.
+    """Compute characteristic spatial node spacing (h_min, h_avg) for a 2D point cloud.
 
-    Input:
-        p           m x 3           ndarray         Point cloud array [x, y, flag].
-        vec         m x nvec        ndarray         Cached neighbor matrix (optional).
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Point cloud array [x, y, flag].
+    vec : m x nvec ndarray
+        Cached neighbor matrix (optional).
 
-    Output:
-        h_min                       float           Minimum spatial step between neighbor nodes.
-        h_avg                       float           Average spatial step between neighbor nodes.
+    Returns
+    -------
+    h_min : float
+        Minimum spatial step between neighbor nodes.
+    h_avg : float
+        Average spatial step between neighbor nodes.
     """
     tree = KDTree(p[:, :2])
     distances, _ = tree.query(p[:, :2], k=2, workers=-1)

@@ -234,3 +234,26 @@ def test_quadratic_consistency_and_reaction_diagonal() -> None:
     K5 = compute_sparse_matrix(p, vec, np.array([0.0, 0.0, 1.0, 0.0, 1.0]))
     K6 = compute_sparse_matrix(p, vec, np.array([0.0, 0.0, 1.0, 0.0, 1.0, 3.5]))
     assert np.allclose(K6.diagonal()[inner], K5.diagonal()[inner] + 3.5, atol=1e-12)
+
+
+def test_o2_degree3_quadratic_convergence_on_irregular_cloud() -> None:
+    """Validates true O(h^2) convergence on jittered unstructured clouds via degree-3 Taylor cancellation."""
+    u_ex = lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)
+    src = lambda x, y: -2.0 * (np.pi**2) * np.sin(np.pi * x) * np.sin(np.pi * y)
+
+    rmses = []
+    hs = []
+    for n in (13, 25):
+        cloud = Cloud.unit_square(n=n, jitter=0.18, seed=11)
+        res = Solver(
+            cloud.set_boundary(Dirichlet(u_ex)),
+            PDE.poisson(source=src),
+            spatial_order=2,
+            verbose=False,
+        ).solve()
+        assert res.converged
+        rmses.append(res.error(u_ex)["rmse"])
+        hs.append(1.0 / (n - 1))
+
+    slope = float(np.log(rmses[0] / rmses[1]) / np.log(hs[0] / hs[1]))
+    assert slope > 1.85, f"Expected true quadratic slope > 1.85, got {slope:.2f} ({rmses})"

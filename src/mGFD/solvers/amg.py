@@ -61,15 +61,17 @@ SUPPORTED_AMG_BACKENDS: Tuple[str, ...] = (
 
 
 def _parse_amg_backend(amg_backend: Optional[str]) -> str:
-    """
-    _parse_amg_backend
-    Validate and normalize the AMG backend selector ('auto', 'pyamg', 'native').
+    """Validate and normalize the AMG backend selector ('auto', 'pyamg', 'native').
 
-    Input:
-        amg_backend     Optional[str]   AMG backend selector or None.
+    Parameters
+    ----------
+    amg_backend : Optional[str]
+        AMG backend selector or None.
 
-    Output:
-        normalized      str             Canonical AMG backend name.
+    Returns
+    -------
+    normalized : str
+        Canonical AMG backend name.
     """
     if amg_backend is None:
         return "auto"
@@ -89,20 +91,27 @@ def _parse_amg_backend(amg_backend: Optional[str]) -> str:
 def _greedy_aggregate_jit(
     indptr: np.ndarray, indices: np.ndarray, data: np.ndarray, n: int, theta: float
 ) -> Tuple[np.ndarray, int]:
-    """
-    _greedy_aggregate_jit
-    Three-pass uncoupled strength-of-connection aggregation for Aggregation AMG.
+    """Three-pass uncoupled strength-of-connection aggregation for Aggregation AMG.
 
-    Input:
-        indptr          n + 1           ndarray[int]    CSR row pointers.
-        indices         nnz             ndarray[int]    CSR column indices.
-        data            nnz             ndarray[float]  CSR non-zero entries.
-        n                               int             Number of rows/nodes at current level.
-        theta                           float           Strength-of-connection drop threshold.
+    Parameters
+    ----------
+    indptr : n + 1 ndarray[int]
+        CSR row pointers.
+    indices : nnz ndarray[int]
+        CSR column indices.
+    data : nnz ndarray[float]
+        CSR non-zero entries.
+    n : int
+        Number of rows/nodes at current level.
+    theta : float
+        Strength-of-connection drop threshold.
 
-    Output:
-        agg             n               ndarray[int64]  Coarse aggregate index assigned to each fine node.
-        n_agg                           int             Total number of coarse aggregates created.
+    Returns
+    -------
+    agg : n ndarray[int64]
+        Coarse aggregate index assigned to each fine node.
+    n_agg : int
+        Total number of coarse aggregates created.
     """
     # Precompute the largest off-diagonal magnitude in each row to define
     # strong couplings |A_ij| >= theta * max_{k != i} |A_ik|.
@@ -186,20 +195,22 @@ def _gauss_seidel_fwd_jit(
     x: np.ndarray,
     b: np.ndarray,
 ) -> None:
-    """
-    _gauss_seidel_fwd_jit
-    Perform one in-place forward Gauss-Seidel smoothing sweep on A x = b in CSR format.
+    """Perform one in-place forward Gauss-Seidel smoothing sweep on A x = b in CSR format.
 
-    Input:
-        indptr          n + 1           ndarray[int]    CSR row pointers.
-        indices         nnz             ndarray[int]    CSR column indices.
-        data            nnz             ndarray[float]  CSR non-zero entries.
-        diag_inv        n               ndarray[float]  Reciprocal main diagonal 1 / A_ii.
-        x               n               ndarray[float]  Current iterate (updated in-place).
-        b               n               ndarray[float]  Right-hand side vector.
-
-    Output:
-        None
+    Parameters
+    ----------
+    indptr : n + 1 ndarray[int]
+        CSR row pointers.
+    indices : nnz ndarray[int]
+        CSR column indices.
+    data : nnz ndarray[float]
+        CSR non-zero entries.
+    diag_inv : n ndarray[float]
+        Reciprocal main diagonal 1 / A_ii.
+    x : n ndarray[float]
+        Current iterate (updated in-place).
+    b : n ndarray[float]
+        Right-hand side vector.
     """
     n = x.shape[0]
     for i in range(n):
@@ -220,23 +231,25 @@ def _gauss_seidel_bwd_jit(
     x: np.ndarray,
     b: np.ndarray,
 ) -> None:
-    """
-    _gauss_seidel_bwd_jit
-    Perform one in-place backward Gauss-Seidel smoothing sweep on A x = b in CSR format.
+    """Perform one in-place backward Gauss-Seidel smoothing sweep on A x = b in CSR format.
 
     Paired with _gauss_seidel_fwd_jit as pre/post-smoother, preserves exact symmetry of the V-cycle
     preconditioner whenever A is symmetric positive definite (required for PCG).
 
-    Input:
-        indptr          n + 1           ndarray[int]    CSR row pointers.
-        indices         nnz             ndarray[int]    CSR column indices.
-        data            nnz             ndarray[float]  CSR non-zero entries.
-        diag_inv        n               ndarray[float]  Reciprocal main diagonal 1 / A_ii.
-        x               n               ndarray[float]  Current iterate (updated in-place).
-        b               n               ndarray[float]  Right-hand side vector.
-
-    Output:
-        None
+    Parameters
+    ----------
+    indptr : n + 1 ndarray[int]
+        CSR row pointers.
+    indices : nnz ndarray[int]
+        CSR column indices.
+    data : nnz ndarray[float]
+        CSR non-zero entries.
+    diag_inv : n ndarray[float]
+        Reciprocal main diagonal 1 / A_ii.
+    x : n ndarray[float]
+        Current iterate (updated in-place).
+    b : n ndarray[float]
+        Right-hand side vector.
     """
     n = x.shape[0]
     for i in range(n - 1, -1, -1):
@@ -252,16 +265,14 @@ _GPU_JACOBI_KERNEL: Any = None
 
 
 def _get_gpu_jacobi_kernel() -> Any:
-    """
-    _get_gpu_jacobi_kernel
-    Lazily compile and cache a fused CuPy elementwise kernel for damped Jacobi updates
+    """Lazily compile and cache a fused CuPy elementwise kernel for damped Jacobi updates
+
     x <- x + w_dinv * (b - Ax), reducing GPU kernel-launch latency inside AMG V-cycles.
 
-    Input:
-        None
-
-    Output:
-        kernel                          Callable        Fused CuPy elementwise Jacobi update function.
+    Returns
+    -------
+    kernel : Callable
+        Fused CuPy elementwise Jacobi update function.
     """
     global _GPU_JACOBI_KERNEL
     if _GPU_JACOBI_KERNEL is None:
@@ -540,20 +551,27 @@ class NativeAMG:
 def _build_amg_preconditioner(
     A: sp.csr_matrix, device: str = "cpu", amg_backend: str = "auto", verbose: bool = False
 ) -> Tuple[Any, str]:
-    """
-    _build_amg_preconditioner
-    Build an Algebraic Multigrid V-cycle preconditioner using PyAMG (when requested/installed on CPU)
+    """Build an Algebraic Multigrid V-cycle preconditioner using PyAMG (when requested/installed on CPU)
+
     or the built-in zero-dependency NativeAMG engine (CPU and CUDA GPU).
 
-    Input:
-        A               n x n           csr_matrix      Positive-diagonal sparse system matrix.
-        device                          str             Target hardware backend ('cpu' or 'cuda').
-        amg_backend                     str             AMG backend selector ('auto', 'pyamg', 'native').
-        verbose                         bool            Enable structured logging of selected AMG engine.
+    Parameters
+    ----------
+    A : n x n csr_matrix
+        Positive-diagonal sparse system matrix.
+    device : str
+        Target hardware backend ('cpu' or 'cuda').
+    amg_backend : str
+        AMG backend selector ('auto', 'pyamg', 'native').
+    verbose : bool
+        Enable structured logging of selected AMG engine.
 
-    Output:
-        M                               LinearOperator  AMG V-cycle preconditioner operator.
-        backend_used                    str             Actual backend used ('pyamg' or 'native').
+    Returns
+    -------
+    M : LinearOperator
+        AMG V-cycle preconditioner operator.
+    backend_used : str
+        Actual backend used ('pyamg' or 'native').
     """
     backend_norm = _parse_amg_backend(amg_backend)
 

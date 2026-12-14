@@ -46,10 +46,12 @@ from mGFD.spatial.assembly import (
     RHS,
     Cloud,
     CloudStencil,
+    _assign_rhs_segment,
     assemble_operator_matrix,
     compute_K_matvec,
     compute_sparse_matrix,
 )
+from mGFD.spatial.ghost import apply_ghost_neumann, supports_ghost_neumann
 
 # Modular re-exports for spatial stencil computation and matrix assembly.
 from mGFD.spatial.stencils import (  # noqa: F401
@@ -72,4 +74,7 @@ __all__ = [
     "compute_K_matvec",
     "compute_sparse_matrix",
     "assemble_operator_matrix",
+    "apply_ghost_neumann",
+    "supports_ghost_neumann",
+    "_assign_rhs_segment",
 ]

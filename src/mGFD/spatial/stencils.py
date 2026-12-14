@@ -52,10 +52,13 @@ from typing import Tuple
 import numba as nb
 import numpy as np
 
-# Spatial Taylor order constants.
+# Spatial Taylor order and Lebesgue stability constants.
 SUPPORTED_SPATIAL_ORDERS: Tuple[int, ...] = (2, 4)
+ORDER2_DEG3_LEBESGUE_MAX: float = 3.0
 ORDER4_LEBESGUE_MAX: float = 6.0
 ORDER4_NEUMANN_LEBESGUE_MAX: float = 1.5
+NEUMANN_LEBESGUE_MAX: float = 2.5
+NEUMANN_SYMMETRIC_LEBESGUE_MAX: float = 1.2
 
 
 def _parse_spatial_order(spatial_order: int) -> int:
@@ -81,26 +84,35 @@ def _solve_taylor_stencil_jit(
 ) -> Tuple[np.ndarray, bool]:
     """
     _solve_taylor_stencil_jit
-    Compute Taylor stencil coefficients for degree 2 (5 terms), degree 3 (9 terms),
-    or degree 4 (14 terms) via parameter-free, row-scaled Moore-Penrose SVD.
+    Compute Taylor stencil coefficients for degree 1 (2 terms), degree 2 (5 terms),
+    degree 3 (9 terms), or degree 4 (14 terms) via parameter-free, row-scaled
+    Moore-Penrose SVD.
 
     Scaling local offsets by r_max = max_j sqrt(dx_j^2 + dy_j^2) preserves the exact
     minimum-norm pseudoinverse M^+ L with O(1) conditioning across arbitrary domain scales.
 
-    Input:
-        dx              nvec_i          ndarray         Neighbor x-offsets relative to central node.
-        dy              nvec_i          ndarray         Neighbor y-offsets relative to central node.
-        L               5, 6, 14 or 15  ndarray         Operator coefficients [D, E, A, B, C(, F)] or 14/15-term.
-        degree                          int             Taylor polynomial degree (2, 3, or 4).
+    Parameters
+    ----------
+    dx : ndarray of float, shape (nvec_i,)
+        Neighbor x-offsets relative to central node.
+    dy : ndarray of float, shape (nvec_i,)
+        Neighbor y-offsets relative to central node.
+    L : ndarray of float
+        Operator coefficients ``[D, E, A, B, C(, F)]`` or 14/15-term 4th-order vector.
+    degree : {1, 2, 3, 4}, default=2
+        Taylor polynomial degree.
 
-    Output:
-        YY              nvec_i          ndarray         Computed neighbor stencil coefficients.
-        ok                              bool            True if SVD succeeded with finite coefficients.
+    Returns
+    -------
+    YY : ndarray of float, shape (nvec_i,)
+        Computed neighbor stencil coefficients.
+    ok : bool
+        ``True`` if SVD succeeded with finite coefficients.
     """
     nvec_i = dx.shape[0]
     YY_out = np.zeros(nvec_i, dtype=np.float64)
-    n_terms = 5 if degree == 2 else (9 if degree == 3 else 14)
-    min_nb = 1 if degree == 2 else (n_terms + 1)
+    n_terms = 2 if degree == 1 else (5 if degree == 2 else (9 if degree == 3 else 14))
+    min_nb = 2 if degree == 1 else (1 if degree == 2 else (n_terms + 1))
     if nvec_i < min_nb:
         return YY_out, False
 
@@ -123,39 +135,41 @@ def _solve_taylor_stencil_jit(
     for j in range(nvec_i):
         xh = dx[j] * inv_R
         yh = dy[j] * inv_R
-        xh2 = xh * xh
-        yh2 = yh * yh
         Mh[0, j] = xh
         Mh[1, j] = yh
-        Mh[2, j] = xh2
-        Mh[3, j] = xh * yh
-        Mh[4, j] = yh2
-        if degree >= 3:
-            xh3 = xh2 * xh
-            yh3 = yh2 * yh
-            Mh[5, j] = xh3
-            Mh[6, j] = xh2 * yh
-            Mh[7, j] = xh * yh2
-            Mh[8, j] = yh3
-            if degree == 4:
-                Mh[9, j] = xh3 * xh
-                Mh[10, j] = xh3 * yh
-                Mh[11, j] = xh2 * yh2
-                Mh[12, j] = xh * yh3
-                Mh[13, j] = yh3 * yh
+        if degree >= 2:
+            xh2 = xh * xh
+            yh2 = yh * yh
+            Mh[2, j] = xh2
+            Mh[3, j] = xh * yh
+            Mh[4, j] = yh2
+            if degree >= 3:
+                xh3 = xh2 * xh
+                yh3 = yh2 * yh
+                Mh[5, j] = xh3
+                Mh[6, j] = xh2 * yh
+                Mh[7, j] = xh * yh2
+                Mh[8, j] = yh3
+                if degree == 4:
+                    Mh[9, j] = xh3 * xh
+                    Mh[10, j] = xh3 * yh
+                    Mh[11, j] = xh2 * yh2
+                    Mh[12, j] = xh * yh3
+                    Mh[13, j] = yh3 * yh
 
     # 3. Scale target operator L by matching inverse powers of r_max
     Lh = np.zeros(n_terms, dtype=np.float64)
     Lh[0] = L[0] * inv_R
     Lh[1] = L[1] * inv_R
-    Lh[2] = L[2] * inv_R2
-    Lh[3] = L[3] * inv_R2
-    Lh[4] = L[4] * inv_R2
-    if degree == 4 and L.shape[0] >= 14:
-        for k in range(5, 9):
-            Lh[k] = L[k] * inv_R3
-        for k in range(9, 14):
-            Lh[k] = L[k] * inv_R4
+    if degree >= 2:
+        Lh[2] = L[2] * inv_R2
+        Lh[3] = L[3] * inv_R2
+        Lh[4] = L[4] * inv_R2
+        if degree == 4 and L.shape[0] >= 14:
+            for k in range(5, 9):
+                Lh[k] = L[k] * inv_R3
+            for k in range(9, 14):
+                Lh[k] = L[k] * inv_R4
 
     # 4. Thin SVD Moore-Penrose pseudoinverse Mh^+ Lh
     U, S, Vt = np.linalg.svd(Mh, full_matrices=False)
@@ -245,52 +259,78 @@ def _solve_neumann_stencil_jit(
     has_neumann: bool,
     nx_i: float,
     ny_i: float,
+    spatial_order: int = 2,
+    max_lebesgue: float = NEUMANN_LEBESGUE_MAX,
 ) -> Tuple[float, np.ndarray]:
+    """Compute directional normal-derivative stencil coefficients for a Neumann node.
+
+    Reuses the parameter-free, row-scaled Moore-Penrose SVD Taylor solver
+    (``L = [nx, ny, 0, 0, 0, 0]``) over strictly inward non-Neumann neighbors
+    with a Lebesgue stability cascade (degree 4 -> 3 -> 2 -> 1) and a
+    cycle-free closest-inward-ray two-point fallback.
     """
-    _solve_neumann_stencil_jit
-    Compute directional normal-derivative stencil coefficients for a Neumann boundary node using
-    2x2 inward-interior least squares with a cycle-free closest-inward-ray fallback.
-    """
-    # 1. Count strictly inward interior neighbors (p_j - p_i) . n_i < 0
     nvec_i = dx.shape[0]
     w_out = np.zeros(nvec_i, dtype=np.float64)
-    inward_count = 0
+
+    # 1. Collect strictly inward non-Neumann neighbors (dx * nx + dy * ny < 0)
+    # so points across narrow bays or other Neumann boundary nodes never enter
+    # the one-sided directional star.
+    k_valid = 0
     for j in range(nvec_i):
-        if p_flags[neigh_indices[j]] == 0.0 and (dx[j] * nx_i + dy[j] * ny_i) < -1e-5:
-            inward_count += 1
+        v1 = neigh_indices[j]
+        if (not (has_neumann and bc_types[v1] == 2)) and (dx[j] * nx_i + dy[j] * ny_i) < -1e-6:
+            k_valid += 1
 
-    # 2. Try 2x2 unit-direction normal equations for du/dn = nx u_x + ny u_y.
-    # Accept only when well-conditioned and free of large positive off-diagonal overshoot.
-    if inward_count >= 2:
-        s00, s01, s11 = 0.0, 0.0, 0.0
+    if k_valid >= 2:
+        sub_dx = np.empty(k_valid, dtype=np.float64)
+        sub_dy = np.empty(k_valid, dtype=np.float64)
+        sub_map = np.empty(k_valid, dtype=np.int64)
+        idx = 0
         for j in range(nvec_i):
-            if p_flags[neigh_indices[j]] == 0.0 and (dx[j] * nx_i + dy[j] * ny_i) < -1e-5:
-                inv_r2 = 1.0 / (dx[j] * dx[j] + dy[j] * dy[j] + 1e-14)
-                s00 += inv_r2 * dx[j] * dx[j]
-                s01 += inv_r2 * dx[j] * dy[j]
-                s11 += inv_r2 * dy[j] * dy[j]
+            v1 = neigh_indices[j]
+            if (not (has_neumann and bc_types[v1] == 2)) and (dx[j] * nx_i + dy[j] * ny_i) < -1e-6:
+                sub_dx[idx] = dx[j]
+                sub_dy[idx] = dy[j]
+                sub_map[idx] = j
+                idx += 1
 
-        det = s00 * s11 - s01 * s01
-        cond = (s00 + s11) / (2.0 * np.sqrt(max(det, 1e-14)))
-        if det > 1e-8 and cond < 30.0:
-            c0, c1, sum_w = (s11 * nx_i - s01 * ny_i) / det, (-s01 * nx_i + s00 * ny_i) / det, 0.0
-            for j in range(nvec_i):
-                if p_flags[neigh_indices[j]] == 0.0 and (dx[j] * nx_i + dy[j] * ny_i) < -1e-5:
-                    inv_r2 = 1.0 / (dx[j] * dx[j] + dy[j] * dy[j] + 1e-14)
-                    w_j = inv_r2 * (c0 * dx[j] + c1 * dy[j])
-                    w_out[j] = w_j
-                    sum_w += w_j
-            diag_val = -sum_w
-            if diag_val > 0.0:
-                all_valid = True
-                for j in range(nvec_i):
-                    if w_out[j] > 0.05 * diag_val:
-                        all_valid = False
-                        break
-                if all_valid:
-                    return diag_val, w_out
+        L_neu = np.array([nx_i, ny_i, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
 
-    # 3. Fallback: exact two-point directional difference (u_i - u_j) / (d * cos(theta))
+        # 2. High-order Taylor SVD cascade (degree 4 -> 3 -> 2 for O4, degree 2 for O2).
+        # Conservative symmetric wave runs pass max_lebesgue = 1.2 so boundary
+        # coupling remains near-monotone without Schur-complement amplification.
+        if spatial_order == 4 and k_valid >= 15:
+            YY4, ok4 = _solve_taylor_stencil_jit(sub_dx, sub_dy, L_neu, 4)
+            if ok4 and _passes_lebesgue_jit(YY4, 1.0, max_lebesgue):
+                for m_i in range(k_valid):
+                    w_out[sub_map[m_i]] = YY4[m_i]
+                return float(-np.sum(w_out)), w_out
+
+        if spatial_order == 4 and k_valid >= 10:
+            YY3, ok3 = _solve_taylor_stencil_jit(sub_dx, sub_dy, L_neu, 3)
+            if ok3 and _passes_lebesgue_jit(YY3, 1.0, max_lebesgue):
+                for m_i in range(k_valid):
+                    w_out[sub_map[m_i]] = YY3[m_i]
+                return float(-np.sum(w_out)), w_out
+
+        if k_valid >= 6:
+            YY2, ok2 = _solve_taylor_stencil_jit(sub_dx, sub_dy, L_neu, 2)
+            if ok2 and _passes_lebesgue_jit(YY2, 1.0, max_lebesgue):
+                for m_i in range(k_valid):
+                    w_out[sub_map[m_i]] = YY2[m_i]
+                return float(-np.sum(w_out)), w_out
+
+        # 3. Local linear 2-term Taylor SVD fallback using only the closest <= 3
+        # inward neighbors (strictly first interior layer) so minimum-norm SVD
+        # preserves 1/h local resolution with monotone Lebesgue ratio <= 1.15.
+        k_lin = 3 if k_valid > 3 else k_valid
+        YY1, ok1 = _solve_taylor_stencil_jit(sub_dx[:k_lin], sub_dy[:k_lin], L_neu, 1)
+        if ok1 and _passes_lebesgue_jit(YY1, 1.0, 1.15):
+            for m_i in range(k_lin):
+                w_out[sub_map[m_i]] = YY1[m_i]
+            return float(-np.sum(w_out)), w_out
+
+    # 4. Fallback: exact two-point directional difference (u_i - u_j) / (d * cos(theta))
     # along the closest strongly inward ray, heavily penalizing other Neumann boundary
     # nodes so boundary rows never form singular cycles.
     w_out[:] = 0.0
@@ -324,24 +364,36 @@ def _compute_cloud_stencil_jit(
     has_neumann: bool,
     spatial_order: int = 2,
     diag_sign_guard: int = 0,
+    neumann_lebesgue_max: float = NEUMANN_LEBESGUE_MAX,
+    allow_deg3_o2: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    _compute_cloud_stencil_jit
-    Compute the compact stencil representation (diag, w) for all nodes in parallel.
+    """Compute the compact stencil representation (diag, w) for all nodes in parallel.
 
-    Input:
-        p               m x 3       ndarray             Point cloud [x, y, flag].
-        vec             m x nvec    ndarray[int]        Neighbor indices per node (padded with -1).
-        L               5,6,14,15   ndarray             Operator coefficients [D, E, A, B, C(, F)] or 14/15-term.
-        bc_types        m           ndarray[int32]      Node classification (0=inner, 1=Dirichlet, 2=Neumann).
-        normals         m x 2       ndarray             Unit outward normal vectors.
-        has_neumann                 bool                True if any Neumann boundary nodes exist.
-        spatial_order               int                 Spatial Taylor reconstruction order (2 or 4).
-        diag_sign_guard             int                 Optional O4 diagonal sign guard (0=auto, -1/<0, +1/>0).
+    Parameters
+    ----------
+    p : m x 3 ndarray
+        Point cloud [x, y, flag].
+    vec : m x nvec ndarray[int]
+        Neighbor indices per node (padded with -1).
+    L : 5,6,14,15 ndarray
+        Operator coefficients [D, E, A, B, C(, F)] or 14/15-term.
+    bc_types : m ndarray[int32]
+        Node classification (0=inner, 1=Dirichlet, 2=Neumann).
+    normals : m x 2 ndarray
+        Unit outward normal vectors.
+    has_neumann : bool
+        True if any Neumann boundary nodes exist.
+    spatial_order : int
+        Spatial Taylor reconstruction order (2 or 4).
+    diag_sign_guard : int
+        Optional O4 diagonal sign guard (0=auto, -1/<0, +1/>0).
 
-    Output:
-        diag            m           ndarray             Central coefficients.
-        w               m x nvec    ndarray             Neighbor coefficients ordered to match vec indices.
+    Returns
+    -------
+    diag : m ndarray
+        Central coefficients.
+    w : m x nvec ndarray
+        Neighbor coefficients ordered to match vec indices.
     """
     m = p.shape[0]
     nvec = vec.shape[1]
@@ -349,6 +401,21 @@ def _compute_cloud_stencil_jit(
     w = np.zeros((m, nvec), dtype=np.float64)
     p_flags = p[:, 2]
     F_react = L[14] if L.shape[0] >= 15 else (L[5] if L.shape[0] == 6 else 0.0)
+
+    # Determine whether degree-3 stencils on spatial_order=2 require a Lebesgue
+    # diagonal-sign check (matches _solve_high_order_stencil_jit).
+    if diag_sign_guard != 0:
+        check_leb_o2 = True
+        req_sign_o2 = 1.0 if diag_sign_guard > 0 else -1.0
+    else:
+        check_leb_o2 = (
+            (L.shape[0] <= 6)
+            and (L[2] >= 0.0)
+            and (L[4] >= 0.0)
+            and (L[3] == 0.0)
+            and ((L[2] + L[4]) > 0.0)
+        )
+        req_sign_o2 = -1.0
 
     # Evaluate every node stencil independently in parallel across CPU threads.
     for i in nb.prange(m):  # type: ignore
@@ -387,6 +454,8 @@ def _compute_cloud_stencil_jit(
                     has_neumann,
                     normals[i, 0],
                     normals[i, 1],
+                    spatial_order,
+                    neumann_lebesgue_max,
                 )
                 valid_YY = True
             else:
@@ -407,6 +476,20 @@ def _compute_cloud_stencil_jit(
                     )
                     if ok_o4:
                         YY, valid_YY = YY_o4, True
+                elif allow_deg3_o2 and nvec_i >= 10:
+                    # Use degree-3 (9-monomial) Taylor SVD on spatial_order=2 to
+                    # cancel O(h^3) * O(h^-2) = O(h^1) cubic error on irregular clouds.
+                    leb_cap = ORDER2_DEG3_LEBESGUE_MAX
+                    if has_neumann:
+                        for j in range(nvec_i):
+                            if bc_types[neigh_indices[j]] == 2:
+                                leb_cap = ORDER4_NEUMANN_LEBESGUE_MAX
+                                break
+                    YY_o3, ok_o3 = _solve_taylor_stencil_jit(dx, dy, L, 3)
+                    if ok_o3 and (
+                        (not check_leb_o2) or _passes_lebesgue_jit(YY_o3, req_sign_o2, leb_cap)
+                    ):
+                        YY, valid_YY = YY_o3, True
 
                 # Fall back to exact 2nd-order row-scaled SVD whenever O(h^2) is
                 # selected or high-order stars exceed the Lebesgue ceiling.

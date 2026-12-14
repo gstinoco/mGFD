@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "mGFD: Meshless Generalized Finite Differences"
 message: "If you use this software in academic work, please cite both the software release and the reference paper below."
 type: software
-version: "0.13.1"
+version: "0.13.2"
 date-released: "2026-12-13"
 doi: "10.5281/zenodo.15658571"
 identifiers:

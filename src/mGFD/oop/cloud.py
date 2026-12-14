@@ -15,7 +15,7 @@ Based on Tinoco-Guerrero et al., Computers & Mathematics with Applications
 195 (2025) 396-418, https://doi.org/10.1016/j.camwa.2025.07.034.
 """
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 import numpy as np
 
@@ -123,6 +123,151 @@ class Cloud:
             Point cloud instance.
         """
         return cls(array)
+
+    @classmethod
+    def unit_square(
+        cls,
+        n: int = 21,
+        x_bounds: Tuple[float, float] = (0.0, 1.0),
+        y_bounds: Tuple[float, float] = (0.0, 1.0),
+        jitter: float = 0.0,
+        seed: Optional[int] = None,
+    ) -> "Cloud":
+        """Create a rectangular point cloud without external contour files.
+
+        Parameters
+        ----------
+        n : int, default=21
+            Number of nodes along each side (must be at least ``3``).
+        x_bounds : tuple of (float, float), default=(0.0, 1.0)
+            Horizontal domain extent ``(x_min, x_max)``.
+        y_bounds : tuple of (float, float), default=(0.0, 1.0)
+            Vertical domain extent ``(y_min, y_max)``.
+        jitter : float, default=0.0
+            Optional relative interior perturbation amplitude in ``[0, 0.35]``
+            measured as a fraction of the grid spacing ``h``.
+        seed : int, optional
+            Random seed for reproducible interior perturbations.
+
+        Returns
+        -------
+        Cloud
+            Rectangular point cloud with ``flag = 1`` on all four edges and
+            ``flag = 0`` in the interior.
+        """
+        if n < 3:
+            raise ValueError(f"Cloud.unit_square requires n >= 3, got {n}.")
+        x0, x1 = float(x_bounds[0]), float(x_bounds[1])
+        y0, y1 = float(y_bounds[0]), float(y_bounds[1])
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("x_bounds and y_bounds must satisfy min < max.")
+
+        xs = np.linspace(x0, x1, n)
+        ys = np.linspace(y0, y1, n)
+        xx, yy = np.meshgrid(xs, ys)
+        pts = np.column_stack([xx.ravel(), yy.ravel(), np.zeros(n * n, dtype=np.float64)])
+
+        # Flag all four perimeter edges as exterior boundary (flag = 1).
+        tol_x = 1e-12 * (x1 - x0)
+        tol_y = 1e-12 * (y1 - y0)
+        is_bd = (
+            (np.abs(pts[:, 0] - x0) <= tol_x)
+            | (np.abs(pts[:, 0] - x1) <= tol_x)
+            | (np.abs(pts[:, 1] - y0) <= tol_y)
+            | (np.abs(pts[:, 1] - y1) <= tol_y)
+        )
+        pts[is_bd, 2] = 1.0
+
+        # Optionally perturb strictly interior nodes while clamping safely inside the box.
+        if jitter > 0.0:
+            hx = (x1 - x0) / float(n - 1)
+            hy = (y1 - y0) / float(n - 1)
+            amp = min(float(jitter), 0.35)
+            rng = np.random.default_rng(seed)
+            inner = ~is_bd
+            n_in = int(np.sum(inner))
+            pts[inner, 0] = np.clip(
+                pts[inner, 0] + rng.uniform(-amp * hx, amp * hx, size=n_in),
+                x0 + 0.25 * hx,
+                x1 - 0.25 * hx,
+            )
+            pts[inner, 1] = np.clip(
+                pts[inner, 1] + rng.uniform(-amp * hy, amp * hy, size=n_in),
+                y0 + 0.25 * hy,
+                y1 - 0.25 * hy,
+            )
+
+        return cls(pts)
+
+    @classmethod
+    def disk(
+        cls,
+        n_radial: int = 12,
+        radius: float = 1.0,
+        center: Tuple[float, float] = (0.0, 0.0),
+        jitter: float = 0.0,
+        seed: Optional[int] = None,
+    ) -> "Cloud":
+        """Create a circular disk point cloud with concentric staggered rings.
+
+        Parameters
+        ----------
+        n_radial : int, default=12
+            Number of radial rings from center to perimeter (must be at least ``2``).
+        radius : float, default=1.0
+            Disk radius (must be strictly positive).
+        center : tuple of (float, float), default=(0.0, 0.0)
+            Disk center ``(cx, cy)``.
+        jitter : float, default=0.0
+            Optional relative interior perturbation amplitude in ``[0, 0.30]``
+            measured as a fraction of the radial spacing ``dr``.
+        seed : int, optional
+            Random seed for reproducible interior perturbations.
+
+        Returns
+        -------
+        Cloud
+            Disk point cloud with ``flag = 1`` on the outer circle and
+            ``flag = 0`` in the interior.
+        """
+        if n_radial < 2:
+            raise ValueError(f"Cloud.disk requires n_radial >= 2, got {n_radial}.")
+        if radius <= 0.0:
+            raise ValueError(f"Cloud.disk requires radius > 0, got {radius}.")
+
+        cx, cy = float(center[0]), float(center[1])
+        dr = float(radius) / float(n_radial)
+
+        # Build center node plus staggered concentric rings to maintain near-uniform spacing.
+        rows = [[cx, cy, 0.0]]
+        for k in range(1, n_radial + 1):
+            rk = k * dr
+            n_ring = max(6 if k < n_radial else 12, int(round(2.0 * np.pi * k)))
+            phase = (np.pi / n_ring) if (k % 2 == 1 and k < n_radial) else 0.0
+            angles = np.linspace(0.0, 2.0 * np.pi, n_ring, endpoint=False) + phase
+            flag_k = 1.0 if k == n_radial else 0.0
+            for th in angles:
+                rows.append([cx + rk * float(np.cos(th)), cy + rk * float(np.sin(th)), flag_k])
+
+        pts = np.asarray(rows, dtype=np.float64)
+
+        # Optionally perturb interior nodes while keeping them strictly inside the boundary.
+        if jitter > 0.0:
+            amp = min(float(jitter), 0.30) * dr
+            rng = np.random.default_rng(seed)
+            inner = pts[:, 2] == 0.0
+            n_in = int(np.sum(inner))
+            dx_j = rng.uniform(-amp, amp, size=n_in)
+            dy_j = rng.uniform(-amp, amp, size=n_in)
+            cand_x = pts[inner, 0] + dx_j
+            cand_y = pts[inner, 1] + dy_j
+            r_cand = np.hypot(cand_x - cx, cand_y - cy)
+            r_max_in = float(radius) - 0.35 * dr
+            scale = np.where(r_cand > r_max_in, r_max_in / np.maximum(r_cand, 1e-15), 1.0)
+            pts[inner, 0] = cx + (cand_x - cx) * scale
+            pts[inner, 1] = cy + (cand_y - cy) * scale
+
+        return cls(pts)
 
     @classmethod
     def generate_natural(

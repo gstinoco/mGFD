@@ -51,20 +51,27 @@ def classify_nodes(
     cloud_size: Optional[float] = None,
     inside_regions: bool = False,
 ) -> List[str]:
-    """
-    classify_nodes
-    Classify generated nodes as 'boundary' or 'interior' via vectorized Shapely distances
+    """Classify generated nodes as 'boundary' or 'interior' via vectorized Shapely distances
+
     to the domain bounding box and input region contours.
 
-    Input:
-        points                      m x 2 ndarray       Node coordinates.
-        regions_list                List[int]           Region ID per node.
-        original_regions_contours   Optional[List]      Original boundary contours per region.
-        cloud_size                  Optional[float]     Target cloud spacing.
-        inside_regions              bool                Scope contour matching per region ID.
+    Parameters
+    ----------
+    points : m x 2 ndarray
+        Node coordinates.
+    regions_list : List[int]
+        Region ID per node.
+    original_regions_contours : Optional[List]
+        Original boundary contours per region.
+    cloud_size : Optional[float]
+        Target cloud spacing.
+    inside_regions : bool
+        Scope contour matching per region ID.
 
-    Output:
-        classifications             List[str]           'boundary' or 'interior' per node.
+    Returns
+    -------
+    classifications : List[str]
+        'boundary' or 'interior' per node.
     """
     # 1. Estimate proximity tolerance and convert input contours into Shapely boundaries
     points_array = np.array(points, dtype=float)

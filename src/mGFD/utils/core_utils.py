@@ -67,18 +67,23 @@ def poly_area(x: Union[np.ndarray, Any], y: Union[np.ndarray, Any]) -> float:
 def _extract_boundary_loops(
     xy_bnd: np.ndarray, min_loop: int = 10
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    _extract_boundary_loops
-    Partition unordered boundary coordinates into closed 2-regular loops (outer perimeter and interior
+    """Partition unordered boundary coordinates into closed 2-regular loops (outer perimeter and interior
+
     islands) using shortest-edge Delaunay chaining, and identify which loops are nested interior islands.
 
-    Input:
-        xy_bnd      (nb, 2)         ndarray         2D coordinates of boundary nodes.
-        min_loop                    int             Minimum vertices before closing a loop in Pass 1.
+    Parameters
+    ----------
+    xy_bnd : (nb, 2) ndarray
+        2D coordinates of boundary nodes.
+    min_loop : int
+        Minimum vertices before closing a loop in Pass 1.
 
-    Output:
-        labels      (nb,)           ndarray         Component index per boundary node.
-        is_island   (n_comp,)       ndarray         Boolean mask flagging interior island components.
+    Returns
+    -------
+    labels : (nb,) ndarray
+        Component index per boundary node.
+    is_island : (n_comp,) ndarray
+        Boolean mask flagging interior island components.
     """
     n = len(xy_bnd)
     if n < 3:

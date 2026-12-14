@@ -53,6 +53,46 @@ from mGFD.solvers._backends._common import (
 
 logger = logging.getLogger(__name__)
 
+# Supported implicit time-integration schemes for first-order transient PDEs.
+SUPPORTED_TIME_SCHEMES: Tuple[str, ...] = ("auto", "theta", "bdf2", "bdf3", "bdf4")
+
+# Backward Differentiation Formula coefficients: u^k - beta*dt*(K u^k + F^k) = sum_j c_j u^{k-j}.
+_BDF_COEFFS: Dict[int, Tuple[float, Tuple[float, ...]]] = {
+    2: (2.0 / 3.0, (4.0 / 3.0, -1.0 / 3.0)),
+    3: (6.0 / 11.0, (18.0 / 11.0, -9.0 / 11.0, 2.0 / 11.0)),
+    4: (12.0 / 25.0, (48.0 / 25.0, -36.0 / 25.0, 16.0 / 25.0, -3.0 / 25.0)),
+}
+
+
+def _lagrange_basis(t_nodes: np.ndarray, t_eval: np.ndarray) -> np.ndarray:
+    """Build Lagrange polynomial interpolation matrix from ``t_nodes`` onto ``t_eval``."""
+    n = len(t_nodes)
+    W = np.ones((len(t_eval), n), dtype=np.float64)
+    for j in range(n):
+        for r in range(n):
+            if r != j:
+                W[:, j] *= (t_eval - t_nodes[r]) / (t_nodes[j] - t_nodes[r])
+    return W
+
+
+def _resolve_time_scheme(time_scheme: str, spatial_order: int, lam: float, t: int) -> str:
+    """Validate and resolve the active implicit scheme ('theta', 'bdf2', 'bdf3', or 'bdf4')."""
+    scheme = time_scheme.strip().lower()
+    if scheme not in SUPPORTED_TIME_SCHEMES:
+        raise ValueError(
+            f"Unsupported time_scheme='{time_scheme}'. Supported: {SUPPORTED_TIME_SCHEMES}."
+        )
+    if scheme == "auto":
+        # Match 4th-order spatial accuracy with 4th-order BDF4 at default lam=0.5.
+        if spatial_order == 4 and abs(lam - 0.5) < 1e-12 and t >= 5:
+            return "bdf4"
+        return "theta"
+    if scheme.startswith("bdf"):
+        order_t = int(scheme[3:])
+        if t < order_t + 1:
+            return "theta"
+    return scheme
+
 
 def solve_time_derivative1(
     p: np.ndarray,
@@ -74,10 +114,12 @@ def solve_time_derivative1(
     neumann_val: Optional[Any] = None,
     spatial_order: int = 2,
     stats: Optional[Dict[str, Any]] = None,
+    time_scheme: str = "auto",
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
-    """
-    solve_time_derivative1
-    Integrate u_t = L u + F over t_span on CPU or CUDA via explicit Euler or implicit theta-method.
+    """Integrate ``u_t = L u + F`` over ``t_span`` on CPU or CUDA.
+
+    Supports explicit Euler, the implicit theta-method (Crank-Nicolson / Backward
+    Euler), and high-order implicit Backward Differentiation Formulas (BDF2/3/4).
     """
     is_cuda = cfg.device == "cuda"
     cp = cp_csr_matrix = None
@@ -96,9 +138,7 @@ def solve_time_derivative1(
     u_ap = np.zeros((m, t), dtype=np.float64)
     _, _, has_neumann, is_diri, is_neu, is_inner = classify_nodes(p, bc_types)
 
-    inne_idx = np.where(is_inner)[0]
     diri_idx = np.where(is_diri)[0]
-    neu_idx = np.where(is_neu)[0]
 
     u_ap[:, 0] = evaluate_nodal_field(ic, p, float(T[0]), coef, name="ic")
     if len(diri_idx) > 0 and bc is not None and t > 1:
@@ -120,74 +160,170 @@ def solve_time_derivative1(
         )
     F_mat = evaluate_space_time_field(source, p, T, coef) if source is not None else None
 
-    # 2. Assemble spatial operator K_spatial and scale by dt
+    # 2. Assemble spatial operator K_spatial (with ghost-node Neumann elimination) and scale by dt
+    op_flat = operator.flatten()
+    use_ghost = has_neumann and (normals is not None) and Gammas.supports_ghost_neumann(op_flat)
     K_spatial, vec = Gammas.assemble_operator_matrix(
         p,
-        operator.flatten(),
+        op_flat,
         nvec,
         vec=vec,
         upwind=upwind,
         vel_sign=-1.0,
-        bc_types=bc_types,
-        normals=normals,
+        bc_types=None if use_ghost else bc_types,
+        normals=None if use_ghost else normals,
         spatial_order=spatial_order,
     )
+    c_neu = np.zeros(m, dtype=np.float64)
+    is_ghost_pde = np.zeros(m, dtype=bool)
+    if use_ghost:
+        K_spatial, c_neu, is_ghost_pde = Gammas.apply_ghost_neumann(
+            K_spatial,
+            p,
+            vec,
+            op_flat,
+            bc_types,
+            normals,
+            spatial_order=spatial_order,
+            upwind=upwind,
+        )
     K_sp_csr = K_spatial.tocsr()
     K = dt * K_spatial
+
+    # Ghost-eliminated Neumann nodes evolve directly under u_t = K_spatial u + F + c_neu * g_N;
+    # only the rare algebraic fallback nodes remain coupled via K_spatial u = g_N.
+    is_pde = is_inner | is_ghost_pde
+    is_fb = is_neu & (~is_ghost_pde)
+    pde_idx = np.where(is_pde)[0]
+    fb_idx = np.where(is_fb)[0]
+
+    F_eff_mat: Optional[np.ndarray]
+    if np.any(is_ghost_pde):
+        F_eff_mat = F_mat.copy() if F_mat is not None else np.zeros((m, t), dtype=np.float64)
+        F_eff_mat[is_ghost_pde, :] += c_neu[is_ghost_pde, None] * g_N_mat[is_ghost_pde, :]
+    else:
+        F_eff_mat = F_mat
 
     # 3. Map active arrays and operators onto CPU (NumPy) or CUDA (CuPy VRAM)
     to_arr = cp.asarray if (is_cuda and cp is not None) else np.asarray
     to_csr = cp_csr_matrix if (is_cuda and cp_csr_matrix is not None) else (lambda M: M.tocsr())
     u_dev = to_arr(u_ap)
-    F_dev = to_arr(F_mat) if F_mat is not None else None
+    F_dev = to_arr(F_eff_mat) if F_eff_mat is not None else None
     g_N_dev = to_arr(g_N_mat) if has_neumann else None
-    inne_dev = to_arr(inne_idx)
+    pde_dev = to_arr(pde_idx)
     diri_dev = to_arr(diri_idx)
-    neu_dev = to_arr(neu_idx)
+    fb_dev = to_arr(fb_idx)
 
     all_converged = True
     total_iters = 0
 
     # 4. Time integration loop (shared across CPU and CUDA)
     if not implicit:
-        # Explicit Euler: u^{k} = (I + dt K) u^{k-1} + dt F^{k-1}
+        # Explicit Euler: u^{k} = (I + dt K) u^{k-1} + dt F_eff^{k-1}
         K2_dev = to_csr(eye(m) + K)
         for k in range(1, t):
             un = K2_dev.dot(u_dev[:, k - 1])
             if F_dev is not None:
-                un[inne_dev] = un[inne_dev] + dt * F_dev[inne_dev, k - 1]
-            u_dev[inne_dev, k] = un[inne_dev]
-            if len(neu_idx) > 0:
+                un[pde_dev] = un[pde_dev] + dt * F_dev[pde_dev, k - 1]
+            u_dev[pde_dev, k] = un[pde_dev]
+            if len(fb_idx) > 0:
                 u_curr = cp.asnumpy(u_dev[:, k]) if (is_cuda and cp is not None) else u_dev[:, k]
-                enforce_explicit_neumann(u_curr, K_sp_csr, neu_idx, g_N_mat[:, k])
+                enforce_explicit_neumann(u_curr, K_sp_csr, fb_idx, g_N_mat[:, k])
                 if is_cuda and cp is not None:
                     u_dev[:, k] = cp.asarray(u_curr)
     else:
-        # Implicit theta-method: (I - theta dt K) u^{k} = (I + (1 - theta) dt K) u^{k-1} + dt F
-        # with exact identity rows on Dirichlet boundaries and flux rows on Neumann boundaries.
-        Id_inner = diags(is_inner.astype(float))
+        active_scheme = _resolve_time_scheme(time_scheme, spatial_order, lam, t)
+        Id_pde = diags(is_pde.astype(float))
         Id_diri = diags(is_diri.astype(float))
-        Id_neu = diags(is_neu.astype(float))
-        A = (Id_inner @ (eye(m) - lam * K) + Id_diri + Id_neu @ K_spatial).tocsr()
-        B_dev = to_csr(Id_inner @ (eye(m) + (1.0 - lam) * K))
-        step_solve = make_step_solver(A, cfg)
-        x_prev = u_dev[:, 0].copy()
+        Id_fb = diags(is_fb.astype(float))
 
-        for k in range(1, t):
-            RHS = B_dev.dot(x_prev)
-            if F_dev is not None:
-                RHS[inne_dev] = RHS[inne_dev] + dt * (
-                    lam * F_dev[inne_dev, k] + (1.0 - lam) * F_dev[inne_dev, k - 1]
+        if active_scheme == "theta":
+            # Implicit theta-method: (I - theta dt K) u^{k} = (I + (1 - theta) dt K) u^{k-1} + dt F_eff
+            # with identity rows on Dirichlet boundaries and algebraic flux rows on any fallback nodes.
+            A = (Id_pde @ (eye(m) - lam * K) + Id_diri + Id_fb @ K_spatial).tocsr()
+            B_dev = to_csr(Id_pde @ (eye(m) + (1.0 - lam) * K))
+            step_solve = make_step_solver(A, cfg)
+            x_prev = u_dev[:, 0].copy()
+
+            for k in range(1, t):
+                RHS = B_dev.dot(x_prev)
+                if F_dev is not None:
+                    RHS[pde_dev] = RHS[pde_dev] + dt * (
+                        lam * F_dev[pde_dev, k] + (1.0 - lam) * F_dev[pde_dev, k - 1]
+                    )
+                if len(diri_idx) > 0:
+                    RHS[diri_dev] = u_dev[diri_dev, k]
+                if g_N_dev is not None and len(fb_idx) > 0:
+                    RHS[fb_dev] = g_N_dev[fb_dev, k]
+
+                x_prev, step_ok, n_it = step_solve(RHS, x_prev)
+                u_dev[:, k] = x_prev
+                all_converged = all_converged and step_ok
+                total_iters += n_it
+        else:
+            # High-order implicit BDF(p) (p in {2, 3, 4}): bootstrap steps 1..(p-1)
+            # via substepped Crank-Nicolson using Lagrange-interpolated boundary/source
+            # data, then advance all remaining steps with one fixed BDF matrix A_bdf.
+            order_t = int(active_scheme[3:])
+            n_boot = order_t - 1
+            n_sub = 8 if order_t == 4 else 4
+            h_sub = dt / float(n_sub)
+            K_sub = h_sub * K_spatial
+            A_sub = (Id_pde @ (eye(m) - 0.5 * K_sub) + Id_diri + Id_fb @ K_spatial).tocsr()
+            B_sub_dev = to_csr(Id_pde @ (eye(m) + 0.5 * K_sub))
+            sub_solve = make_step_solver(A_sub, cfg)
+
+            n_lag = min(order_t + 1, t)
+            t_lag = T[:n_lag]
+            x_prev = u_dev[:, 0].copy()
+            for k in range(1, n_boot + 1):
+                t_sub = np.linspace(T[k - 1], T[k], n_sub + 1)
+                W_sub_dev = to_arr(_lagrange_basis(t_lag, t_sub))
+                gD_sub = u_dev[:, :n_lag] @ W_sub_dev.T if len(diri_idx) > 0 else None
+                gN_sub = (
+                    g_N_dev[:, :n_lag] @ W_sub_dev.T
+                    if (g_N_dev is not None and len(fb_idx) > 0)
+                    else None
                 )
-            if len(diri_idx) > 0:
-                RHS[diri_dev] = u_dev[diri_dev, k]
-            if g_N_dev is not None and len(neu_idx) > 0:
-                RHS[neu_dev] = g_N_dev[neu_dev, k]
+                F_sub = F_dev[:, :n_lag] @ W_sub_dev.T if F_dev is not None else None
+                for s_i in range(1, n_sub + 1):
+                    RHS = B_sub_dev.dot(x_prev)
+                    if F_sub is not None:
+                        RHS[pde_dev] = RHS[pde_dev] + 0.5 * h_sub * (
+                            F_sub[pde_dev, s_i] + F_sub[pde_dev, s_i - 1]
+                        )
+                    if gD_sub is not None and len(diri_idx) > 0:
+                        RHS[diri_dev] = gD_sub[diri_dev, s_i]
+                    if gN_sub is not None and len(fb_idx) > 0:
+                        RHS[fb_dev] = gN_sub[fb_dev, s_i]
+                    x_prev, step_ok, n_it = sub_solve(RHS, x_prev)
+                    all_converged = all_converged and step_ok
+                    total_iters += n_it
+                u_dev[:, k] = x_prev
 
-            x_prev, step_ok, n_it = step_solve(RHS, x_prev)
-            u_dev[:, k] = x_prev
-            all_converged = all_converged and step_ok
-            total_iters += n_it
+            # Main single-matrix BDF(p) loop (1 linear solve per step)
+            beta, hist_coeffs = _BDF_COEFFS[order_t]
+            A_bdf = (Id_pde @ (eye(m) - beta * K) + Id_diri + Id_fb @ K_spatial).tocsr()
+            bdf_solve = make_step_solver(A_bdf, cfg)
+            xp_zeros = cp.zeros if (is_cuda and cp is not None) else np.zeros
+
+            for k in range(order_t, t):
+                RHS = xp_zeros(m, dtype=np.float64)
+                hist_acc = xp_zeros(len(pde_idx), dtype=np.float64)
+                for lag_i, c_lag in enumerate(hist_coeffs, start=1):
+                    hist_acc = hist_acc + c_lag * u_dev[pde_dev, k - lag_i]
+                if F_dev is not None:
+                    hist_acc = hist_acc + (beta * dt) * F_dev[pde_dev, k]
+                RHS[pde_dev] = hist_acc
+                if len(diri_idx) > 0:
+                    RHS[diri_dev] = u_dev[diri_dev, k]
+                if g_N_dev is not None and len(fb_idx) > 0:
+                    RHS[fb_dev] = g_N_dev[fb_dev, k]
+
+                x_prev, step_ok, n_it = bdf_solve(RHS, x_prev)
+                u_dev[:, k] = x_prev
+                all_converged = all_converged and step_ok
+                total_iters += n_it
 
     if stats is not None:
         stats["iterations"] = int(total_iters)

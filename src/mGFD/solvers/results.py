@@ -52,6 +52,8 @@ class SolverResult:
         Preconditioner used (``'none'``, ``'jacobi'``, ``'ilu'``, ``'amg'``).
     iterations : int, optional
         Total Krylov/AMG iterations across all solves.
+    t_span : tuple of (float, float), optional
+        Physical time interval ``(t_start, t_end)`` for transient solves.
     """
 
     solution: np.ndarray
@@ -66,11 +68,90 @@ class SolverResult:
     linear_solver: Optional[str] = None
     preconditioner: Optional[str] = None
     iterations: Optional[int] = None
+    t_span: Optional[Tuple[float, float]] = None
 
     def __iter__(self) -> Iterator[np.ndarray]:
         """Yield ``(solution, neighbors)`` for tuple unpacking."""
         yield self.solution
         yield self.neighbors
+
+    def error(
+        self,
+        u_exact: Any,
+        p: Optional[np.ndarray] = None,
+        t_span: Optional[Tuple[float, float]] = None,
+        final_only: bool = True,
+    ) -> Dict[str, float]:
+        """Compute standard error metrics against an exact analytical solution.
+
+        Parameters
+        ----------
+        u_exact : callable or array_like
+            Exact solution specified as a nodal array matching ``solution``,
+            a stationary callable ``u_exact(x, y)``, or a transient callable
+            ``u_exact(x, y, t)``.
+        p : ndarray, optional
+            Point cloud coordinates override if not already attached to this result.
+        t_span : tuple of (float, float), optional
+            Time interval override for transient callables. Defaults to
+            ``self.t_span`` (or ``(0.0, dt * (t_steps - 1))`` if recorded).
+        final_only : bool, default=True
+            For transient 2D solutions ``(m, t)``, evaluate errors on the final
+            time slice ``solution[:, -1]`` when ``True``, or across the entire
+            space-time history when ``False``.
+
+        Returns
+        -------
+        dict of str to float
+            Dictionary containing ``'rmse'``, ``'max_abs'``, and ``'rel_l2'``.
+        """
+        sol = np.squeeze(np.asarray(self.solution, dtype=np.float64))
+        pts = p if p is not None else self.p
+        num: np.ndarray
+        ref: np.ndarray
+
+        if callable(u_exact):
+            if pts is None:
+                raise ValueError(
+                    "Point cloud array 'p' must be provided or attached to SolverResult to evaluate a callable u_exact."
+                )
+            x = pts[:, 0]
+            y = pts[:, 1]
+            if sol.ndim == 1:
+                num = sol
+                ref = np.asarray(u_exact(x, y), dtype=np.float64).ravel()
+            else:
+                span = t_span if t_span is not None else self.t_span
+                if span is None:
+                    t_end = float(self.dt) * float(sol.shape[1] - 1) if self.dt is not None else 1.0
+                    span = (0.0, t_end)
+                T = np.linspace(span[0], span[1], sol.shape[1])
+                if final_only:
+                    num = sol[:, -1]
+                    ref = np.asarray(u_exact(x, y, float(T[-1])), dtype=np.float64).ravel()
+                else:
+                    num = sol
+                    ref = np.column_stack(
+                        [np.asarray(u_exact(x, y, float(tk)), dtype=np.float64).ravel() for tk in T]
+                    )
+        else:
+            ref_arr = np.squeeze(np.asarray(u_exact, dtype=np.float64))
+            if sol.ndim == 2 and ref_arr.ndim == 1:
+                num = sol[:, -1]
+                ref = ref_arr
+            elif sol.ndim == 2 and ref_arr.ndim == 2 and final_only:
+                num = sol[:, -1]
+                ref = ref_arr[:, -1]
+            else:
+                num = sol
+                ref = ref_arr
+
+        diff = num - ref
+        rmse = float(np.sqrt(np.mean(diff**2)))
+        max_abs = float(np.max(np.abs(diff)))
+        ref_norm = float(np.linalg.norm(ref))
+        rel_l2 = float(np.linalg.norm(diff) / ref_norm) if ref_norm > 0.0 else rmse
+        return {"rmse": rmse, "max_abs": max_abs, "rel_l2": rel_l2}
 
     def export_vtk(self, filepath: str, p: Optional[np.ndarray] = None) -> bool:
         """Export the numerical solution to VTK format for ParaView.
@@ -181,7 +262,7 @@ class SolverResult:
         show: bool = True,
         filename: str = "solution_plot",
         title: str = "mGFD Solution",
-        t_span: Tuple[float, float] = (0.0, 1.0),
+        t_span: Optional[Tuple[float, float]] = None,
     ) -> None:
         """Render a 3D surface plot (stationary) or animation (transient).
 
@@ -197,8 +278,9 @@ class SolverResult:
             Output filename stem when ``save=True``.
         title : str, default="mGFD Solution"
             Figure title.
-        t_span : tuple of (float, float), default=(0.0, 1.0)
-            Physical time interval displayed on transient animations.
+        t_span : tuple of (float, float), optional
+            Physical time interval displayed on transient animations. Defaults
+            to ``self.t_span`` or ``(0.0, 1.0)``.
         """
         # Lazy import avoids a circular dependency between solvers and viz modules
         from mGFD.viz.graph import plot_stationary, plot_transient
@@ -214,6 +296,7 @@ class SolverResult:
         if sol.ndim == 1:
             plot_stationary(pts, sol, save=save, show=show, nom=filename, title=title)
         else:
+            span = t_span if t_span is not None else (self.t_span or (0.0, 1.0))
             plot_transient(
                 pts,
                 self.solution,
@@ -221,5 +304,5 @@ class SolverResult:
                 show=show,
                 nom=filename,
                 title=title,
-                t_span=t_span,
+                t_span=span,
             )
