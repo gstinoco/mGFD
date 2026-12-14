@@ -9,7 +9,8 @@
 </picture>
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-black.svg?style=for-the-badge)](https://github.com/gstinoco/mGFD)
-[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-0284C7.svg?style=for-the-badge)](https://gstinoco.github.io/mGFD/)
+[![Docs EN](https://img.shields.io/badge/Docs-English-0284C7.svg?style=for-the-badge)](https://gstinoco.github.io/mGFD/)
+[![Docs ES](https://img.shields.io/badge/Docs-Espa%C3%B1ol-0369A1.svg?style=for-the-badge)](https://gstinoco.github.io/mGFD/es/)
 [![Research Lab](https://img.shields.io/badge/Research-mGFD--research-6D28D9.svg?style=for-the-badge)](https://github.com/gstinoco/mGFD-research)
 [![PyPI](https://img.shields.io/pypi/v/mGFD?style=for-the-badge&logo=pypi&logoColor=white&color=blue)](https://pypi.org/project/mGFD/)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/downloads/)
@@ -17,66 +18,87 @@
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.15658571-007ec6.svg?style=for-the-badge)](https://doi.org/10.5281/zenodo.15658571)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
-A Python library for unstructured 2D point cloud generation and partial differential equation solving on irregular domains with interior islands using Meshless Generalized Finite Differences.
+Solve 2D partial differential equations directly on scattered point clouds without building a mesh. Supports irregular shapes with interior islands, second- and fourth-order accuracy, adaptive node refinement, and CPU/CUDA GPU acceleration.
 
 </div>
 
 ## Table of Contents
-- [Overview and PDE Formulation](#overview-and-pde-formulation)
+- [Why mGFD?](#why-mgfd)
 - [Installation](#installation)
-- [Quickstart: Lake Pátzcuaro](#quickstart-lake-pátzcuaro)
-- [Documentation and Module Map](#documentation-and-module-map)
-- [Benchmarks and Research Laboratory](#benchmarks-and-research-laboratory)
+- [Your First PDE in 12 Lines](#your-first-pde-in-12-lines)
+- [Real Geometry Walkthrough: Lake Pátzcuaro](#real-geometry-walkthrough-lake-pátzcuaro)
+- [Documentation Portal (English & Español)](#documentation-portal-english--español)
+- [Research Companion & Validation](#research-companion--validation)
 - [Repository Structure](#repository-structure)
 - [Institutional Support, Contributing, and Citation](#institutional-support-contributing-and-citation)
 
-## Overview and PDE Formulation
+## Why mGFD?
 
-`mGFD` discretizes stationary elliptic (`order=0`), transient parabolic (`order=1`), and transient hyperbolic (`order=2`) Partial Differential Equations directly on scattered 2D point clouds without polygonal meshing. Spatial stencils use parameter-free, row-scaled Moore-Penrose SVD Taylor reconstruction at second (`spatial_order=2`) and fourth (`spatial_order=4`) order, paired with quadrant-balanced stars, ghost-node Neumann elimination, operator-split upwinding, automatic `BDF4` parabolic stepping, third-order real resolvent wave filtering (with optional conservative interior symmetrization), Dörfler $h$-adaptivity (`Solver.solve_adaptive()`), and CPU/CUDA `NativeAMG` linear solvers.
+Traditional PDE solvers split a 2D region into triangles or quadrilaterals, which gets tedious on irregular coastlines with narrow bays and interior islands. `mGFD` skips polygonal meshing altogether: pass `(x, y, flag)` coordinates, assign `Dirichlet` or `Neumann` rules, pick a `PDE`, and call `Solver(...).solve()`.
 
-### Standard Equations and General Linear Operator
+Four objects cover almost every workflow:
 
-Common equations can be defined directly with the convenience constructors on `PDE`:
+- `Cloud`: stores 2D coordinates and boundary flags (`unit_square()`, `disk()`, `from_file()`, `generate_natural()`).
+- `Domain`: pairs a `Cloud` with `Dirichlet` and `Neumann` conditions (including mixed walls via `where=`).
+- `PDE`: builds standard equations (`poisson()`, `heat()`, `wave()`, `advection_diffusion()`) or any custom linear differential operator.
+- `Solver`: runs second- or fourth-order stencils, adaptive refinement (`solve_adaptive()`), `spsolve`, `NativeAMG`, and CUDA execution.
 
-```python
-from mGFD import PDE
+<details>
+<summary>Mathematical details: general operator vector and numerical methods under the hood</summary>
 
-pde_poisson = PDE.poisson(source=f)                                       # u_xx + u_yy = f
-pde_heat = PDE.heat(nu=0.1, ic=u0, source=f)                              # u_t = nu (u_xx + u_yy) + f
-pde_wave = PDE.wave(c=0.5, ic=u0, g=0.0, alpha=0.0)                       # u_tt = c^2 (u_xx + u_yy)
-pde_adv = PDE.advection_diffusion(vx=1.0, vy=0.5, nu=0.02, ic=u0)         # u_t = nu Lap(u) - v.grad(u)
+`mGFD` builds local Taylor finite-difference stencils directly via a parameter-free, row-scaled Moore-Penrose SVD pseudoinverse at second (`spatial_order=2`, with cubic cancellation on interior stars) and fourth (`spatial_order=4`, 14-monomial stars with a row-level Lebesgue stability cascade) order. Mixed Neumann walls use parameter-free algebraic ghost-node elimination (`apply_ghost_neumann`), fourth-order parabolic runs automatically select `BDF4`, and implicit waves apply a third-order real resolvent velocity filter (`wave_filter=True`, with optional `symmetric=True` at second order).
+
+For custom linear operators beyond the four named constructors, write your PDE as:
+
+```text
+L u = A u_xx + B u_xy + C u_yy + D u_x + E u_y + F u
 ```
 
-For arbitrary linear PDEs (including anisotropic diffusion, mixed derivatives $u_{xy}$, reaction terms, or 14/15-term fourth-order operators such as the Biharmonic operator $\nabla^4 u + \sigma u$), pass the general operator vector to `PDE(operator=..., order=...)`. Following [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034):
+and pass `[D, E, 2*A, B, 2*C, F]` to `PDE(operator=..., order=...)` (the factors of `2` match the `(1/2) dx²` and `(1/2) dy²` terms in Taylor's expansion). At `spatial_order=4`, 14- and 15-term vectors also assemble direct fourth-order operators such as the Biharmonic equation `∇⁴u + σu`. Full derivations live in [Mathematical Model](https://gstinoco.github.io/mGFD/guide/mathematical-model/) and [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034).
 
-$$ L u = A u_{xx} + B u_{xy} + C u_{yy} + D u_x + E u_y + F u $$
-
-Because the second-order Taylor terms carry a factor of $1/2$ ($\frac{1}{2}\Delta x^2 u_{xx}$ and $\frac{1}{2}\Delta y^2 u_{yy}$), the 6-element operator vector is `[D, E, 2*A, B, 2*C, F]`.
+</details>
 
 ## Installation
 
-`mGFD` requires Python `>= 3.10` and installs cleanly from PyPI:
+`mGFD` requires Python `>= 3.10` and runs on Linux, Windows, and macOS:
 
 ```bash
 pip install mGFD
 ```
 
-Optional extras and GPU support:
+Optional packages for GPU execution, tabular/NetCDF I/O, or development:
 
 ```bash
-pip install "mGFD[amg]"        # Optional PyAMG backend on CPU (NativeAMG works without this)
+pip install cupy-cuda12x       # NVIDIA GPU acceleration (device="cuda") for CUDA 12.x
 pip install "mGFD[io]"         # Pandas, Xarray, Parquet, Excel, and NetCDF I/O adapters
-pip install cupy-cuda12x       # NVIDIA GPU execution (device="cuda") for CUDA 12.x
-pip install -e ".[test,docs]"  # Local editable install for development and documentation builds
+pip install "mGFD[amg]"        # Optional PyAMG backend on CPU (NativeAMG works without it)
+pip install -e ".[test,docs]"  # Local editable install for tests and bilingual docs
 ```
 
-## Quickstart: Lake Pátzcuaro
+## Your First PDE in 12 Lines
 
-A complete simulation moves from geographic shoreline contours to solved PDE fields and 3D output in four steps.
+Copy and run this script immediately after `pip install mGFD` (no external files needed). It creates a 961-node square cloud, solves `∇²u = -2π² sin(πx) sin(πy)` at fourth order, and checks the analytical error:
 
-### 1. Extract Contours and Generate the Point Cloud
+```python
+import numpy as np
+from mGFD import Cloud, Dirichlet, Domain, PDE, Solver
 
-Trace outer shorelines and interior island contours with the [mGFD CloudGenerator Web Tool](https://malla.umich.mx/CloudGenerator/) (CSV or GeoJSON), then generate an unstructured Poisson-disk cloud via the `mgfd-cloud` CLI or `Cloud.generate_natural()`:
+cloud = Cloud.unit_square(n=31)
+u_exact = lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)
+f_source = lambda x, y: -2.0 * (np.pi**2) * u_exact(x, y)
+
+domain = Domain(cloud, Dirichlet(0.0))
+pde = PDE.poisson(source=f_source)
+result = Solver(domain, pde, spatial_order=4, verbose=False).solve()
+
+print(result.error(u_exact))   # RMSE = 4.33e-05 (44x lower than spatial_order=2)
+```
+
+For step-by-step examples covering disks, insulated Neumann walls, heat diffusion, waves, and adaptive refinement, open [Your First PDE (5 min)](https://gstinoco.github.io/mGFD/getting-started/first-pde/) ([Versión en español](https://gstinoco.github.io/mGFD/es/getting-started/first-pde/)).
+
+## Real Geometry Walkthrough: Lake Pátzcuaro
+
+On irregular geographic shapes or domains with interior holes, trace contours visually in the [mGFD CloudGenerator Web Tool](https://malla.umich.mx/CloudGenerator/) (CSV or GeoJSON), or download [`Patzcuaro_contours.csv`](https://raw.githubusercontent.com/gstinoco/mGFD-research/main/data/Patzcuaro/Patzcuaro_contours.csv) to try this example directly, then generate a Poisson-disk cloud via `mgfd-cloud` or `Cloud.generate_natural()` and solve at fourth order with `NativeAMG`:
 
 ```bash
 mgfd-cloud generate --input Patzcuaro_contours.csv --output Patzcuaro_cloud.csv --method natural --density 2
@@ -97,55 +119,39 @@ mgfd-cloud generate --input Patzcuaro_contours.csv --output Patzcuaro_cloud.csv 
   </table>
 </div>
 
-### 2. Solve with Fourth-Order Stencils and `NativeAMG`
-
 ```python
 import numpy as np
 from mGFD import Cloud, Dirichlet, Domain, PDE, Solver
 
-# Load point cloud (supports CSV, TXT, NPY/NPZ, VTK/STL/OBJ, GeoJSON, Parquet, NetCDF)
 cloud = Cloud.from_file("Patzcuaro_cloud.csv")
-
-# Bind Dirichlet boundary condition and Poisson PDE: u_xx + u_yy = 10 * exp(2x + y)
 u_exact = lambda x, y: 2.0 * np.exp(2.0 * x + y)
+
 domain = Domain(cloud, Dirichlet(u_exact))
 pde = PDE.poisson(source=lambda x, y: 10.0 * np.exp(2.0 * x + y))
 
-# Solve at 4th order using NativeAMG (switch device="cuda" for GPU acceleration)
-solver = Solver(domain, pde, spatial_order=4, linear_solver="amg", device="cpu")
-result = solver.solve()
+# Switch device="cuda" on NVIDIA GPUs; no other line changes
+result = Solver(domain, pde, spatial_order=4, linear_solver="amg", device="cpu").solve()
+print(result.error(u_exact), "| iterations:", result.iterations)
 
-rmse = float(np.sqrt(np.mean((result.solution - u_exact(cloud.x, cloud.y)) ** 2)))
-print(f"RMSE = {rmse:.2e} | iterations = {result.iterations}")
 result.export_vtk("Patzcuaro_Poisson.vtp")
 result.plot(title="Lake Pátzcuaro Poisson Solution")
 ```
 
-### 3. Meshless $h$-Adaptivity (`Solver.solve_adaptive`)
-
-Refine localized peaks or steep internal layers directly on the point cloud without remeshing:
-
-```python
-adaptive = solver.solve_adaptive(max_levels=3, indicator="combined", dorfler_theta=0.45, tol=1e-4)
-for step in adaptive.adaptive_history:
-    print(f"Level {step['level']}: N={step['num_nodes']} (+{step['added_nodes']})")
-```
+Calling `solver.solve_adaptive(max_levels=4, indicator="combined", dorfler_theta=0.45)` concentrates extra nodes strictly around steep localized peaks while keeping shorelines and interior islands intact, and `result.plot(save=True)` produces boundary-aware 3D snapshots and animations:
 
 <div align="center">
   <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Patzcuaro_h_adaptivity.png" alt="Lake Patzcuaro meshless h-adaptivity progression" width="820"><br/>
-  <sub>Four-level Dörfler meshless h-adaptivity on Lake Pátzcuaro (841 to 1,321 nodes), clustering points around a steep central peak while keeping all four islands intact.</sub>
+  <sub>Four-level adaptive node refinement on Lake Pátzcuaro (841 to 1,321 nodes) around a central Gaussian peak, keeping all four interior islands open.</sub>
 </div>
 
-### 4. Boundary-Aware 3D Visualization and Runnable Examples
-
-Calling `result.plot(save=True)` exports 3D perspective and top-view `.png` snapshots for stationary PDEs and `.mp4`/`.gif` animations for transient runs, keeping concave bays and closely spaced islands open via boundary-aware Delaunay triangulation.
+<br/>
 
 <div align="center">
   <table>
     <tr>
       <td align="center"><b>Poisson (Stationary, O(h<sup>4</sup>))</b></td>
       <td align="center"><b>Heat (Parabolic, O(h<sup>4</sup>))</b></td>
-      <td align="center"><b>Wave (Hyperbolic, O(h<sup>2</sup>))</b></td>
+      <td align="center"><b>Wave (Hyperbolic)</b></td>
     </tr>
     <tr>
       <td><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/Patzcuaro/Poisson_Approximation.png" alt="Patzcuaro Poisson Perspective" width="280"></td>
@@ -160,43 +166,23 @@ Calling `result.plot(save=True)` exports 3D perspective and top-view `.png` snap
   </table>
 </div>
 
-Five self-contained tutorial scripts live in `examples/`: [`01_stationary_poisson.py`](https://github.com/gstinoco/mGFD/blob/main/examples/01_stationary_poisson.py), [`02_transient_heat.py`](https://github.com/gstinoco/mGFD/blob/main/examples/02_transient_heat.py), [`03_wave_equation.py`](https://github.com/gstinoco/mGFD/blob/main/examples/03_wave_equation.py), [`04_high_performance_optimizers.py`](https://github.com/gstinoco/mGFD/blob/main/examples/04_high_performance_optimizers.py), and [`05_custom_pde_operator.py`](https://github.com/gstinoco/mGFD/blob/main/examples/05_custom_pde_operator.py).
+Five self-contained tutorial scripts also live under `examples/`: [`01_stationary_poisson.py`](https://github.com/gstinoco/mGFD/blob/main/examples/01_stationary_poisson.py), [`02_transient_heat.py`](https://github.com/gstinoco/mGFD/blob/main/examples/02_transient_heat.py), [`03_wave_equation.py`](https://github.com/gstinoco/mGFD/blob/main/examples/03_wave_equation.py), [`04_high_performance_optimizers.py`](https://github.com/gstinoco/mGFD/blob/main/examples/04_high_performance_optimizers.py), and [`05_custom_pde_operator.py`](https://github.com/gstinoco/mGFD/blob/main/examples/05_custom_pde_operator.py).
 
-## Documentation and Module Map
+## Documentation Portal (English & Español)
 
-Full user guides, mathematical notes, and auto-generated API documentation live at [gstinoco.github.io/mGFD](https://gstinoco.github.io/mGFD/).
+The full documentation portal ships in **English** ([gstinoco.github.io/mGFD](https://gstinoco.github.io/mGFD/)) and **Español** ([gstinoco.github.io/mGFD/es](https://gstinoco.github.io/mGFD/es/)). Every guide opens with plain explanations and self-contained Python snippets, while advanced derivations sit neatly inside collapsible notes.
 
-| Subpackage | Core Exports | Documentation |
+| Topic | English | Español |
 | :--- | :--- | :--- |
-| `mGFD.oop` | `Cloud`, `Dirichlet`, `Neumann`, `Domain`, `PDE`, `Solver` | [OOP API](https://gstinoco.github.io/mGFD/api/oop/) · [Quickstart](https://gstinoco.github.io/mGFD/getting-started/quickstart/) |
-| `mGFD.solvers` | `SolverResult`, `LinearSystemSolver`, `NativeAMG`, `solve_linear_system` | [Solvers & GPU Guide](https://gstinoco.github.io/mGFD/guide/solvers-and-gpu/) · [API](https://gstinoco.github.io/mGFD/api/solvers/) |
-| `mGFD.spatial` | `compute_sparse_matrix`, `assemble_operator_matrix`, `compute_K_matvec`, `estimate_cloud_normals`, `compute_gradient`, `compute_error_indicator`, `refine_cloud` | [Mathematical Model](https://gstinoco.github.io/mGFD/guide/mathematical-model/) · [API](https://gstinoco.github.io/mGFD/api/spatial/) |
-| `mGFD.cloud_generator` | `generate_cloud_natural`, `generate_cloud_regular`, `reduce_points_by_region`, `mgfd-cloud` CLI | [Cloud Generation](https://gstinoco.github.io/mGFD/guide/cloud-generation/) · [API](https://gstinoco.github.io/mGFD/api/cloud-generator/) |
-| `mGFD.io` / `viz` / `utils` | `load_cloud`, `save_solution`, `export_vtk`, `plot_stationary`, `plot_transient`, `get_valid_triangulation`, Pandas/Xarray adapters | [I/O & Visualization](https://gstinoco.github.io/mGFD/guide/io-and-visualization/) · [API](https://gstinoco.github.io/mGFD/api/io-viz-utils/) |
-| `mGFD.temporal` / `exceptions` | `estimate_cfl_dt`, `mGFDError`, `CloudShapeError`, `OperatorFormatError` | [I/O, Utils & CFL API](https://gstinoco.github.io/mGFD/api/io-viz-utils/) |
+| Getting started & concepts | [5-min Tutorial](https://gstinoco.github.io/mGFD/getting-started/first-pde/) · [Core Concepts](https://gstinoco.github.io/mGFD/getting-started/concepts/) | [Tutorial de 5 min](https://gstinoco.github.io/mGFD/es/getting-started/first-pde/) · [Conceptos básicos](https://gstinoco.github.io/mGFD/es/getting-started/concepts/) |
+| Clouds & boundaries | [Point Clouds](https://gstinoco.github.io/mGFD/guide/cloud-generation/) · [Boundary Conditions](https://gstinoco.github.io/mGFD/guide/boundary-conditions/) | [Nubes de puntos](https://gstinoco.github.io/mGFD/es/guide/cloud-generation/) · [Condiciones de frontera](https://gstinoco.github.io/mGFD/es/guide/boundary-conditions/) |
+| PDEs, time & adaptivity | [Defining PDEs](https://gstinoco.github.io/mGFD/guide/defining-pdes/) · [Time-Dependent](https://gstinoco.github.io/mGFD/guide/time-dependent/) · [Adaptivity](https://gstinoco.github.io/mGFD/guide/adaptivity/) | [Definir ecuaciones](https://gstinoco.github.io/mGFD/es/guide/defining-pdes/) · [Transitorios](https://gstinoco.github.io/mGFD/es/guide/time-dependent/) · [Adaptatividad](https://gstinoco.github.io/mGFD/es/guide/adaptivity/) |
+| Solvers, I/O & theory | [Solvers & GPU](https://gstinoco.github.io/mGFD/guide/solvers-and-gpu/) · [I/O & Viz](https://gstinoco.github.io/mGFD/guide/io-and-visualization/) · [Mathematical Model](https://gstinoco.github.io/mGFD/guide/mathematical-model/) | [Solvers y GPU](https://gstinoco.github.io/mGFD/es/guide/solvers-and-gpu/) · [Archivos y visualización](https://gstinoco.github.io/mGFD/es/guide/io-and-visualization/) · [Modelo matemático](https://gstinoco.github.io/mGFD/es/guide/mathematical-model/) |
+| API & troubleshooting | [API Reference](https://gstinoco.github.io/mGFD/api/) · [FAQ](https://gstinoco.github.io/mGFD/reference/faq/) | [Referencia de la API](https://gstinoco.github.io/mGFD/es/api/) · [Dudas frecuentes](https://gstinoco.github.io/mGFD/es/reference/faq/) |
 
-## Benchmarks and Research Laboratory
+## Research Companion & Validation
 
-Full mathematical derivations, 20 real-world lake geometries (Lake Pátzcuaro, Loch Ness, Lake Baikal, Caspian Sea, Lake Titicaca, Lake Huron, and 14 others), and reproducible scripts are maintained in [gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research) (100 pre-generated clouds and Scale 2 visual archive on Zenodo: [DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)).
-
-Across **100 area-calibrated point clouds** (20 lakes $\times$ 5 scales, 418 to 46,229 nodes; median Scale 5 $N_{\text{med}} = 36{,}501$), the `v0.13.2` suite completed **5,770 validated runs with zero execution errors** (4,590 primary runs across 9 PDE families plus 1,180 study runs on fourth-order Biharmonic operators, Dörfler $h$-adaptivity, and CPU/CUDA `NativeAMG` scaling):
-
-- **Fourth-order accuracy and auto-BDF4 at Scale 5:** `spatial_order=4` reaches median RMSE `6.44e-11` on `Poisson` (`17.7kx` below `O(h^2)`, up to `115kx` on `Ladoga`), `9.16e-11` on `Heat` (`2,227x` below `O(h^2)` and `1,172x` below `v0.13.1` via automatic `BDF4`), `1.75e-09` on `Advection_Diffusion` (`432x` below `O(h^2)`), and `4.30e-10` on `Advection_Reaction_Diffusion` (`856x` below `O(h^2)`). The coupled Biharmonic BVP reaches `8.16e-11` (`16,291x` below `O(h^2)`).
-- **Ghost-node Neumann elimination:** Eliminating a virtual exterior node along the outward normal cuts Scale 5 median RMSE by `34,797x` on `Poisson_Neumann` `O(h^4)` (`5.80e-07`, down to `1.45e-08` on `Malawi`), `3,955x` on `Heat_Neumann` `O(h^4)` (`1.18e-07`, down to `3.16e-09` on `Malawi`), and `796,971x` on `Wave_Neumann` `O(h^4)` (`3.29e-07`, down to `1.14e-08` on `Malawi`) relative to `v0.13.1`, without expanding the $m \times m$ matrix.
-- **Stable $O(h^2)$ and $O(h^4)$ wave propagation (`wave_filter=True`):** The parameter-free third-order real resolvent velocity filter $F_3(v) = 3 R v - 3 R^2 v + R^3 v$ ($\tau_f = h_{\text{avg}}^2 / c^2$) converges on all `4,590 / 4,590` primary runs across all 20 lakes, 9 PDEs, and 5 scales with zero divergences, lowering `Wave` median RMSE to `1.19e-06` at `O(h^2)` (`1,227x` below `v0.13.1`, order `2.24`) and `8.58e-08` at `O(h^4)` (stabilized from `3.97e+15`, order `3.16`, `16.7x` below `O(h^2)`).
-- **CUDA `NativeAMG` speedups (`RTX 4060`):** Faster than `CPU spsolve` on 8 of 9 PDEs at `O(h^4)` Scale 5 (`5.95x` `Wave`, `4.25x` `Wave_Neumann`, `2.70x` `Advection_Reaction_Diffusion`, `2.58x` `Poisson`, `2.11x` `Advection_Diffusion`) and on all 9 of 9 PDEs at `O(h^2)` Scale 5 (`5.15x` `Wave`, `4.03x` `Wave_Neumann`, `2.92x` `Advection_Reaction_Diffusion`, `1.99x` `Advection_Diffusion`, `1.76x` `Poisson`).
-
-<div align="center">
-  <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/benchmarks/fig1_convergence_o2_vs_o4.png" alt="Spatial convergence across 20 lakes and 9 PDE families" width="840"><br/>
-  <sub>Median and IQR spatial error convergence across 20 real lakes and 9 PDE families (Scales 1 to 5, 4,590 primary runs, mGFD v0.13.2).</sub>
-</div>
-
-<br/>
-
-<div align="center">
-  <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/benchmarks/fig6_cpu_vs_cuda_speedup.png" alt="Scale 5 NativeAMG speedup vs CPU spsolve" width="840"><br/>
-  <sub>Scale 5 median speedup of CPU NativeAMG and CUDA NativeAMG relative to CPU spsolve across all 20 lakes and 9 PDE families (mGFD v0.13.2).</sub>
-</div>
+Independent experimental validation, multi-resolution geographic datasets, convergence studies, CPU vs CUDA `NativeAMG` scaling curves, and version-to-version benchmark comparisons are maintained separately in **[gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research)** (companion datasets archived on Zenodo: [DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)).
 
 ## Repository Structure
 
@@ -204,12 +190,12 @@ Across **100 area-calibrated point clouds** (20 lakes $\times$ 5 scales, 418 to 
 mGFD/
 ├── src/mGFD/                 # Installable Python package (PyPI, Python >= 3.10)
 │   ├── oop/                  # Cloud, Dirichlet, Neumann, Domain, PDE, Solver
-│   ├── spatial/              # JIT Taylor stencils, assembly, neighbors, normals, h-adaptivity
+│   ├── spatial/              # JIT Taylor stencils, ghost-node Neumann, assembly, neighbors, normals, h-adaptivity
 │   ├── solvers/              # SolverResult, LinearSystemSolver, NativeAMG, unified CPU/CUDA _backends/
 │   ├── temporal/             # CFL time-step estimation
 │   ├── cloud_generator/      # 2D point cloud generator and mgfd-cloud CLI
 │   ├── io/, utils/, viz/     # Multi-format I/O, VTK export, adapters, triangulation, 3D plotting
-├── docs/                     # Material for MkDocs portal and visual assets
+├── docs/                     # Bilingual (EN/ES) Material for MkDocs portal and visual assets
 ├── examples/                 # 5 standalone runnable tutorials
 ├── tests/                    # 7 thematic pytest modules and fixtures (87 passing tests)
 └── pyproject.toml            # PEP 621 package metadata, extras, black/isort config
@@ -223,20 +209,16 @@ mGFD/
   <table>
     <tr>
       <td align="center" width="25%">
-        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/umsnh.webp" alt="UMSNH" height="65"><br/>
-        <b>UMSNH</b>
+        <a href="https://malla.umich.mx/"><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/umsnh.webp" alt="UMSNH" height="96"><br/><b>UMSNH</b></a>
       </td>
       <td align="center" width="25%">
-        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/secihti.webp" alt="SECIHTI" height="65"><br/>
-        <b>SECIHTI</b>
+        <a href="https://secihti.mx/"><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/secihti.webp" alt="SECIHTI" height="96"><br/><b>SECIHTI</b></a>
       </td>
       <td align="center" width="25%">
-        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/cimne.webp" alt="Aula CIMNE" height="65"><br/>
-        <b>Aula CIMNE-Morelia</b>
+        <a href="https://aulas.cimne.com/"><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/cimne.webp" alt="Aula CIMNE" height="96"><br/><b>Aula CIMNE-Morelia</b></a>
       </td>
       <td align="center" width="25%">
-        <img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/siiia.webp" alt="SIIIA MATH" height="65"><br/>
-        <b>SIIIA MATH</b>
+        <a href="https://siiia.com.mx/"><img src="https://raw.githubusercontent.com/gstinoco/mGFD/main/docs/partners/siiia.webp" alt="SIIIA MATH" height="96"><br/><b>SIIIA MATH</b></a>
       </td>
     </tr>
   </table>

@@ -1,8 +1,10 @@
 # Mathematical Model
 
-`mGFD` discretizes linear partial differential equations on an unstructured cloud of $m$ points $P = \{p_i = (x_i, y_i)\}_{i=1}^m$ without polygonal meshing. Full step-by-step derivations appear in [METHODOLOGY.md](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md) and [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034).
+This page collects the mathematical formulation behind `mGFD` for researchers, graduate students, and readers who want the exact equations. You do not need to read this page to use the library; start with [Your First PDE (5 min)](../getting-started/first-pde.md) or [Core Concepts](../getting-started/concepts.md) for practical tutorials.
 
-## General linear PDE operator
+Full proofs and extended derivations appear in [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034). Companion benchmark methodology also lives in [METHODOLOGY.md](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md) inside `mGFD-research`.
+
+## 1. General linear PDE operator
 
 A second-order spatial differential operator $L$ takes the form
 
@@ -10,56 +12,80 @@ $$
 L u = A u_{xx} + B u_{xy} + C u_{yy} + D u_x + E u_y + F u,
 $$
 
-encoded in `PDE(operator=...)` as the 6-element vector `[D, E, 2*A, B, 2*C, F]` (the factors of `2` on $u_{xx}$ and $u_{yy}$ match the $\frac{1}{2}\Delta x^2$ and $\frac{1}{2}\Delta y^2$ coefficients in Taylor's expansion). For standard problems, `PDE.poisson()`, `PDE.heat()`, `PDE.wave()`, and `PDE.advection_diffusion()` build this vector automatically. When `spatial_order=4`, `operator` also accepts explicit 14- or 15-element vectors for direct fourth-order differential operators such as the Biharmonic operator $\nabla^4 u + \sigma u$.
+encoded in `PDE(operator=...)` as the 6-element vector `[D, E, 2*A, B, 2*C, F]`. The factors of `2` on $u_{xx}$ and $u_{yy}$ match the $\frac{1}{2}\Delta x^2$ and $\frac{1}{2}\Delta y^2$ coefficients in Taylor's expansion. When `spatial_order=4`, `operator` also accepts explicit 14- or 15-element vectors for direct fourth-order differential operators such as the Biharmonic operator $\nabla^4 u + \sigma u$.
 
 The temporal order is controlled by `order`:
 
-- `order=0`: stationary elliptic problems ($L u = F_{\text{source}}$).
-- `order=1`: first-order parabolic transients ($u_t = L u + F_{\text{source}}$), integrated with the implicit $\theta$-method (default Crank-Nicolson, $\theta = 0.5$, for `spatial_order=2`), implicit `BDF2`/`BDF3`/`BDF4` (`time_scheme="auto"` selects `BDF4` at `spatial_order=4`), or explicit Euler with automatic 2D von Neumann diffusive CFL estimation ($\Delta t \propto h_{\text{in,min}}^2 / 4\nu$).
-- `order=2`: second-order hyperbolic waves ($u_{tt} + \eta u_t = L u + F_{\text{source}}$), integrated with explicit leapfrog or implicit Newmark-$\beta$ ($\beta = 0.25$) / Hilber-Hughes-Taylor (HHT-$\alpha$, default $\alpha = 0.0$) paired with third-order real resolvent velocity filtering (`wave_filter=True`) or optional second-order conservative symmetrization (`symmetric=True`).
+| `order` | Continuous PDE | Default implicit integrator |
+| :---: | :--- | :--- |
+| `0` | $L u = F_{\text{source}}$ | Direct or preconditioned sparse solve |
+| `1` | $u_t = L u + F_{\text{source}}$ | Crank-Nicolson ($\theta = 0.5$) at `O(h^2)`; `BDF4` at `O(h^4)` (`time_scheme="auto"`) |
+| `2` | $u_{tt} + \eta u_t = L u + F_{\text{source}}$ | Trapezoidal Newmark-$\beta$ ($\beta = 0.25$) / HHT-$\alpha$ ($\alpha = 0.0$) + $F_3$ filter |
 
-## Local Taylor stencils
+## 2. Dimensionless Moore-Penrose SVD Taylor stencils
 
-Around each node $p_i$, `mGFD` selects a quadrant-balanced neighbor star $\{p_j\}_{j=1}^{n_i}$ (`find_neighbors_balanced`) and approximates $L u(p_i)$ as
+Around each node $p_i = (x_i, y_i)$, `find_neighbors_balanced` picks a quadrant-balanced neighbor star $\{p_j\}_{j=1}^{n_i}$ and approximates $L u(p_i)$ as
 
 $$
 L_0 u(p_i) = \Gamma_0 u(p_i) + \sum_{j=1}^{n_i} \Gamma_j u(p_j), \qquad \Gamma_0 = F(p_i) - \sum_{j=1}^{n_i} \Gamma_j.
 $$
 
-The local Taylor consistency system $M \boldsymbol{\Gamma} = \boldsymbol{\beta}$ is solved directly through a parameter-free, row-scaled Moore-Penrose SVD pseudoinverse. Neighbor offsets are normalized by the star radius $r_{\max} = \max_j \|p_j - p_i\|_2$ ($\hat{x}_j = \Delta x_j / r_{\max}$, $\hat{y}_j = \Delta y_j / r_{\max}$), making the dimensionless Vandermonde matrix invariant across arbitrary physical scales (from micrometer domains to continental basins) while reproducing quadratic polynomials at `spatial_order=2` and quartic polynomials at `spatial_order=4` to machine precision.
+Normalizing relative offsets by the local star radius $r_{\max} = \max_j \|p_j - p_i\|_2$ gives dimensionless coordinates $\hat{x}_j = (x_j - x_i) / r_{\max}$ and $\hat{y}_j = (y_j - y_i) / r_{\max}$. Matching Taylor terms up to degree 2 (or degree 4) yields an underdetermined row-scaled consistency system $\hat{M} \boldsymbol{\Gamma} = \hat{\boldsymbol{\beta}}$, solved directly via the minimum Euclidean-norm Moore-Penrose SVD pseudoinverse:
 
-## Fourth-order Lebesgue stability cascade
+$$
+\boldsymbol{\Gamma} = \hat{M}^+ \hat{\boldsymbol{\beta}} = \arg\min_{\hat{M}\boldsymbol{\Gamma} = \hat{\boldsymbol{\beta}}} \|\boldsymbol{\Gamma}\|_2.
+$$
 
-With `spatial_order=4`, `mGFD` solves a 14-monomial Taylor system (default `nvec=25`). Near sharp inlets or closely spaced islands, one-sided stars can generate large alternating stencil coefficients. Every diffusive row checks $\Gamma_0 < 0$ and the local Lebesgue ratio
+This formulation has zero user-tuned shape parameters, is strictly invariant under coordinate scaling across arbitrary physical units, and reproduces quadratic polynomials at `spatial_order=2` (with cubic cancellation on non-symmetric interior stars) and quartic polynomials at `spatial_order=4` to machine precision.
+
+## 3. Fourth-order Lebesgue stability cascade
+
+With `spatial_order=4`, `mGFD` solves a 14-monomial Taylor system (default `nvec=25`). One-sided stars near sharp inlets or closely spaced islands can produce alternating signs that destabilize global matrices. Every diffusive or elliptic row therefore verifies $\Gamma_0 < 0$ alongside the local Lebesgue stability ratio:
 
 $$
 \Lambda_i = \frac{1}{|\Gamma_0|} \sum_{j=1}^{n_i} |\Gamma_j| \le \Lambda_{\max},
 $$
 
-with $\Lambda_{\max} = 6.0$ in the interior and a tighter $\Lambda_{\max} = 1.5$ on stars touching Neumann boundary nodes to prevent Schur-complement boundary feedback. Rows that exceed this bound step down individually to a 9-monomial cubic stencil ($O(h^3)$) and, if needed, to the second-order SVD stencil ($O(h^2)$). Interior stars remain at fourth order across almost the entire domain.
+using $\Lambda_{\max} = 6.0$ in the interior and $\Lambda_{\max} = 1.5$ on stars touching Neumann boundary nodes to prevent Schur-complement feedback. Any row exceeding this ceiling steps down individually to a 9-monomial cubic stencil ($O(h^3)$) and, if required, to the second-order SVD stencil ($O(h^2)$), preserving fourth-order convergence across the interior while keeping $\max \operatorname{Re}(\lambda) < 0$.
 
-## Mixed boundary conditions and operator-split upwinding
+## 4. Ghost-node Neumann elimination
 
-- **Dirichlet ($\Gamma_D$):** enforced directly via exact identity rows ($u(p_i) = g_D$).
-- **Neumann ($\Gamma_N$):** outward unit normals $\hat{n}_i = (n_x, n_y)$ are computed with separate outer/island KD-trees, local quadratic curve tangents, and sharp-corner angle bisectors (`estimate_normals`). Diffusive and wave operators enforce Neumann fluxes through parameter-free algebraic ghost-node elimination (`apply_ghost_neumann`) without enlarging the $m \times m$ matrix, with Gershgorin-safe directional flux fallbacks on extreme tips and automatic reference gauge pinning ($u(p_0) = 0$) for pure-Neumann stationary problems.
-- **Operator-split upwinding:** for mixed advection-diffusion (`upwind=True`), diffusive/reactive terms assemble on isotropic balanced stars while first-order advective terms assemble on upstream half-plane stars ($\vec{v}(p_i) \cdot (\Delta x_j, \Delta y_j) \le 0$) and sum into the same sparse operator $K$.
+Outward unit normals $\hat{n}_i = (n_x, n_y)$ are computed in `estimate_cloud_normals` with separate KD-trees for outer (`flag = 1`) and island (`flag = 2`) contours, refining smooth segments via local quadratic curve tangents ($O(h^2)$) and sharp corners via geometric angle bisectors.
 
-## Third-order resolvent wave filtering and optional symmetrization
+On every Neumann boundary node $p_i \in \Gamma_N$ for diffusive or wave operators, `apply_ghost_neumann` introduces a virtual exterior node $p_i^* = p_i + h_i \hat{n}_i$ and builds the local Taylor SVD stencils for both the PDE operator and the outward normal derivative on $\{p_i^*\} \cup \mathcal{S}_i$:
 
-Directed $k$-NN graphs on irregular clouds contain 18% to 24% one-way edges, producing skew-symmetric components $K_{\text{skew}} = \frac{1}{2}(K - K^T) \ne 0$. High-frequency grid modes appear as complex conjugate pairs $\lambda = -\mu \pm i \omega$ whose semi-discrete wave growth rate is $\operatorname{Re}(\sqrt{\lambda}) \approx |\omega| / (2\sqrt{\mu}) \propto c/h > 0$.
+$$
+L_0 u(p_i) = g_0 u_i + \sum_{j \in \mathcal{S}_i} g_j u_j + g_* u_*, \qquad \frac{\partial u}{\partial \hat{n}}(p_i) \approx a_0 u_i + \sum_{j \in \mathcal{S}_i} a_j u_j + a_* u_* = g_N(p_i).
+$$
 
-By default (`symmetric=False`, `wave_filter=True`), implicit hyperbolic solves apply a parameter-free third-order real resolvent filter to velocity after each Newmark/HHT step:
+Eliminating $u_*$ algebraically yields a single $m \times m$ boundary row with zero extra unknowns:
+
+$$
+L_0 u(p_i) = (g_0 - c_i a_0) u_i + \sum_{j \in \mathcal{S}_i} (g_j - c_i a_j) u_j + c_i g_N(p_i), \qquad c_i = \frac{g_*}{a_*}.
+$$
+
+Each row checks physical flux signs, Lebesgue ratio ($\Lambda_i \le 2.5$), and Gershgorin dominance on the Neumann subblock, falling back per row to a zero-sum directional flux stencil on rare extreme tips. Pure-Neumann stationary systems automatically pin one gauge reference node ($u(p_0) = 0$).
+
+## 5. Operator-split upwinding
+
+For mixed advection-diffusion (`upwind=True`), `assemble_operator_matrix` splits $L u = (A u_{xx} + B u_{xy} + C u_{yy} + F u) + (D u_x + E u_y)$. Diffusive and reactive terms assemble on isotropic balanced stars while first-order advective terms assemble on upstream half-plane stars ($\vec{v}(p_i) \cdot (\Delta x_j, \Delta y_j) \le 0$) and sum into the same sparse matrix $K$, avoiding both oscillatory instabilities and artificial crosswind diffusion.
+
+## 6. Third-order resolvent wave filtering and optional symmetrization
+
+Directed $k$-NN graphs on irregular clouds contain 18% to 24% one-way edges, yielding $K_{\text{skew}} = \frac{1}{2}(K - K^T) \ne 0$. High-frequency grid modes appear as complex conjugate pairs $\lambda = -\mu \pm i \omega$ whose semi-discrete wave growth rate is $\operatorname{Re}(\sqrt{\lambda}) \approx |\omega| / (2\sqrt{\mu}) \propto c/h > 0$.
+
+By default (`symmetric=False`, `wave_filter=True`), implicit hyperbolic solves apply a parameter-free third-order real resolvent velocity filter after each Newmark/HHT step:
 
 $$
 R = (I - \tau_f K)^{-1}, \qquad \tau_f = \frac{h_{\text{avg}}^2}{c^2}, \qquad F_3(\mathbf{v}) = 3 R \mathbf{v} - 3 R^2 \mathbf{v} + R^3 \mathbf{v}.
 $$
 
-Its modal response $F_3(\lambda) = 1 + (\tau_f \lambda)^3 / (1 - \tau_f \lambda)^3 = 1 - O((k h_{\text{avg}})^6)$ per step keeps cumulative filter error at $O(h^5)$ on resolved waves (preserving both `spatial_order=2` and `spatial_order=4` convergence) while damping grid modes at rate $O(c/h)$ with constant $O(1)$ conditioning on $I - \tau_f K$.
+Its modal response is $F_3(\lambda) = 1 + (\tau_f \lambda)^3 / (1 - \tau_f \lambda)^3 = 1 - O((k h_{\text{avg}})^6)$ per step. Cumulative filter error over $O(1/h)$ steps is $O(h^5)$ on resolved waves (strictly below both $O(h^2)$ and $O(h^4)$ spatial truncation error), while grid-scale modes decay at $O(c/h)$. Because $I - \tau_f K$ has an $O(1)$ condition number independent of $N$, iterative CPU and CUDA runs solve it in a few Jacobi-BiCGSTAB iterations without building a second AMG hierarchy.
 
-When strictly symmetric interior operators are explicitly requested at second order (`spatial_order=2, symmetric=True`), `mGFD` symmetrizes the positive off-diagonal interior-interior entries $G_{\Omega\Omega} = \max(0, K_{\Omega\Omega,\text{off}})$ while preserving 100% of the interior-to-boundary entries $K_{\Omega\Gamma}$ and rebalancing the interior diagonal:
+When strictly symmetric interior operators are explicitly requested at second order (`spatial_order=2, symmetric=True`), `mGFD` symmetrizes positive off-diagonal interior entries $G_{\Omega\Omega} = \max(0, K_{\Omega\Omega,\text{off}})$ while keeping 100% of interior-to-boundary coupling $K_{\Omega\Gamma}$:
 
 $$
 G_{\Omega\Omega,\text{sym}} = \frac{1}{2}(G_{\Omega\Omega} + G_{\Omega\Omega}^T), \qquad D_{ii} = -\sum_{j \ne i} G_{ij}, \qquad K_{\Omega\Omega} = K_{\Omega\Omega}^T \le 0,
 $$
 
-yielding strictly real non-positive interior eigenvalues ($\operatorname{Im}(\lambda) \equiv 0$) without needing `wave_filter`.
+ensuring strictly real non-positive interior eigenvalues ($\operatorname{Im}(\lambda) \equiv 0$) without needing `wave_filter`.

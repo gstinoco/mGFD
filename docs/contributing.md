@@ -25,10 +25,7 @@ Coding conventions (`black` / `isort` at 100 columns, NumPy docstrings, and `if 
 
 ## Citing `mGFD`
 
-Software releases and benchmark datasets carry persistent Zenodo DOIs, and machine-readable metadata is stored in [CITATION.cff](https://github.com/gstinoco/mGFD/blob/main/CITATION.cff):
-
-- **Software (all versions):** [10.5281/zenodo.15658571](https://doi.org/10.5281/zenodo.15658571)
-- **Multi-lake dataset (all versions):** [10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)
+Software releases carry the persistent Zenodo DOI [10.5281/zenodo.15658571](https://doi.org/10.5281/zenodo.15658571), companion validation datasets in `mGFD-research` carry [10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186), and machine-readable metadata is stored in [CITATION.cff](https://github.com/gstinoco/mGFD/blob/main/CITATION.cff).
 
 If you use `mGFD` in academic work, please cite the reference journal article:
 

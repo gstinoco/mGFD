@@ -13,14 +13,14 @@ This repository (`gstinoco/mGFD`) holds the installable Python library (`src/mGF
 ```bash
 git clone https://github.com/<your-username>/mGFD.git
 cd mGFD
-pip install -e ".[test]"
+pip install -e ".[test,docs]"
 ```
 
-Optional extras can be installed when working on specific subsystems: `pip install -e ".[test,io,amg]"` adds `pandas`, `xarray`, `pyarrow`, `openpyxl`, `netCDF4`, and `pyamg`, while GPU contributors need a CUDA-matched `cupy` build (for example, `cupy-cuda12x`).
+Optional extras can be installed when working on specific subsystems: `pip install -e ".[test,docs,io,amg]"` adds `pandas`, `xarray`, `pyarrow`, `openpyxl`, `netCDF4`, and `pyamg`, while GPU contributors need a CUDA-matched `cupy` build (for example, `cupy-cuda12x`).
 
 ## Code conventions
 
-Consistency keeps numerical kernels readable across CPU and CUDA backends. Before opening a pull request, follow these project standards:
+Readable code makes CPU and CUDA backends far easier to maintain. Follow these four standards before opening a pull request:
 
 1. Follow standard PEP-8 formatting (`black` and `isort` with `line-length = 100`), clean type annotations across public functions and classes, and NumPy-style docstrings (`Parameters` / `Returns`).
 2. Write concise block comments where mathematical derivations or non-obvious control flow benefit from context; avoid redundant per-line comments.
@@ -35,10 +35,11 @@ Run linting, static typing, and unit tests locally before pushing your branch:
 flake8 src/mGFD/ --max-line-length=120 --extend-ignore=E203,W503
 mypy src/mGFD/ --config-file mypy.ini
 pytest tests/
+mkdocs build --strict
 ```
 
 If your pull request modifies public behavior, solver parameters, or I/O formats, add a concise entry under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) and update the corresponding section of [README.md](README.md).
 
 ## Pull request workflow
 
-Create a dedicated branch from `main` (`git checkout -b fix/neumann-corner-normal` or `git checkout -b feat/robin-bc`). Keep commits focused on one logical change with descriptive Conventional Commit messages (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`). Open a pull request against `main`, fill out the PR checklist, and link any related issue.
+Create a dedicated branch from `main` (`git checkout -b fix/neumann-corner-normal` or `git checkout -b feat/robin-bc`). Keep each commit focused on a single logical change with Conventional Commit prefixes (`fix:`, `feat:`, `docs:`, `test:`, `refactor:`). Then open a pull request against `main`, complete the checklist, and link any related issue.

@@ -43,6 +43,7 @@ theme:
     - search.highlight
     - content.code.copy
     - content.code.annotate
+    - content.tabs.link
     - toc.follow
 
 extra:
@@ -66,6 +67,51 @@ extra_javascript:
 
 plugins:
   - search
+  - autorefs:
+      resolve_closest: true
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: en
+          default: true
+          name: English
+          build: true
+        - locale: es
+          name: Español
+          build: true
+          site_description: Biblioteca en Python para generar nubes de puntos 2D y resolver ecuaciones diferenciales parciales en dominios irregulares mediante Diferencias Finitas Generalizadas sin Malla.
+          nav_translations:
+            Home: Inicio
+            Getting Started: Primeros pasos
+            Installation: Instalación
+            Your First PDE (5 min): Tu primera EDP (5 min)
+            Core Concepts: Conceptos básicos
+            Real Geometry (Lake Pátzcuaro): Dominio real (Lago de Pátzcuaro)
+            Runnable Examples: Ejemplos ejecutables
+            User Guide: Guías prácticas
+            Building Point Clouds: Nubes de puntos
+            Boundary Conditions: Condiciones de frontera
+            Defining PDEs: Definir ecuaciones (PDE)
+            Time-Dependent Problems: Problemas dependientes del tiempo
+            Adaptive Refinement: Refinamiento adaptativo
+            Solvers and GPU: Solvers y GPU
+            I/O and Visualization: Archivos y visualización
+            Mathematical Model: Modelo matemático
+            Reference: Referencia
+            API Overview: Resumen de la API
+            Object-Oriented API (mGFD.oop): Interfaz orientada a objetos (mGFD.oop)
+            Solvers and NativeAMG (mGFD.solvers): Solvers y NativeAMG (mGFD.solvers)
+            Spatial Operators and Adaptivity (mGFD.spatial): Operadores espaciales y adaptatividad (mGFD.spatial)
+            Cloud Generator (mGFD.cloud_generator): Generador de nubes (mGFD.cloud_generator)
+            I/O, Visualization, and Utilities: Archivos, visualización y utilidades
+            Troubleshooting & FAQ: Dudas frecuentes y errores
+            Project: Proyecto
+            Research & Validation: Validación e investigación
+            Release Notes: Historial de versiones
+            Contributing & Citation: Contribuir y citar
   - mkdocstrings:
       default_handler: python
       handlers:
@@ -100,7 +146,11 @@ markdown_extensions:
       line_spans: __span
       pygments_lang_class: true
   - pymdownx.inlinehilite
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
 
@@ -108,19 +158,28 @@ nav:
   - Home: index.md
   - Getting Started:
       - Installation: getting-started/installation.md
-      - Quickstart (Lake Pátzcuaro): getting-started/quickstart.md
+      - Your First PDE (5 min): getting-started/first-pde.md
+      - Core Concepts: getting-started/concepts.md
+      - Real Geometry (Lake Pátzcuaro): getting-started/quickstart.md
       - Runnable Examples: examples/index.md
   - User Guide:
+      - Building Point Clouds: guide/cloud-generation.md
+      - Boundary Conditions: guide/boundary-conditions.md
+      - Defining PDEs: guide/defining-pdes.md
+      - Time-Dependent Problems: guide/time-dependent.md
+      - Adaptive Refinement: guide/adaptivity.md
+      - Solvers and GPU: guide/solvers-and-gpu.md
+      - I/O and Visualization: guide/io-and-visualization.md
       - Mathematical Model: guide/mathematical-model.md
-      - Point Cloud Generation: guide/cloud-generation.md
-      - Solvers, AMG, and GPU: guide/solvers-and-gpu.md
-      - Multi-Format I/O and Visualization: guide/io-and-visualization.md
-  - API Reference:
-      - Overview: api/index.md
+  - Reference:
+      - API Overview: api/index.md
       - Object-Oriented API (mGFD.oop): api/oop.md
       - Solvers and NativeAMG (mGFD.solvers): api/solvers.md
       - Spatial Operators and Adaptivity (mGFD.spatial): api/spatial.md
       - Cloud Generator (mGFD.cloud_generator): api/cloud-generator.md
       - I/O, Visualization, and Utilities: api/io-viz-utils.md
-  - Benchmarks: benchmarks.md
-  - Contributing & Citation: contributing.md
+      - Troubleshooting & FAQ: reference/faq.md
+  - Project:
+      - Release Notes: changelog.md
+      - Research & Validation: benchmarks.md
+      - Contributing & Citation: contributing.md

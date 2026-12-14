@@ -1,50 +1,64 @@
-# Multi-Format I/O and Visualization
+# I/O and Visualization
 
-`mGFD.io`, `mGFD.utils.adapters`, and `mGFD.viz` handle cloud loading, tabular and NetCDF solution exchange, boundary-aware 3D plotting, and ParaView exports.
+`mGFD` reads point clouds from tabular, NumPy, mesh, and GIS files, exports solved fields to scientific formats and ParaView, and renders boundary-aware 3D plots and animations that keep concave bays and interior islands open.
 
-## Loading point clouds (`Cloud.from_file` / `load_cloud`)
+## Loading point clouds (`Cloud.from_file`)
 
-`Cloud.from_file()` detects formats automatically from the file extension:
-
-| Format | Extensions | Notes |
-| :--- | :--- | :--- |
-| Delimited text | `.csv`, `.txt`, `.dat` | Auto-detects comma, semicolon, or whitespace delimiters; 2 or 3 columns |
-| NumPy binary | `.npy`, `.npz` | Direct `(N, 3)` array or named key inside `.npz` |
-| Mesh / VTK | `.vtk`, `.vtp`, `.vtu`, `.ply`, `.stl`, `.obj` | Loaded via PyVista; extracts topological boundary flags when no `Flag` array exists |
-| GIS | `.json`, `.geojson` | Supports `Point`, `MultiPoint`, `LineString`, `Polygon`, and `MultiPolygon` with holes |
-| Tabular / Grid (`[io]`) | `.parquet`, `.xlsx`, `.xls`, `.nc` | Optional soft dependencies (`pandas`, `xarray`, `pyarrow`, `openpyxl`, `netCDF4`) |
+Pass any supported file path to `Cloud.from_file()`; format detection happens automatically from the extension:
 
 ```python
 from mGFD import Cloud
 
-cloud = Cloud.from_file("domain.geojson")
+cloud_csv = Cloud.from_file("lake_cloud.csv")
+cloud_gis = Cloud.from_file("basin.geojson")
 cloud_vtk = Cloud.from_file("surface.vtp")
 ```
 
-## Saving solutions and Pandas/Xarray adapters
+| Format family | File extensions | Notes |
+| :--- | :--- | :--- |
+| Delimited text | `.csv`, `.txt`, `.dat` | Detects comma, semicolon, or whitespace delimiters; 2 or 3 columns |
+| NumPy binary | `.npy`, `.npz` | Direct `(N, 3)` array or named key inside `.npz` (`key="points"`) |
+| 3D Mesh / VTK | `.vtk`, `.vtp`, `.vtu`, `.ply`, `.stl`, `.obj` | Loaded via PyVista; extracts boundary flags automatically when none are stored |
+| GIS | `.json`, `.geojson` | Reads `Point`, `MultiPoint`, `LineString`, `Polygon`, and `MultiPolygon` with holes |
+| Tabular & NetCDF (`[io]`) | `.parquet`, `.xlsx`, `.xls`, `.nc` | Enabled with `pip install "mGFD[io]"` |
 
-`SolverResult` exports directly to multiple formats or in-memory scientific tables:
+## Saving solutions and scientific tables
+
+`SolverResult` writes directly to disk or converts in memory to Pandas and Xarray containers:
 
 ```python
-# Multi-format disk export
+# Save to disk (format inferred from extension)
 result.save("solution.csv")
 result.save("solution.npz")
-result.save("solution.parquet")   # requires pip install "mGFD[io]"
-result.save("solution.nc")        # requires pip install "mGFD[io]"
+result.save("solution.parquet")   # Requires pip install "mGFD[io]"
+result.save("solution.nc")        # Requires pip install "mGFD[io]"
 
-# In-memory DataFrame / Dataset conversion
+# Convert in memory for data analysis
 df = result.to_dataframe()
 ds = result.to_xarray()
 ```
 
-## Boundary-aware triangulation and ParaView export
+## 3D plots, animations, and ParaView export
 
-Standard Delaunay triangulations bridge across concave bays and interior islands. `mGFD.utils.get_valid_triangulation()` respects boundary flags (`p[:, 2]`), chains interior and island boundary loops via Shapely polygon nesting, and bounds interior simplices against local KD-tree spacing. Closely spaced islands (such as the four islands in Lake Pátzcuaro or three islands in Lake Huron) remain cleanly separated in both Matplotlib plots and ParaView exports.
+Calling `result.plot()` automatically draws a 3D surface for stationary PDEs or an animated evolution for transient PDEs. To inspect large fields interactively in ParaView, call `result.export_vtk()`:
 
 ```python
-# Matplotlib 3D surface or FFmpeg-accelerated MP4/GIF animation
-result.plot(save=True, filename="solution")
+# Display or save Matplotlib 3D surfaces (.png) and animations (.mp4 / .gif)
+result.plot(save=True, show=False, filename="lake_solution", title="Lake Simulation")
 
-# ParaView .vtp (stationary) or time-series .pvd + .vtp (transient)
-result.export_vtk("output/solution.vtp")
+# Export ParaView .vtp (stationary) or time-series .pvd + .vtp (transient)
+result.export_vtk("output/lake_solution.vtp")
 ```
+
+<figure class="mgfd-figure" markdown="block">
+<div class="mgfd-figure-grid-2" markdown="span">
+![Poisson perspective view on Lake Pátzcuaro](../Patzcuaro/Poisson_Approximation.png)
+![Poisson top view on Lake Pátzcuaro](../Patzcuaro/Poisson_Approximation_top.png)
+</div>
+<figcaption markdown="span">Perspective and top-view stationary surfaces exported by <code>result.plot(save=True)</code> on Lake Pátzcuaro, preserving all four interior island holes.</figcaption>
+</figure>
+
+??? note "Under the hood: why concave bays and islands stay open in plots"
+    Standard unconstrained Delaunay triangulation fills the convex hull of a point set, bridging across bays and covering interior islands with false triangles. `mGFD.utils.get_valid_triangulation()` reads node flags (`p[:, 2]`), reconstructs nested outer and island polygons with Shapely, and removes triangles whose centroids fall outside the water or whose edges exceed local KD-tree spacing. Both Matplotlib plots and ParaView `.vtp` exports use this filtered surface.
+
+Next step: if you want the complete equations and numerical proofs behind `mGFD`, read [Mathematical Model](mathematical-model.md).
