@@ -26,10 +26,10 @@ def estimate_cfl_dt(
 ) -> Tuple[float, int, float]:
     """Estimate stable time step ``dt``, step count ``t``, and effective CFL number.
 
-    For implicit parabolic PDEs (``order=1, implicit=True``), computes an
-    :math:`O(h)` accuracy-calibrated step. For explicit parabolic PDEs
-    (``order=1, implicit=False``), enforces the 2D von Neumann stability limit
-    combining diffusion (:math:`4\\nu / h^2`), advection, and decay reaction
+    For implicit parabolic PDEs (`order=1, implicit=True`), computes an
+    $O(h)$ accuracy-calibrated step. For explicit parabolic PDEs
+    (`order=1, implicit=False`), enforces the 2D von Neumann stability limit
+    combining diffusion ($4\\nu / h^2$), advection, and decay reaction
     using the interior minimum spacing.
 
     Parameters

@@ -289,7 +289,7 @@ def _get_gpu_jacobi_kernel() -> Any:
 class NativeAMG:
     """Zero-dependency Aggregation Algebraic Multigrid V-cycle engine (CPU and CUDA).
 
-    Builds a multilevel Galerkin hierarchy :math:`A_{l+1} = R_l A_l P_l` via
+    Builds a multilevel Galerkin hierarchy $A_{l+1} = R_l A_l P_l$ via
     greedy strength-of-connection aggregation, selecting Smoothed Aggregation
     (SA-AMG) for symmetric/elliptic systems and Unsmoothed Aggregation (UA-AMG)
     for strongly non-symmetric upwind transport. Runs Numba symmetric
@@ -442,7 +442,7 @@ class NativeAMG:
 
     @property
     def operator_complexity(self) -> float:
-        """AMG operator complexity :math:`\\sum_l \\mathrm{nnz}(A_l) / \\mathrm{nnz}(A_0)`."""
+        """AMG operator complexity $\\sum_l \\mathrm{nnz}(A_l) / \\mathrm{nnz}(A_0)$."""
         nnz0 = max(1, int(self.levels[0][0].nnz))
         return float(sum(int(lv[0].nnz) for lv in self.levels)) / float(nnz0)
 

@@ -90,8 +90,8 @@ class Solver:
         ``spatial_order=2`` and 4th-order ``'bdf4'`` at ``spatial_order=4``.
     wave_filter : bool, default=True
         Apply the third-order real resolvent velocity filter
-        :math:`F_3(v) = 3 R v - 3 R^2 v + R^3 v` (:math:`R = (I - (h_{\text{avg}}^2 / c^2) K)^{-1}`)
-        on implicit ``order=2`` wave solves when ``symmetric=False``.
+        $F_3(v) = 3 R v - 3 R^2 v + R^3 v$ ($R = (I - (h_{\\text{avg}}^2 / c^2) K)^{-1}$)
+        on implicit `order=2` wave solves when `symmetric=False`.
     """
 
     def __init__(

@@ -28,19 +28,18 @@ FieldSpec = Optional[Union[Callable, float, Any]]
 class PDE:
     """Linear partial differential equation definition on a 2D domain.
 
-    Represents stationary (``order=0``: :math:`L u = F`), first-order transient
-    (``order=1``: :math:`u_t = L u + F`), or second-order transient
-    (``order=2``: :math:`u_{tt} + \\eta u_t = L u + F`) equations driven by a
+    Represents stationary (`order=0`: $L u = F$), first-order transient
+    (`order=1`: $u_t = L u + F$), or second-order transient
+    (`order=2`: $u_{tt} + \\eta u_t = L u + F$) equations driven by a
     general differential operator:
 
-    .. math::
-        L u = A u_{xx} + B u_{xy} + C u_{yy} + D u_x + E u_y + F_{\\text{react}} u.
+    $$L u = A u_{xx} + B u_{xy} + C u_{yy} + D u_x + E u_y + F_{\\text{react}} u.$$
 
-    Because the second-order Taylor terms carry a factor of :math:`1/2`
-    (:math:`\\frac{1}{2} \\Delta x^2 u_{xx}`, :math:`\\frac{1}{2} \\Delta y^2 u_{yy}`),
-    the 6-element operator vector uses ``[D, E, 2*A, B, 2*C, F_react]``.
+    Because the second-order Taylor terms carry a factor of $1/2$
+    ($\\frac{1}{2} \\Delta x^2 u_{xx}$, $\\frac{1}{2} \\Delta y^2 u_{yy}$),
+    the 6-element operator vector uses `[D, E, 2*A, B, 2*C, F_react]`.
     For standard equations, use the convenience constructors
-    :meth:`poisson`, :meth:`heat`, :meth:`wave`, and :meth:`advection_diffusion`.
+    `poisson`, `heat`, `wave`, and `advection_diffusion`.
 
     Parameters
     ----------
@@ -60,10 +59,10 @@ class PDE:
         Time derivative order: ``0`` stationary, ``1`` parabolic/advective,
         ``2`` hyperbolic wave.
     damping : float, optional
-        Velocity damping coefficient :math:`\\eta` for ``order=2`` problems.
+        Velocity damping coefficient $\\eta$ for `order=2` problems.
     alpha : float, optional
-        Hilber-Hughes-Taylor parameter :math:`\\alpha \\in [-0.333, 0.0]` for
-        ``order=2`` problems (``0.0`` gives energy-conserving trapezoidal Newmark).
+        Hilber-Hughes-Taylor parameter $\\alpha \\in [-0.333, 0.0]$ for
+        `order=2` problems (`0.0` gives energy-conserving trapezoidal Newmark).
 
     Raises
     ------
@@ -102,7 +101,7 @@ class PDE:
 
     @classmethod
     def poisson(cls, source: FieldSpec = 0.0, coef: Optional[Any] = None) -> "PDE":
-        """Build a stationary Poisson PDE :math:`u_{xx} + u_{yy} = f(x, y)`.
+        """Build a stationary Poisson PDE $u_{xx} + u_{yy} = f(x, y)$.
 
         Parameters
         ----------
@@ -126,12 +125,12 @@ class PDE:
         source: FieldSpec = None,
         coef: Optional[Any] = None,
     ) -> "PDE":
-        """Build a transient heat equation :math:`u_t = \\nu (u_{xx} + u_{yy}) + F`.
+        """Build a transient heat equation $u_t = \\nu (u_{xx} + u_{yy}) + F$.
 
         Parameters
         ----------
         nu : float, default=1.0
-            Thermal diffusivity coefficient :math:`\\nu`.
+            Thermal diffusivity coefficient $\\nu$.
         ic : callable, float, or ndarray, optional
             Initial temperature field ``u(x, y, t_0)``.
         source : callable, float, or ndarray, optional
@@ -165,7 +164,7 @@ class PDE:
         alpha: Optional[float] = None,
         coef: Optional[Any] = None,
     ) -> "PDE":
-        """Build a wave equation :math:`u_{tt} + \\eta u_t = c^2 (u_{xx} + u_{yy}) + F`.
+        """Build a wave equation $u_{tt} + \\eta u_t = c^2 (u_{xx} + u_{yy}) + F$.
 
         Parameters
         ----------
@@ -178,7 +177,7 @@ class PDE:
         source : callable, float, or ndarray, optional
             Optional external forcing ``F(x, y, t)``.
         damping : float, optional
-            Velocity damping coefficient :math:`\\eta`.
+            Velocity damping coefficient $\\eta$.
         alpha : float, optional
             HHT-alpha dissipation parameter in ``[-0.333, 0.0]``.
         coef : any, optional
@@ -216,9 +215,9 @@ class PDE:
     ) -> "PDE":
         """Build an advection-diffusion-reaction PDE.
 
-        Defines :math:`u_t = \\nu \\nabla^2 u - v_x u_x - v_y u_y + \\sigma u + F`
-        for ``order=1``, or the stationary problem
-        :math:`\\nu \\nabla^2 u - v_x u_x - v_y u_y + \\sigma u = F` for ``order=0``.
+        Defines $u_t = \\nu \\nabla^2 u - v_x u_x - v_y u_y + \\sigma u + F$
+        for `order=1`, or the stationary problem
+        $\\nu \\nabla^2 u - v_x u_x - v_y u_y + \\sigma u = F$ for `order=0`.
 
         Parameters
         ----------
@@ -227,7 +226,7 @@ class PDE:
         nu : float, default=1.0
             Isotropic diffusion coefficient.
         reaction : float, default=0.0
-            Linear reaction coefficient :math:`\\sigma`.
+            Linear reaction coefficient $\\sigma$.
         ic : callable, float, or ndarray, optional
             Initial state (used when ``order=1``).
         source : callable, float, or ndarray, optional

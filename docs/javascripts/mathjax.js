@@ -11,9 +11,18 @@ window.MathJax = {
   }
 };
 
+let mgfdMathFirstLoad = true;
 document$.subscribe(() => {
-  MathJax.startup.output.clearCache();
-  MathJax.typesetClear();
-  MathJax.texReset();
-  MathJax.typesetPromise();
+  if (mgfdMathFirstLoad) {
+    mgfdMathFirstLoad = false;
+    return;
+  }
+  if (window.MathJax && MathJax.startup && MathJax.startup.promise) {
+    MathJax.startup.promise.then(() => {
+      MathJax.startup.output.clearCache();
+      MathJax.typesetClear();
+      MathJax.texReset();
+      MathJax.typesetPromise();
+    });
+  }
 });

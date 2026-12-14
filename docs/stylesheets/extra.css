@@ -64,6 +64,46 @@
   font-weight: 600;
 }
 
+/* Justified body prose on wide screens while keeping headings, cards, tables, hero, and code crisp */
+@media (min-width: 600px) {
+  .md-typeset p,
+  .md-typeset li,
+  .md-typeset dd {
+    text-align: justify;
+    text-justify: inter-word;
+    hyphens: auto;
+    -webkit-hyphens: auto;
+  }
+
+  .md-typeset code,
+  .md-typeset pre,
+  .md-typeset kbd {
+    hyphens: none;
+    -webkit-hyphens: none;
+  }
+
+  .md-typeset .admonition-title,
+  .md-typeset summary,
+  .md-typeset table p,
+  .md-typeset table li,
+  .md-typeset .mgfd-card p:last-child,
+  .md-typeset .mgfd-cards-3 .mgfd-card p {
+    text-align: left;
+    hyphens: none;
+    -webkit-hyphens: none;
+  }
+
+  .md-typeset .mgfd-hero p,
+  .md-typeset .mgfd-stat p,
+  .md-typeset .mgfd-partner-card p,
+  .md-typeset .mgfd-figure p,
+  .md-typeset .mgfd-figure figcaption {
+    text-align: center;
+    hyphens: none;
+    -webkit-hyphens: none;
+  }
+}
+
 /* Hero banner on home page */
 .mgfd-hero {
   text-align: center;

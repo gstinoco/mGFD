@@ -228,10 +228,10 @@ def compute_error_indicator(
     method : {'gradient', 'curvature', 'residual', 'combined'}, default='combined'
         Error indicator formula:
 
-        - ``'gradient'``: :math:`h_i \\|\\nabla u_i\\|_2`
-        - ``'curvature'``: :math:`\\frac{1}{2} h_i^2 \\|H(u_i)\\|_F`
-        - ``'residual'``: :math:`h_i^2 |r_i| / s_{\\text{op}}` using a 4th-order defect
-        - ``'combined'``: root-sum-square combining curvature, residual, and scaled gradient
+        - `'gradient'`: $h_i \\|\\nabla u_i\\|_2$
+        - `'curvature'`: $\\frac{1}{2} h_i^2 \\|H(u_i)\\|_F$
+        - `'residual'`: $h_i^2 |r_i| / s_{\\text{op}}$ using a 4th-order defect
+        - `'combined'`: root-sum-square combining curvature, residual, and scaled gradient
 
     Returns
     -------

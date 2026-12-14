@@ -3,7 +3,7 @@ title: "mGFD: Meshless Generalized Finite Differences"
 message: "If you use this software in academic work, please cite both the software release and the reference paper below."
 type: software
 version: "0.13.2"
-date-released: "2026-12-13"
+date-released: "2026-12-14"
 doi: "10.5281/zenodo.15658571"
 identifiers:
   - type: doi
@@ -19,8 +19,9 @@ abstract: >-
   Python library for unstructured 2D point cloud generation and partial
   differential equation solving on irregular domains with interior islands
   using Meshless Generalized Finite Differences (mGFD), supporting direct
-  parameter-free O(h^2) and O(h^4) SVD stencils, Dörfler h-adaptivity,
-  conservative wave symmetrization, and CPU/CUDA NativeAMG linear solvers.
+  parameter-free O(h^2) and O(h^4) SVD stencils, ghost-node Neumann
+  elimination, automatic BDF4 parabolic stepping, third-order F3 wave
+  resolvent filtering, Dörfler h-adaptivity, and CPU/CUDA NativeAMG solvers.
 keywords:
   - meshless methods
   - generalized finite differences
