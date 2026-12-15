@@ -2,7 +2,7 @@
 
 This page collects the mathematical formulation behind `mGFD` for researchers, graduate students, and readers who want the exact equations. You do not need to read this page to use the library; start with [Your First PDE (5 min)](../getting-started/first-pde.md) or [Core Concepts](../getting-started/concepts.md) for practical tutorials.
 
-Full proofs and extended derivations appear in [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034). Companion benchmark methodology also lives in [METHODOLOGY.md](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md) inside `mGFD-research`.
+Full proofs and extended derivations appear in [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034). Companion benchmark methodology also lives in the [mGFD-research Methodology Portal](https://gstinoco.github.io/mGFD-research/methodology/).
 
 ## 1. General linear PDE operator
 

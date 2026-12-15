@@ -1,6 +1,6 @@
 # Historial de versiones
 
-Cambios recientes en la API y los métodos numéricos de `mGFD`. El registro completo vive en [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), y las comparativas experimentales entre versiones se consultan en [`mGFD-research`](https://github.com/gstinoco/mGFD-research).
+Cambios recientes en la API y los métodos numéricos de `mGFD`. El registro completo vive en [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), y las comparativas experimentales entre versiones se consultan en el [Historial de `mGFD-research`](https://gstinoco.github.io/mGFD-research/es/results/version-history/).
 
 ## v0.13.2 (2026-12-14)
 

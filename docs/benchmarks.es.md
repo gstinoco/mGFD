@@ -1,6 +1,6 @@
 # Validación e investigación
 
-`mGFD` separa el paquete de Python de los estudios experimentales. Todos los benchmarks numéricos, las órdenes de convergencia, el rendimiento en CPU y GPU, las comparativas entre versiones y los conjuntos de datos geográficos viven en el repositorio hermano **[gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research)**.
+`mGFD` separa el paquete de Python de los estudios experimentales. Todos los benchmarks numéricos, las órdenes de convergencia, el rendimiento en CPU y GPU, las comparativas entre versiones y los conjuntos de datos geográficos viven en el repositorio hermano **[gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research)** y en su portal web bilingüe **[gstinoco.github.io/mGFD-research/es](https://gstinoco.github.io/mGFD-research/es/)**.
 
 ## Qué encontrarás en `mGFD-research`
 
@@ -13,7 +13,7 @@
 
 Contornos de frontera, nubes calibradas en múltiples resoluciones y galería visual archivada de forma permanente en Zenodo ([DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)).
 
-[Consultar DATASETS.md &rarr;](https://github.com/gstinoco/mGFD-research/blob/main/DATASETS.md){ .mgfd-card-link }
+[Explorar los 20 lagos &rarr;](https://gstinoco.github.io/mGFD-research/es/datasets/){ .mgfd-card-link }
 </div>
 
 <div class="mgfd-card" markdown="block">
@@ -23,7 +23,7 @@ Contornos de frontera, nubes calibradas en múltiples resoluciones y galería vi
 
 Tablas de precisión, tasas observadas de convergencia, pruebas de la ecuación biarmónica y adaptatividad, tiempos en CPU y CUDA `NativeAMG` y comparativas por versión.
 
-[Leer RESULTS.md &rarr;](https://github.com/gstinoco/mGFD-research/blob/main/RESULTS.md){ .mgfd-card-link }
+[Consultar resultados &rarr;](https://gstinoco.github.io/mGFD-research/es/results/){ .mgfd-card-link }
 </div>
 
 <div class="mgfd-card" markdown="block">
@@ -33,7 +33,7 @@ Tablas de precisión, tasas observadas de convergencia, pruebas de la ecuación 
 
 Derivaciones paso a paso de operadores SVD escalados por fila, eliminación de nodo fantasma para Neumann, upwind por separación de operadores, `BDF4` y filtro resolvente de tercer orden.
 
-[Leer METHODOLOGY.md &rarr;](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md){ .mgfd-card-link }
+[Leer metodología completa &rarr;](https://gstinoco.github.io/mGFD-research/es/methodology/){ .mgfd-card-link }
 </div>
 
 <div class="mgfd-card" markdown="block">
@@ -43,7 +43,7 @@ Derivaciones paso a paso de operadores SVD escalados por fila, eliminación de n
 
 Scripts reanudables en Python, instantáneas versionadas en CSV y utilidades de graficación para reproducir cada figura publicada o evaluar nuevas versiones de `mGFD`.
 
-[Abrir mGFD-research en GitHub &rarr;](https://github.com/gstinoco/mGFD-research){ .mgfd-card-link }
+[Abrir flujo reproducible &rarr;](https://gstinoco.github.io/mGFD-research/es/reproducibility/){ .mgfd-card-link }
 </div>
 
 </div>

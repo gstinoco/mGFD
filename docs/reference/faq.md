@@ -14,7 +14,7 @@ Start with `spatial_order=4` whenever your cloud has at least ~150 nodes and a s
 
 ### When should I switch from `spsolve` to `NativeAMG` or CUDA?
 
-Below ~10,000 nodes, CPU `spsolve` is usually fastest because SuperLU factorizes the sparse matrix once at $t = 0$. Above ~10,000 nodes, `linear_solver="amg"` lowers memory usage and beats `spsolve` on stationary elliptic problems, while `device="cuda"` with `linear_solver="amg"` accelerates large clouds and long transient simulations. Detailed hardware comparisons live in [mGFD-research](https://github.com/gstinoco/mGFD-research).
+Below ~10,000 nodes, CPU `spsolve` is usually fastest because SuperLU factorizes the sparse matrix once at $t = 0$. Above ~10,000 nodes, `linear_solver="amg"` lowers memory usage and beats `spsolve` on stationary elliptic problems, while `device="cuda"` with `linear_solver="amg"` accelerates large clouds and long transient simulations. Detailed hardware comparisons live in the [`mGFD-research` Scaling Studies](https://gstinoco.github.io/mGFD-research/results/studies/).
 
 ### How do I mix fixed values and insulated walls on different edges?
 

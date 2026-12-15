@@ -14,7 +14,7 @@ Usa `spatial_order=4` siempre que tu nube tenga al menos ~150 nodos y la soluci�
 
 ### ¿Cuándo conviene cambiar de `spsolve` a `NativeAMG` o GPU CUDA?
 
-Por debajo de ~10,000 nodos, `spsolve` en CPU suele ser la opción más rápida porque SuperLU factoriza la matriz dispersa una sola vez en $t = 0$. Arriba de ~10,000 nodos, `linear_solver="amg"` reduce el uso de memoria y supera a `spsolve` en problemas elípticos estacionarios, mientras `device="cuda"` con `linear_solver="amg"` acelera nubes grandes y simulaciones transitorias largas. Las comparativas detalladas de rendimiento se publican en [mGFD-research](https://github.com/gstinoco/mGFD-research).
+Por debajo de ~10,000 nodos, `spsolve` en CPU suele ser la opción más rápida porque SuperLU factoriza la matriz dispersa una sola vez en $t = 0$. Arriba de ~10,000 nodos, `linear_solver="amg"` reduce el uso de memoria y supera a `spsolve` en problemas elípticos estacionarios, mientras `device="cuda"` con `linear_solver="amg"` acelera nubes grandes y simulaciones transitorias largas. Las comparativas detalladas de rendimiento se publican en los [Estudios focalizados de `mGFD-research`](https://gstinoco.github.io/mGFD-research/es/results/studies/).
 
 ### ¿Cómo combino paredes con valor fijo y paredes aisladas en un mismo dominio?
 

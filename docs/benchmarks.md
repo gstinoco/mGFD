@@ -1,6 +1,6 @@
 # Research and Validation
 
-`mGFD` keeps the core Python library separate from experimental validation studies. All numerical benchmarks, convergence orders, solver scaling studies, version-to-version comparisons, and geographic point-cloud datasets live in the companion repository **[gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research)**.
+`mGFD` keeps the core Python library separate from experimental validation studies. All numerical benchmarks, convergence orders, solver scaling studies, version-to-version comparisons, and geographic point-cloud datasets live in the companion repository **[gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research)** and its interactive web portal at **[gstinoco.github.io/mGFD-research](https://gstinoco.github.io/mGFD-research/)**.
 
 ## What lives in `mGFD-research`
 
@@ -13,7 +13,7 @@
 
 Boundary contours, area-calibrated multi-resolution clouds, and visual galleries archived permanently on Zenodo ([DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)).
 
-[Browse DATASETS.md &rarr;](https://github.com/gstinoco/mGFD-research/blob/main/DATASETS.md){ .mgfd-card-link }
+[Browse 20 lake datasets &rarr;](https://gstinoco.github.io/mGFD-research/datasets/){ .mgfd-card-link }
 </div>
 
 <div class="mgfd-card" markdown="block">
@@ -21,9 +21,9 @@ Boundary contours, area-calibrated multi-resolution clouds, and visual galleries
 
 ### Convergence &amp; GPU scaling
 
-Full accuracy tables, empirical spatial convergence rates, Biharmonic and adaptivity studies, CPU vs CUDA `NativeAMG` timings, and release comparisons.
+Full accuracy tables, observed spatial convergence rates, Biharmonic and adaptivity studies, CPU vs CUDA `NativeAMG` timings, and release comparisons.
 
-[Read RESULTS.md &rarr;](https://github.com/gstinoco/mGFD-research/blob/main/RESULTS.md){ .mgfd-card-link }
+[Explore benchmark results &rarr;](https://gstinoco.github.io/mGFD-research/results/){ .mgfd-card-link }
 </div>
 
 <div class="mgfd-card" markdown="block">
@@ -33,7 +33,7 @@ Full accuracy tables, empirical spatial convergence rates, Biharmonic and adapti
 
 Step-by-step derivations of row-scaled SVD stencils, ghost-node Neumann elimination, operator-split upwinding, `BDF4`, and third-order resolvent wave filtering.
 
-[Read METHODOLOGY.md &rarr;](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md){ .mgfd-card-link }
+[Read full methodology &rarr;](https://gstinoco.github.io/mGFD-research/methodology/){ .mgfd-card-link }
 </div>
 
 <div class="mgfd-card" markdown="block">
@@ -43,7 +43,7 @@ Step-by-step derivations of row-scaled SVD stencils, ghost-node Neumann eliminat
 
 Resumable Python runners, versioned CSV metric snapshots, and plotting scripts to reproduce every published figure or benchmark a new `mGFD` release locally.
 
-[Open mGFD-research on GitHub &rarr;](https://github.com/gstinoco/mGFD-research){ .mgfd-card-link }
+[Open reproducible workflow &rarr;](https://gstinoco.github.io/mGFD-research/reproducibility/){ .mgfd-card-link }
 </div>
 
 </div>

@@ -1,6 +1,6 @@
 # Release Notes
 
-Summary of API and numerical changes in recent `mGFD` releases. The complete repository changelog lives in [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), and cross-version numerical benchmark comparisons live in [`mGFD-research`](https://github.com/gstinoco/mGFD-research).
+Summary of API and numerical changes in recent `mGFD` releases. The complete repository changelog lives in [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), and cross-version numerical benchmark comparisons live in the [`mGFD-research` Version History](https://gstinoco.github.io/mGFD-research/results/version-history/).
 
 ## v0.13.2 (2026-12-14)
 

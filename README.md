@@ -11,7 +11,7 @@
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-black.svg?style=for-the-badge)](https://github.com/gstinoco/mGFD)
 [![Docs EN](https://img.shields.io/badge/Docs-English-0284C7.svg?style=for-the-badge)](https://gstinoco.github.io/mGFD/)
 [![Docs ES](https://img.shields.io/badge/Docs-Espa%C3%B1ol-0369A1.svg?style=for-the-badge)](https://gstinoco.github.io/mGFD/es/)
-[![Research Lab](https://img.shields.io/badge/Research-mGFD--research-6D28D9.svg?style=for-the-badge)](https://github.com/gstinoco/mGFD-research)
+[![Research Portal](https://img.shields.io/badge/Research-mGFD--research-6D28D9.svg?style=for-the-badge)](https://gstinoco.github.io/mGFD-research/)
 [![PyPI](https://img.shields.io/pypi/v/mGFD?style=for-the-badge&logo=pypi&logoColor=white&color=blue)](https://pypi.org/project/mGFD/)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![CI Tests](https://img.shields.io/github/actions/workflow/status/gstinoco/mGFD/python-tests.yml?style=for-the-badge&label=CI%20Tests)](https://github.com/gstinoco/mGFD/actions/workflows/python-tests.yml)
@@ -182,7 +182,7 @@ The full documentation portal ships in **English** ([gstinoco.github.io/mGFD](ht
 
 ## Research Companion & Validation
 
-Independent experimental validation, multi-resolution geographic datasets, convergence studies, CPU vs CUDA `NativeAMG` scaling curves, and version-to-version benchmark comparisons are maintained separately in **[gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research)** (companion datasets archived on Zenodo: [DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)).
+Independent experimental validation, multi-resolution geographic datasets, convergence studies, CPU vs CUDA `NativeAMG` scaling curves, and version-to-version benchmark comparisons are maintained separately in **[gstinoco/mGFD-research](https://github.com/gstinoco/mGFD-research)** and browsable in the bilingual research portal ([English](https://gstinoco.github.io/mGFD-research/) · [Español](https://gstinoco.github.io/mGFD-research/es/)). Companion datasets are archived on Zenodo ([DOI: 10.5281/zenodo.24913186](https://doi.org/10.5281/zenodo.24913186)).
 
 ## Repository Structure
 

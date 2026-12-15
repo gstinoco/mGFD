@@ -2,7 +2,7 @@
 
 Esta sección reúne la formulación matemática de `mGFD` para investigadores, estudiantes de posgrado y lectores que deseen consultar las ecuaciones exactas. No necesitas leer esta página para usar la librería; si buscas ejemplos prácticos, empieza en [Tu primera EDP (5 min)](../getting-started/first-pde.md) o en [Conceptos básicos](../getting-started/concepts.md).
 
-Las demostraciones completas y derivaciones detalladas se encuentran en [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034) y en [METHODOLOGY.md](https://github.com/gstinoco/mGFD-research/blob/main/METHODOLOGY.md) dentro del repositorio `mGFD-research`.
+Las demostraciones completas y derivaciones detalladas se encuentran en [Tinoco-Guerrero et al. (2025)](https://doi.org/10.1016/j.camwa.2025.07.034) y en el [Portal de metodología de mGFD-research](https://gstinoco.github.io/mGFD-research/es/methodology/).
 
 ## 1. Operador diferencial lineal general
 
