@@ -47,9 +47,21 @@ def reduce_points_by_region_single(
     input_csv: str, output_csv: str
 ) -> Optional[List[Dict[str, Any]]]:
     """
-    reduce_points_by_region_single
-    Reduce region 1 nodes in a single pass (~25% boundary thinning, ~50% interior thinning)
-    while leaving all other regions unchanged.
+    Reduce region 1 nodes in a single pass while leaving all other regions unchanged.
+
+    Thins region 1 by approximately 25% on boundary nodes and 50% on interior nodes.
+
+    Parameters
+    ----------
+    input_csv : str
+        Path to the source point cloud CSV.
+    output_csv : str
+        Destination path for the thinned point cloud CSV.
+
+    Returns
+    -------
+    list of dict or None
+        Remaining point records, or ``None`` if reading or writing fails.
     """
     try:
         # 1. Read CSV rows and validate required coordinates and region identifiers
@@ -63,7 +75,8 @@ def reduce_points_by_region_single(
             required_columns = ["x", "y", "region"]
             if not all(col in fieldnames for col in required_columns):
                 raise ValueError(
-                    f"CSV file missing required columns. Expected: {required_columns}, Found: {fieldnames}"
+                    f"CSV file missing required columns. Expected: {required_columns}, "
+                    f"Found: {fieldnames}"
                 )
 
             for row in reader:
@@ -116,12 +129,25 @@ def reduce_points_by_region_multiple(
     input_csv: str, output_csv: str, multiplier: int = 2
 ) -> Optional[List[Dict[str, Any]]]:
     """
-    reduce_points_by_region_multiple
-    Apply single-pass regional reduction sequentially `multiplier` times.
+    Apply single-pass regional reduction sequentially ``multiplier`` times.
+
+    Parameters
+    ----------
+    input_csv : str
+        Path to the source point cloud CSV.
+    output_csv : str
+        Destination path for the final thinned point cloud CSV.
+    multiplier : int, default=2
+        Number of sequential thinning passes to apply.
+
+    Returns
+    -------
+    list of dict or None
+        Remaining point records, or ``None`` if any pass fails.
     """
     temp_files: List[str] = []
     try:
-        # Chain temporary CSV files across passes and clean intermediates in finally
+        # 1. Execute sequential single-pass reductions chained via temporary CSV files.
         current_input = input_csv
         result: Optional[List[Dict[str, Any]]] = None
 
@@ -143,6 +169,7 @@ def reduce_points_by_region_multiple(
     except Exception:
         return None
     finally:
+        # 2. Remove intermediate temporary CSV files on exit.
         for temp_file in temp_files:
             try:
                 os.remove(temp_file)
@@ -153,7 +180,8 @@ def reduce_points_by_region_multiple(
 def reduce_points_by_region(
     input_csv: str, output_csv: str, multiplier: int = 2
 ) -> Optional[List[Dict[str, Any]]]:
-    """Reduce point cloud density in region 1 using ``multiplier`` thinning passes.
+    """
+    Reduce point cloud density in region 1 using ``multiplier`` thinning passes.
 
     Parameters
     ----------

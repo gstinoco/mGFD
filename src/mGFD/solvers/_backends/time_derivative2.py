@@ -1,11 +1,11 @@
 """
-TimeDerivative2 Backend - Unified CPU/CUDA Solver for Hyperbolic PDEs
+mGFD.solvers._backends.time_derivative2 - Unified CPU/CUDA Backend for Second-Order Transient PDEs
 
 Overview:
-    Unified CPU and CUDA execution routine for second-order transient PDEs (u_tt + eta u_t = L u + F)
-    using explicit leapfrog or exact Hilber-Hughes-Taylor (HHT-alpha) / Newmark-beta integration
-    with an optional third-order real resolvent velocity filter (F_3 = 3R - 3R^2 + R^3) and
-    pre-factorized LU, Krylov, or Algebraic Multigrid solvers.
+    Unified CPU and CUDA execution routine for second-order transient PDEs
+    (u_tt + eta u_t = L u + F) using explicit leapfrog or exact Hilber-Hughes-Taylor
+    (HHT-alpha) / Newmark-beta integration with an optional third-order real resolvent
+    velocity filter (F_3 = 3R - 3R^2 + R^3) and pre-factorized LU, Krylov, or AMG solvers.
 
 Public API:
     solve_time_derivative2      Execute second-order transient PDE solve on CPU or CUDA.
@@ -17,6 +17,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -52,14 +53,30 @@ from mGFD.solvers._backends._common import (
     import_cupy,
     make_step_solver,
 )
-from mGFD.solvers.linear_solvers import _parse_linear_solver
+from mGFD.solvers.linear_solvers import _parse_linear_solver, _parse_preconditioner
 from mGFD.spatial.neighbors import compute_node_spacing
 
 logger = logging.getLogger(__name__)
 
 
 def _time_deriv4(arr: np.ndarray, dt: float) -> np.ndarray:
-    """Compute fourth-order accurate time derivative along axis 1 of ``arr``."""
+    """
+    Compute the fourth-order accurate time derivative along axis 1 of ``arr``.
+
+    Parameters
+    ----------
+    arr : ndarray of float, shape (n_rows, n_t)
+        Time-series matrix sampled on a uniform grid with spacing ``dt``.
+    dt : float
+        Uniform time step size.
+
+    Returns
+    -------
+    out : ndarray of float, shape (n_rows, n_t)
+        Fourth-order finite-difference approximation of ``d(arr)/dt`` along axis 1
+        (using lower-order fallbacks when ``n_t < 5``).
+    """
+    # 1. Handle empty arrays and short histories with lower-order fallbacks
     n_rows, n_t = arr.shape
     if n_rows == 0 or n_t <= 1:
         return np.zeros_like(arr, dtype=np.float64)
@@ -68,9 +85,12 @@ def _time_deriv4(arr: np.ndarray, dt: float) -> np.ndarray:
     if n_t < 5:
         return np.asarray(np.gradient(arr, dt, axis=1, edge_order=2), dtype=np.float64)
 
+    # 2. Compute fourth-order interior central differences
     inv_12dt = 1.0 / (12.0 * dt)
     out = np.empty_like(arr, dtype=np.float64)
     out[:, 2:-2] = (-arr[:, 4:] + 8.0 * arr[:, 3:-1] - 8.0 * arr[:, 1:-3] + arr[:, :-4]) * inv_12dt
+
+    # 3. Compute one-sided fourth-order boundary stencils
     out[:, 0] = (
         -25.0 * arr[:, 0] + 48.0 * arr[:, 1] - 36.0 * arr[:, 2] + 16.0 * arr[:, 3] - 3.0 * arr[:, 4]
     ) * inv_12dt
@@ -117,9 +137,71 @@ def solve_time_derivative2(
     wave_filter: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
     """
-    solve_time_derivative2
-    Integrate u_tt + eta u_t = L u + F over t_span on CPU or CUDA via explicit leapfrog or exact
-    Hilber-Hughes-Taylor (HHT-alpha) / Newmark-beta time stepping.
+    Integrate ``u_tt + eta u_t = L u + F`` over ``t_span`` on CPU or CUDA.
+
+    Supports explicit leapfrog stepping and implicit Hilber-Hughes-Taylor
+    (HHT-alpha) / Newmark-beta integration with an optional third-order real
+    resolvent velocity filter ``F_3``.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    g : callable, float, or ndarray of float, shape (m,)
+        Initial velocity ``u_t(x, y, t_0)``.
+    t : int
+        Number of discrete time levels.
+    coef : list of float
+        Physical PDE coefficients forwarded to legacy 4-argument callables.
+    operator : ndarray of float, shape (5,), (6,), (14,), or (15,)
+        Differential operator coefficient vector.
+    upwind : bool
+        Enable operator-split upwind stencils when advective terms are present.
+    vec : ndarray of int, shape (m, nvec), optional
+        Precomputed neighbor matrix.
+    nvec : int
+        Target number of neighbors per node.
+    implicit : bool
+        Use implicit Newmark/HHT-alpha stepping when ``True`` or explicit leapfrog when ``False``.
+    lam : float
+        Newmark beta parameter (default ``0.25`` for trapezoidal rule).
+    cfg : LinearSolverConfig
+        Linear solver, preconditioner, device, and tolerance settings.
+    ic : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Initial displacement ``u(x, y, t_0)``.
+    bc : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Dirichlet boundary specification.
+    source : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Forcing term ``F(x, y, t)``.
+    t_span : tuple of float, default=(0.0, 1.0)
+        Physical time interval ``(t_start, t_end)``.
+    damping : float, default=0.0
+        Linear viscous damping coefficient ``eta``.
+    alpha : float, default=0.0
+        HHT-alpha numerical dissipation parameter in ``[-1/3, 0]``.
+    symmetric : bool, default=False
+        Apply conservative interior-block Laplacian symmetrization (order 2 only).
+    bc_types : ndarray of int, shape (m,), optional
+        Per-node boundary classification.
+    normals : ndarray of float, shape (m, 2), optional
+        Outward unit normal vectors for Neumann nodes.
+    neumann_val : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Prescribed Neumann normal flux values.
+    spatial_order : {2, 4}, default=2
+        Spatial Taylor reconstruction order.
+    stats : dict, optional
+        Mutable dictionary populated with solver telemetry.
+    wave_filter : bool, default=True
+        Apply the third-order real resolvent velocity filter after implicit steps.
+
+    Returns
+    -------
+    u_ap : ndarray of float, shape (m, t)
+        Space-time solution array.
+    vec : ndarray of int, shape (m, nvec)
+        Neighbor matrix used during assembly.
+    converged : bool
+        ``True`` if every time step converged within tolerance.
     """
     is_cuda = cfg.device == "cuda"
     cp = cp_csr_matrix = None
@@ -198,7 +280,7 @@ def solve_time_derivative2(
     K_sp_csr = K_spatial.tocsr()
     K = (dt**2) * K_spatial
 
-    # Ghost-eliminated Neumann nodes evolve directly under u_tt + eta u_t = K_spatial u + F + c_neu g_N;
+    # Ghost-eliminated Neumann nodes evolve under u_tt + eta u_t = K_spatial u + F + c_neu g_N;
     # Dirichlet and rare algebraic fallback nodes remain constrained on non-PDE rows.
     is_pde = is_inner | is_ghost_pde
     is_fb = is_neu & (~is_ghost_pde)
@@ -296,16 +378,24 @@ def solve_time_derivative2(
                     max_iter=200,
                     verbose=False,
                 )
-            elif _parse_linear_solver(cfg.method) == "spsolve":
+            elif _parse_linear_solver(cfg.method) == "spsolve" and m < 15000:
                 filt_cfg = LinearSolverConfig(device="cpu", method="spsolve", verbose=False)
             else:
+                # A_f = I - tau_f K has O(1) condition number, so Jacobi-BiCGSTAB avoids a
+                # second SuperLU factorization on large clouds. Keep A_f SpMV serial when
+                # step_solve invokes SuperLU/ILU to prevent OpenMP-vs-OpenBLAS thread contention.
+                main_method = _parse_linear_solver(cfg.method)
+                main_precond = _parse_preconditioner(cfg.preconditioner)
+                uses_superlu = (main_method == "spsolve") or (main_precond == "ilu")
+                filt_tol = min(float(cfg.tol), 1e-10) if main_method == "spsolve" else cfg.tol
                 filt_cfg = LinearSolverConfig(
                     device="cpu",
                     method="bicgstab",
                     preconditioner="jacobi",
-                    tol=cfg.tol,
+                    tol=filt_tol,
                     max_iter=200,
                     verbose=False,
+                    allow_parallel_spmv=not uses_superlu,
                 )
             filt_solve = make_step_solver(A_f, filt_cfg)
 
@@ -399,6 +489,7 @@ def solve_time_derivative2(
 
             v_curr, a_curr = v_new, a_new
 
+    # 5. Record solver telemetry and copy GPU solution back to host memory
     if stats is not None:
         stats["iterations"] = int(total_iters)
 

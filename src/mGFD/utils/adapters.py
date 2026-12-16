@@ -52,12 +52,20 @@ from mGFD.exceptions import CloudShapeError
 
 def map_classification_to_flag(labels: Any) -> np.ndarray:
     """
-    map_classification_to_flag
-    Map textual node classifications ('interior', 'boundary', 'hole', 'interior_boundary',
-    'inner_boundary') to integer mGFD boundary flags (0, 1, 2).
+    Map textual node classifications to integer mGFD boundary flags.
+
+    Parameters
+    ----------
+    labels : array_like of str, shape (m,)
+        Textual labels such as ``'interior'``, ``'boundary'``, ``'hole'``,
+        ``'interior_boundary'``, or ``'inner_boundary'``.
+
+    Returns
+    -------
+    flag : ndarray of int64, shape (m,)
+        Integer boundary codes (``0`` interior, ``1`` outer boundary, ``2`` hole).
     """
-    # Normalize string labels (case and whitespace) and map them onto mGFD's
-    # numeric boundary codes: 0 = interior, 1 = outer boundary, 2 = hole/inner.
+    # Normalize case/whitespace and assign numeric mGFD boundary codes
     cls = np.char.strip(np.char.lower(np.asarray(labels).astype(str)))
     flag = np.zeros(cls.shape, dtype=np.int64)
     flag[np.isin(cls, ["boundary"])] = 1
@@ -67,12 +75,19 @@ def map_classification_to_flag(labels: Any) -> np.ndarray:
 
 def normalize_cloud_array(arr: Any) -> np.ndarray:
     """
-    normalize_cloud_array
-    Validate that an array has shape (m, 2) or (m, 3) and return a contiguous float64
-    array with columns [x, y, flag] (padding flag=0 when only 2 columns are supplied).
+    Validate a 2D coordinate array and return a contiguous ``(m, 3)`` cloud array.
+
+    Parameters
+    ----------
+    arr : array_like of float, shape (m, 2) or (m, 3)
+        Input coordinate array ``[x, y]`` or ``[x, y, flag]``.
+
+    Returns
+    -------
+    pts : ndarray of float64, shape (m, 3)
+        C-contiguous array ``[x, y, flag]`` with ``flag = 0`` padded when omitted.
     """
-    # Enforce a 2D (m, 2) or (m, 3) layout, padding missing boundary flags with
-    # zeros (all interior) and guaranteeing C-contiguous float64 storage.
+    # Validate dimensionality and pad missing boundary flags with zeros
     pts = np.asarray(arr, dtype=np.float64)
     if pts.ndim != 2 or pts.shape[1] not in (2, 3):
         raise CloudShapeError(f"Point cloud must have shape (m, 2) or (m, 3), got {pts.shape}.")
@@ -82,7 +97,8 @@ def normalize_cloud_array(arr: Any) -> np.ndarray:
 
 
 def extract_cloud(p: Any) -> np.ndarray:
-    """Extract a contiguous ``(m, 3)`` ``[x, y, flag]`` array from common containers.
+    """
+    Extract a contiguous ``(m, 3)`` ``[x, y, flag]`` array from common containers.
 
     Supports NumPy arrays, Python sequences, ``pandas.DataFrame``, and
     ``xarray.DataArray`` / ``xarray.Dataset`` without requiring optional packages.
@@ -97,8 +113,7 @@ def extract_cloud(p: Any) -> np.ndarray:
     ndarray of float, shape (m, 3)
         Normalized float64 point cloud array.
     """
-    # Inspect sys.modules before checking pandas or xarray types so callers who
-    # only pass NumPy arrays never trigger optional third-party imports.
+    # 1. Inspect pandas containers only if pandas is already loaded
     if "pandas" in sys.modules:
         import pandas as pd
 
@@ -122,6 +137,7 @@ def extract_cloud(p: Any) -> np.ndarray:
         if isinstance(p, pd.Series):
             return np.asarray(p.to_numpy())
 
+    # 2. Inspect xarray containers only if xarray is already loaded
     if "xarray" in sys.modules:
         import xarray as xr
 
@@ -151,8 +167,7 @@ def extract_cloud(p: Any) -> np.ndarray:
         if isinstance(p, xr.DataArray):
             return normalize_cloud_array(p.values)
 
-    # Standard NumPy arrays and Python sequences pass through normalization when
-    # they match a 2- or 3-column point cloud shape.
+    # 3. Normalize plain NumPy arrays and Python sequences
     if isinstance(p, (list, tuple, np.ndarray)):
         arr = np.asarray(p)
         if arr.ndim == 2 and arr.shape[1] in (2, 3):
@@ -163,13 +178,14 @@ def extract_cloud(p: Any) -> np.ndarray:
 
 
 def repack_solution(p_orig: Any, u_ap: np.ndarray) -> Any:
-    """Attach a computed solution back onto a copy of a DataFrame or DataArray.
+    """
+    Attach a computed solution back onto a copy of a DataFrame or DataArray.
 
     Parameters
     ----------
     p_orig : any
         Original input container (NumPy array, DataFrame, or DataArray).
-    u_ap : ndarray of float
+    u_ap : ndarray of float, shape (m,) or (m, t)
         Stationary ``(m,)`` or transient ``(m, t)`` solution array.
 
     Returns
@@ -177,8 +193,7 @@ def repack_solution(p_orig: Any, u_ap: np.ndarray) -> Any:
     any
         Container matching ``p_orig`` with solution columns attached, or ``u_ap``.
     """
-    # Mirror the caller's original tabular or labeled container without mutating
-    # it in place; plain NumPy inputs return the raw solution array unchanged.
+    # 1. Squeeze solution array and repack into a pandas DataFrame copy if applicable
     u = np.squeeze(np.asarray(u_ap))
     if "pandas" in sys.modules:
         import pandas as pd
@@ -192,6 +207,7 @@ def repack_solution(p_orig: Any, u_ap: np.ndarray) -> Any:
                     df[f"u_ap_t{k}"] = u[:, k]  # type: ignore
             return df
 
+    # 2. Repack into an xarray Dataset if the original input was an xarray DataArray
     if "xarray" in sys.modules:
         import xarray as xr
 
@@ -204,17 +220,19 @@ def repack_solution(p_orig: Any, u_ap: np.ndarray) -> Any:
                 ds["u_ap"] = ((xa.dims[0], "time"), u)
             return ds
 
+    # 3. Return the raw solution array unchanged for plain NumPy inputs
     return u_ap
 
 
 def solution_to_dataframe(p: np.ndarray, u_ap: np.ndarray) -> Any:
-    """Build a ``pandas.DataFrame`` with coordinates and nodal solution columns.
+    """
+    Build a ``pandas.DataFrame`` with coordinates and nodal solution columns.
 
     Parameters
     ----------
     p : ndarray of float, shape (m, 3)
         Point cloud coordinates and boundary flags.
-    u_ap : ndarray of float
+    u_ap : ndarray of float, shape (m,) or (m, t)
         Stationary ``(m,)`` or transient ``(m, t)`` solution array.
 
     Returns
@@ -226,7 +244,8 @@ def solution_to_dataframe(p: np.ndarray, u_ap: np.ndarray) -> Any:
         import pandas as pd
     except ImportError as exc:
         raise ImportError(
-            "Optional dependency 'pandas' is required for DataFrame export. Install it with `pip install pandas`."
+            "Optional dependency 'pandas' is required for DataFrame export. "
+            "Install it with `pip install pandas`."
         ) from exc
 
     # Assemble coordinate columns alongside either a single stationary 'u_ap'
@@ -243,13 +262,14 @@ def solution_to_dataframe(p: np.ndarray, u_ap: np.ndarray) -> Any:
 
 
 def solution_to_xarray(p: np.ndarray, u_ap: np.ndarray) -> Any:
-    """Build an ``xarray.Dataset`` with node coordinates and solution field ``u_ap``.
+    """
+    Build an ``xarray.Dataset`` with node coordinates and solution field ``u_ap``.
 
     Parameters
     ----------
     p : ndarray of float, shape (m, 3)
         Point cloud coordinates and boundary flags.
-    u_ap : ndarray of float
+    u_ap : ndarray of float, shape (m,) or (m, t)
         Stationary ``(m,)`` or transient ``(m, t)`` solution array.
 
     Returns
@@ -261,7 +281,8 @@ def solution_to_xarray(p: np.ndarray, u_ap: np.ndarray) -> Any:
         import xarray as xr
     except ImportError as exc:
         raise ImportError(
-            "Optional dependency 'xarray' is required for xarray export. Install it with `pip install xarray`."
+            "Optional dependency 'xarray' is required for xarray export. "
+            "Install it with `pip install xarray`."
         ) from exc
 
     # Store coordinates along the 'node' axis and index u_ap by ('node',) for

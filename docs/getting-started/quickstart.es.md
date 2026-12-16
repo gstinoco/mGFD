@@ -71,7 +71,7 @@ result.plot(save=True, filename="Poisson_Approximation")
 1. Usa el solver multimalla `NativeAMG` integrado en `mGFD`, diseñado para escalar a decenas de miles de nodos.
 2. Cambia a `device="cuda"` en una GPU NVIDIA con CuPy instalado sin modificar ninguna otra línea.
 
-Sobre esta nube de 1,694 nodos del Lago de Pátzcuaro, `NativeAMG` converge en 14 iteraciones con `RMSE = 1.28e-07`.
+Sobre esta nube de 1,694 nodos del Lago de Pátzcuaro, `NativeAMG` converge en 15 iteraciones con `RMSE = 1.28e-07`.
 
 ## 3. Simulaciones transitorias de calor y onda
 

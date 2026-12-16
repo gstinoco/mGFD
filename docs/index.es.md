@@ -136,7 +136,7 @@ print(result.error(u_exact))                                         # (5)!
 5. Compara el campo calculado contra `u_exact` y devuelve `rmse`, `max_abs` y `rel_l2` (RMSE de `4.33e-05` con solo 961 nodos, 44 veces menor que en segundo orden).
 
 ??? note "Detalle técnico: por qué no hace falta malla ni parámetros de ajuste"
-    En lugar de triangular el dominio, `mGFD` selecciona una estrella pequeña de vecinos alrededor de cada nodo y ajusta un polinomio de Taylor local mediante la pseudoinversa SVD de Moore-Penrose escalada por el radio de la estrella. No existen parámetros de forma que calibrar a mano; la misma formulación cubre operadores de segundo y cuarto orden, fronteras de Neumann por eliminación de nodo fantasma, integración parabólica automática con `BDF4` y filtrado resolvente de tercer orden para ondas. Consulta el [Modelo matemático](guide/mathematical-model.md) para ver todas las ecuaciones.
+    `mGFD` trabaja sin triangulación: alrededor de cada nodo selecciona una estrella pequeña de vecinos y ajusta un polinomio de Taylor local mediante la pseudoinversa SVD de Moore-Penrose escalada por el radio de la estrella. No existen parámetros de forma que calibrar a mano; la misma formulación cubre operadores de segundo y cuarto orden, fronteras de Neumann por eliminación de nodo fantasma, integración parabólica automática con `BDF4` y filtrado resolvente de tercer orden para ondas. Consulta el [Modelo matemático](guide/mathematical-model.md) para ver todas las ecuaciones.
 
 ## Respaldo institucional
 

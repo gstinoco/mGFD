@@ -1,9 +1,39 @@
-"""Example 05: Custom anisotropic advection-diffusion-reaction PDE.
+"""
+examples.05_custom_pde_operator - Custom Anisotropic Advection-Diffusion-Reaction PDE
 
-Demonstrates the general ``PDE(operator=...)`` interface with cross-derivative
-and reaction terms:
+Overview:
+    Demonstrates the general ``PDE(operator=...)`` interface with cross-derivative
+    and reaction terms:
+    ``u_t = -0.5 u_x - 0.2 u_y + 0.1 u_xx + 0.05 u_xy + 0.01 u_yy - 2.0 u + F(x, y, t)``.
 
-    u_t = -0.5 u_x - 0.2 u_y + 0.1 u_xx + 0.05 u_xy + 0.01 u_yy - 2.0 u + F(x, y, t)
+Public API:
+    main        Solve a custom anisotropic advection-diffusion-reaction PDE on a hexagon.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    August, 2026.
+Last Modification:
+    December, 2026.
 """
 
 import csv
@@ -16,7 +46,10 @@ from mGFD import PDE, Cloud, Dirichlet, Solver
 
 
 def main() -> None:
-    """Solve a custom anisotropic advection-diffusion-reaction PDE on a hexagon."""
+    """
+    Solve a custom anisotropic advection-diffusion-reaction PDE on a hexagon.
+    """
+    # 1. Generate a hexagonal point cloud with homogeneous Dirichlet boundaries.
     hexagon_contour = [
         (0.866, 0.50),
         (0.433, 1.00),
@@ -39,12 +72,10 @@ def main() -> None:
         )
 
     print(f"Generated {cloud}")
-
     domain = cloud.set_boundary(Dirichlet(0.0))
 
-    # Operator convention: [D, E, 2*A, B, 2*C, F] for
-    # L u = A u_xx + B u_xy + C u_yy + D u_x + E u_y + F u
-    # (factors of 2 match the 1/2 coefficients on dx^2 and dy^2 in Taylor's expansion).
+    # 2. Define the custom operator [D, E, 2*A, B, 2*C, F], initial state, and forcing.
+    # Factors of 2 match the 1/2 coefficients on dx^2 and dy^2 in Taylor's expansion.
     custom_operator = [
         -0.50,  # D: u_x
         -0.20,  # E: u_y
@@ -54,11 +85,45 @@ def main() -> None:
         -2.00,  # F: reaction term u
     ]
 
-    ic_fn = lambda x, y: np.exp(-50.0 * (x**2 + (y - 0.5) ** 2))
-    source_fn = lambda x, y, t: (
-        10.0 * np.sin(10.0 * np.pi * t) * np.exp(-100.0 * (x**2 + (y - 0.5) ** 2))
-    )
+    def ic_fn(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """
+        Evaluate the Gaussian initial concentration profile.
 
+        Parameters
+        ----------
+        x : ndarray of float, shape (m,)
+            Horizontal node coordinates.
+        y : ndarray of float, shape (m,)
+            Vertical node coordinates.
+
+        Returns
+        -------
+        ndarray of float, shape (m,)
+            Initial state values.
+        """
+        return np.exp(-50.0 * (x**2 + (y - 0.5) ** 2))
+
+    def source_fn(x: np.ndarray, y: np.ndarray, t: float) -> np.ndarray:
+        """
+        Evaluate the oscillatory localized source term.
+
+        Parameters
+        ----------
+        x : ndarray of float, shape (m,)
+            Horizontal node coordinates.
+        y : ndarray of float, shape (m,)
+            Vertical node coordinates.
+        t : float
+            Current simulation time.
+
+        Returns
+        -------
+        ndarray of float, shape (m,)
+            Forcing values at ``(x, y, t)``.
+        """
+        return 10.0 * np.sin(10.0 * np.pi * t) * np.exp(-100.0 * (x**2 + (y - 0.5) ** 2))
+
+    # 3. Solve with upwind advection stencils and plot the resulting animation.
     pde = PDE(operator=custom_operator, ic=ic_fn, source=source_fn, order=1)
     solver = Solver(domain, pde, nvec=15, cfl=0.3, upwind=True, verbose=True)
     result = solver.solve(t_span=(0.0, 1.0))

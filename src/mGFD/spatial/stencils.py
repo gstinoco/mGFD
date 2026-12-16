@@ -1,12 +1,12 @@
 """
-Spatial Stencils - Numba JIT Taylor & Neumann Stencil Solvers
+mGFD.spatial.stencils - Numba JIT Taylor and Neumann Stencil Solvers
 
 Overview:
     Contains the compiled Numba JIT routines that compute parameter-free Generalized Finite
     Difference (GFD) stencil coefficients for 2D unstructured point clouds:
       - Unified row-scaled Moore-Penrose SVD Taylor stencils at O(h^2), O(h^3), and O(h^4)
-      - Spectral Lebesgue stability cascade for 4th-order diffusive stars (O(h^4) -> O(h^3) -> O(h^2))
-      - Directional Neumann boundary normal-derivative stencils with cycle-free inward-ray fallback
+      - Spectral Lebesgue stability cascade for 4th-order stars (O(h^4) -> O(h^3) -> O(h^2))
+      - Directional Neumann normal-derivative stencils with cycle-free inward-ray fallback
       - Compact stencil assembly (diag, w) and matrix-free K @ x evaluation
 
 Public API:
@@ -63,12 +63,22 @@ NEUMANN_SYMMETRIC_LEBESGUE_MAX: float = 1.2
 
 def _parse_spatial_order(spatial_order: int) -> int:
     """
-    _parse_spatial_order
-    Validate the requested spatial Taylor reconstruction order (2 or 4).
+    Validate the requested spatial Taylor reconstruction order (``2`` or ``4``).
+
+    Parameters
+    ----------
+    spatial_order : int
+        Requested spatial Taylor order.
+
+    Returns
+    -------
+    order_int : int
+        Validated spatial order as a Python integer.
     """
     if isinstance(spatial_order, bool) or not isinstance(spatial_order, (int, np.integer)):
         raise ValueError(
-            f"spatial_order must be an integer in {SUPPORTED_SPATIAL_ORDERS}, got {type(spatial_order).__name__}."
+            f"spatial_order must be an integer in {SUPPORTED_SPATIAL_ORDERS}, "
+            f"got {type(spatial_order).__name__}."
         )
     order_int = int(spatial_order)
     if order_int not in SUPPORTED_SPATIAL_ORDERS:
@@ -83,13 +93,12 @@ def _solve_taylor_stencil_jit(
     dx: np.ndarray, dy: np.ndarray, L: np.ndarray, degree: int = 2
 ) -> Tuple[np.ndarray, bool]:
     """
-    _solve_taylor_stencil_jit
-    Compute Taylor stencil coefficients for degree 1 (2 terms), degree 2 (5 terms),
-    degree 3 (9 terms), or degree 4 (14 terms) via parameter-free, row-scaled
-    Moore-Penrose SVD.
+    Compute row-scaled Moore-Penrose SVD Taylor stencil coefficients.
 
-    Scaling local offsets by r_max = max_j sqrt(dx_j^2 + dy_j^2) preserves the exact
-    minimum-norm pseudoinverse M^+ L with O(1) conditioning across arbitrary domain scales.
+    Supports polynomial degrees 1 (2 terms), 2 (5 terms), 3 (9 terms), and
+    4 (14 terms). Scaling local offsets by ``r_max = max_j sqrt(dx_j^2 + dy_j^2)``
+    preserves the exact minimum-norm pseudoinverse ``M^+ L`` with ``O(1)``
+    conditioning across arbitrary domain scales.
 
     Parameters
     ----------
@@ -97,7 +106,7 @@ def _solve_taylor_stencil_jit(
         Neighbor x-offsets relative to central node.
     dy : ndarray of float, shape (nvec_i,)
         Neighbor y-offsets relative to central node.
-    L : ndarray of float
+    L : ndarray of float, shape (k,)
         Operator coefficients ``[D, E, A, B, C(, F)]`` or 14/15-term 4th-order vector.
     degree : {1, 2, 3, 4}, default=2
         Taylor polynomial degree.
@@ -195,8 +204,22 @@ def _solve_taylor_stencil_jit(
 @nb.njit(cache=True, fastmath=True)
 def _passes_lebesgue_jit(YY: np.ndarray, req_sign: float, max_lebesgue: float) -> bool:
     """
-    _passes_lebesgue_jit
-    Return True when central coefficient -sum(YY) matches req_sign and sum(|YY|) / |sum(YY)| <= max_lebesgue.
+    Check diagonal sign and Lebesgue ratio stability for a stencil coefficient vector.
+
+    Parameters
+    ----------
+    YY : ndarray of float, shape (nvec_i,)
+        Neighbor stencil coefficients.
+    req_sign : float
+        Required sign (``-1.0`` or ``+1.0``) for the central coefficient ``-sum(YY)``.
+    max_lebesgue : float
+        Maximum allowed Lebesgue ratio ``sum(|YY|) / |sum(YY)|``.
+
+    Returns
+    -------
+    passed : bool
+        ``True`` when the central coefficient matches ``req_sign`` and the
+        Lebesgue ratio does not exceed ``max_lebesgue``.
     """
     diag_val = -np.sum(YY)
     if (diag_val * req_sign) <= 0.0:
@@ -216,9 +239,31 @@ def _solve_high_order_stencil_jit(
     diag_sign_guard: int = 0,
 ) -> Tuple[np.ndarray, bool]:
     """
-    _solve_high_order_stencil_jit
-    Solve high-order Taylor stencil coefficients with spectral Lebesgue stability cascading
-    (O(h^4) -> O(h^3), returning ok=False to trigger O(h^2) fallback if both exceed max_lebesgue).
+    Solve high-order Taylor stencil coefficients with spectral Lebesgue cascading.
+
+    Attempts a 4th-order (14-monomial) stencil and steps down to 3rd-order
+    (9-monomial) on unstable one-sided stars, returning ``ok=False`` so the
+    caller can fall back to 2nd order when both exceed ``max_lebesgue``.
+
+    Parameters
+    ----------
+    dx : ndarray of float, shape (nvec_i,)
+        Neighbor x-offsets relative to the central node.
+    dy : ndarray of float, shape (nvec_i,)
+        Neighbor y-offsets relative to the central node.
+    L : ndarray of float, shape (k,)
+        Differential operator vector (5, 6, 14, or 15 entries).
+    max_lebesgue : float, default=6.0
+        Maximum allowed Lebesgue ratio for high-order stencils.
+    diag_sign_guard : int, default=0
+        Optional diagonal sign check (``0`` auto, ``-1`` negative, ``+1`` positive).
+
+    Returns
+    -------
+    YY : ndarray of float, shape (nvec_i,)
+        Computed neighbor stencil coefficients (zeros on failure).
+    ok : bool
+        ``True`` if a 4th- or 3rd-order stencil satisfied the stability guard.
     """
     # Determine whether the Lebesgue stability guard applies (positive-elliptic
     # operators require a negative diagonal; explicit upwind advection sets diag_sign_guard).
@@ -262,12 +307,43 @@ def _solve_neumann_stencil_jit(
     spatial_order: int = 2,
     max_lebesgue: float = NEUMANN_LEBESGUE_MAX,
 ) -> Tuple[float, np.ndarray]:
-    """Compute directional normal-derivative stencil coefficients for a Neumann node.
+    """
+    Compute directional normal-derivative stencil coefficients for a Neumann node.
 
     Reuses the parameter-free, row-scaled Moore-Penrose SVD Taylor solver
     (``L = [nx, ny, 0, 0, 0, 0]``) over strictly inward non-Neumann neighbors
     with a Lebesgue stability cascade (degree 4 -> 3 -> 2 -> 1) and a
     cycle-free closest-inward-ray two-point fallback.
+
+    Parameters
+    ----------
+    dx : ndarray of float, shape (nvec_i,)
+        Neighbor x-offsets relative to the Neumann boundary node.
+    dy : ndarray of float, shape (nvec_i,)
+        Neighbor y-offsets relative to the Neumann boundary node.
+    neigh_indices : ndarray of int, shape (nvec_i,)
+        Global node indices aligned with ``dx`` and ``dy``.
+    p_flags : ndarray of float, shape (m,)
+        Boundary classification flags from column 2 of the point cloud.
+    bc_types : ndarray of int32, shape (m,)
+        Per-node BC flags (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
+    has_neumann : bool
+        ``True`` when Neumann boundary nodes exist in the problem.
+    nx_i : float
+        Outward unit normal x-component at the Neumann node.
+    ny_i : float
+        Outward unit normal y-component at the Neumann node.
+    spatial_order : {2, 4}, default=2
+        Spatial Taylor reconstruction order.
+    max_lebesgue : float, default=2.5
+        Maximum Lebesgue ratio accepted in the directional cascade.
+
+    Returns
+    -------
+    w_diag : float
+        Central stencil coefficient for the Neumann node.
+    w_out : ndarray of float, shape (nvec_i,)
+        Neighbor stencil coefficients aligned with ``neigh_indices``.
     """
     nvec_i = dx.shape[0]
     w_out = np.zeros(nvec_i, dtype=np.float64)
@@ -367,34 +443,40 @@ def _compute_cloud_stencil_jit(
     neumann_lebesgue_max: float = NEUMANN_LEBESGUE_MAX,
     allow_deg3_o2: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Compute the compact stencil representation (diag, w) for all nodes in parallel.
+    """
+    Compute the compact stencil representation ``(diag, w)`` for all nodes in parallel.
 
     Parameters
     ----------
-    p : m x 3 ndarray
-        Point cloud [x, y, flag].
-    vec : m x nvec ndarray[int]
-        Neighbor indices per node (padded with -1).
-    L : 5,6,14,15 ndarray
-        Operator coefficients [D, E, A, B, C(, F)] or 14/15-term.
-    bc_types : m ndarray[int32]
-        Node classification (0=inner, 1=Dirichlet, 2=Neumann).
-    normals : m x 2 ndarray
-        Unit outward normal vectors.
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    vec : ndarray of int, shape (m, nvec)
+        Neighbor indices per node padded with ``-1``.
+    L : ndarray of float, shape (k,)
+        Operator coefficients ``[D, E, A, B, C(, F)]`` or 14/15-term vector.
+    bc_types : ndarray of int32, shape (m,)
+        Node classification (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
+    normals : ndarray of float, shape (m, 2)
+        Unit outward boundary normal vectors.
     has_neumann : bool
-        True if any Neumann boundary nodes exist.
-    spatial_order : int
-        Spatial Taylor reconstruction order (2 or 4).
-    diag_sign_guard : int
-        Optional O4 diagonal sign guard (0=auto, -1/<0, +1/>0).
+        ``True`` if any Neumann boundary nodes exist.
+    spatial_order : {2, 4}, default=2
+        Spatial Taylor reconstruction order.
+    diag_sign_guard : int, default=0
+        Optional high-order diagonal sign guard (``0`` auto, ``-1`` negative, ``+1`` positive).
+    neumann_lebesgue_max : float, default=2.5
+        Maximum Lebesgue ratio accepted for Neumann directional stencils.
+    allow_deg3_o2 : bool, default=True
+        Allow degree-3 (9-monomial) cubic error cancellation on ``spatial_order=2`` stars.
 
     Returns
     -------
-    diag : m ndarray
-        Central coefficients.
-    w : m x nvec ndarray
-        Neighbor coefficients ordered to match vec indices.
+    diag : ndarray of float, shape (m,)
+        Central stencil coefficients.
+    w : ndarray of float, shape (m, nvec)
+        Neighbor stencil coefficients ordered to match ``vec`` indices.
     """
+    # 1. Initialize output stencil arrays and diagonal-sign guard
     m = p.shape[0]
     nvec = vec.shape[1]
     diag = np.zeros(m, dtype=np.float64)
@@ -402,8 +484,6 @@ def _compute_cloud_stencil_jit(
     p_flags = p[:, 2]
     F_react = L[14] if L.shape[0] >= 15 else (L[5] if L.shape[0] == 6 else 0.0)
 
-    # Determine whether degree-3 stencils on spatial_order=2 require a Lebesgue
-    # diagonal-sign check (matches _solve_high_order_stencil_jit).
     if diag_sign_guard != 0:
         check_leb_o2 = True
         req_sign_o2 = 1.0 if diag_sign_guard > 0 else -1.0
@@ -417,11 +497,11 @@ def _compute_cloud_stencil_jit(
         )
         req_sign_o2 = -1.0
 
-    # Evaluate every node stencil independently in parallel across CPU threads.
+    # 2. Evaluate node stencils independently in parallel across CPU threads
     for i in nb.prange(m):  # type: ignore
         is_neumann = has_neumann and (bc_types[i] == 2)
         if p[i, 2] == 0 or is_neumann:
-            # Pack non-padded (-1) neighbor coordinate offsets for star i
+            # 3. Pack non-padded (-1) neighbor coordinate offsets for star i
             nvec_i = 0
             for j in range(nvec):
                 if vec[i, j] != -1:
@@ -443,6 +523,7 @@ def _compute_cloud_stencil_jit(
                     neigh_indices[idx] = v1
                     idx += 1
 
+            # 4. Solve Neumann or interior Taylor stencil coefficients
             if is_neumann:
                 # Neumann boundary row: discrete outward normal derivative du/dn
                 diag_val, YY = _solve_neumann_stencil_jit(
@@ -499,7 +580,7 @@ def _compute_cloud_stencil_jit(
                         YY, valid_YY = YY_o2, True
                 diag_val = (-np.sum(YY) + F_react) if valid_YY else 1.0
 
-            # Scatter compact neighbor coefficients back into the padded (m, nvec) layout
+            # 5. Scatter compact neighbor coefficients back into the padded (m, nvec) layout
             diag[i] = diag_val
             if valid_YY:
                 idx = 0
@@ -519,8 +600,23 @@ def _compute_K_matvec_numba(
     x: np.ndarray, diag: np.ndarray, w: np.ndarray, vec: np.ndarray
 ) -> np.ndarray:
     """
-    _compute_K_matvec_numba
-    Parallel Numba kernel to apply stencil (diag, w, vec) directly to vector x.
+    Apply compact stencil representation ``(diag, w, vec)`` to vector ``x`` in parallel.
+
+    Parameters
+    ----------
+    x : ndarray of float, shape (m,)
+        Input nodal vector.
+    diag : ndarray of float, shape (m,)
+        Central stencil coefficients.
+    w : ndarray of float, shape (m, nvec)
+        Neighbor stencil coefficients aligned with ``vec``.
+    vec : ndarray of int, shape (m, nvec)
+        Neighbor indices per node padded with ``-1``.
+
+    Returns
+    -------
+    y : ndarray of float, shape (m,)
+        Resulting nodal vector ``K @ x``.
     """
     m = x.shape[0]
     nvec = vec.shape[1]

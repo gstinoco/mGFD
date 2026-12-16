@@ -1,6 +1,6 @@
 # Solvers y GPU
 
-`mGFD` separa la física del problema (nube, fronteras y ecuación) del motor de álgebra lineal. El mismo script puede usar factorización dispersa directa (`spsolve`), métodos iterativos de Krylov (`cg`, `bicgstab`, `gmres`), multimalla algebraica integrada (`NativeAMG`), `PyAMG` opcional o GPU NVIDIA CUDA cambiando uno o dos argumentos en `Solver`.
+`mGFD` separa la física del problema (nube, fronteras y ecuación) del motor de álgebra lineal. El mismo script corre con factorización dispersa directa (`spsolve`), métodos iterativos de Krylov (`cg`, `bicgstab`, `gmres`), multimalla algebraica integrada (`NativeAMG`), `PyAMG` opcional o GPU NVIDIA CUDA con solo ajustar uno o dos argumentos en `Solver`.
 
 ## ¿Qué solver conviene elegir?
 
@@ -106,6 +106,6 @@ u, info = bicgstab(op, rhs, rtol=1e-10)
     `NativeAMG` (`mGFD.solvers.amg`) es un ciclo V de multimalla algebraica por agregación sin dependencias externas que corre en CPU con Numba y en VRAM con CUDA:
     1. **Eliminación exacta de Dirichlet y normalización de signo:** `LinearSystemSolver` elimina las filas identidad de Dirichlet antes de armar la jerarquía y normaliza el signo de cada fila interior ($D_s A x = D_s b$) para conservar diagonal positiva.
     2. **Selección automática SA-AMG frente a UA-AMG:** antes de agregar nodos, `NativeAMG` mide la asimetría escalada $\alpha_{\text{asym}} = \|D^{-1} A - (D^{-1} A)^T\|_F / \|D^{-1} A\|_F$. En operadores simétricos o moderadamente asimétricos ($\alpha_{\text{asym}} \le 0.50$) usa agregación suavizada (SA-AMG); en transporte upwind muy asimétrico ($\alpha_{\text{asym}} > 0.50$) cambia a agregación sin suavizado (UA-AMG).
-    3. **Suavizadores dedicados y arranque en caliente:** en CPU aplica Gauss-Seidel simétrico compilado con Numba (compatible con PCG); en CUDA ejecuta un ciclo V fusionado (`@cp.fuse()`) de Jacobi amortiguado residente en VRAM. En problemas transitorios la jerarquía se construye una vez en $t = 0$ y cada paso parte de $\mathbf{u}^n$.
+    3. **Suavizadores dedicados y arranque en caliente:** en CPU aplica Gauss-Seidel simétrico compilado con Numba (con cambio automático a Gauss-Seidel simétrico paralelo por bloques en nubes grandes con alta localidad), acompañado de una factorización LU densa en Numba para el nivel más grueso y espacios de trabajo Krylov preasignados. En CUDA todo el ciclo V multinivel de Jacobi amortiguado se captura en un solo CUDA Graph con kernels nativos en CUDA C (`cp.RawModule`) residentes en VRAM. En problemas transitorios la jerarquía se construye una vez en $t = 0$ y cada paso parte de $\mathbf{u}^n$.
 
 Siguiente paso: aprende a cargar nubes externas, exportar a ParaView y guardar animaciones en [Archivos y visualización](io-and-visualization.md).

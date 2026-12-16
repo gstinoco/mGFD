@@ -1,15 +1,19 @@
 """
-Test Cloud Generator - Unit tests for point generation routines
+tests.test_cloud_generator - Unit Tests for Point Cloud Generation
 
 Overview:
-    This file contains the unit tests for validating the point generation algorithms of mGFD,
-    ensuring that the boundary and interior points are distributed according to the expected rules.
+    Unit tests for the mGFD 2D point cloud generation routines, covering boundary helpers,
+    spacing guards, multi-region exclusivity, JIT polygon containment with holes, boundary
+    preservation, region thinning, CLI command dispatch, and Bridson Poisson-disk parity.
 
 Public API:
-    test_boundary_generation               Validates the boundary generation algorithm.
-    test_multi_region_regular_exclusivity  Validates mutual exclusivity of multi-region regular cloud generation.
-    test_multi_region_natural_exclusivity  Validates mutual exclusivity of multi-region natural cloud generation.
-    test_multi_contour_jit_containment    Validates JIT multi-contour ray casting logic with holes.
+    test_boundary_helpers_and_spacing                                  Validate boundary helpers and spacing guard.
+    test_multi_region_exclusivity                                      Validate multi-region cloud exclusivity.
+    test_multi_contour_jit_containment                                 Validate JIT multi-contour containment.
+    test_preserve_boundary                                             Validate boundary vertex preservation.
+    test_reduce_points_by_region                                       Validate uniform region thinning.
+    test_cloud_cli_help_and_commands                                   Validate mgfd-cloud CLI help dispatch.
+    test_bridson_poisson_minimum_separation_and_classification_parity  Validate Bridson spacing and Numba parity.
 
 Credits:
     All the codes presented below were developed by:
@@ -18,9 +22,10 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
-        Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
-        Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
         Aula CIMNE-Morelia. México.
         SIIIA MATH: Soluciones de Ingeniería. México.
 
@@ -34,7 +39,7 @@ Credits:
 Date:
     August, 2026.
 Last Modification:
-    September, 2026.
+    December, 2026.
 """
 
 import csv
@@ -56,7 +61,21 @@ from mGFD.cloud_generator.geometry import (
 
 
 def _read_interior_points(csv_path: str) -> Tuple[np.ndarray, np.ndarray]:
-    """Read interior nodes grouped by region without external pandas dependency."""
+    """
+    Read interior nodes grouped by region from a generated CSV file.
+
+    Parameters
+    ----------
+    csv_path : str
+        Path to the generated cloud CSV file.
+
+    Returns
+    -------
+    r1_int : ndarray of float, shape (n1, 2)
+        Interior node coordinates belonging to region 1.
+    r2_int : ndarray of float, shape (n2, 2)
+        Interior node coordinates belonging to region 2.
+    """
     r1_int, r2_int = [], []
     with open(csv_path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -71,7 +90,19 @@ def _read_interior_points(csv_path: str) -> Tuple[np.ndarray, np.ndarray]:
 
 
 def _read_boundary_points(csv_path: str) -> np.ndarray:
-    """Read boundary nodes from generated CSV without external pandas dependency."""
+    """
+    Read boundary nodes from a generated CSV file.
+
+    Parameters
+    ----------
+    csv_path : str
+        Path to the generated cloud CSV file.
+
+    Returns
+    -------
+    pts : ndarray of float, shape (nb, 2)
+        Boundary node coordinates ``[x, y]``.
+    """
     pts = []
     with open(csv_path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -81,94 +112,64 @@ def _read_boundary_points(csv_path: str) -> np.ndarray:
     return np.array(pts)
 
 
-def test_boundary_generation() -> None:
+def test_boundary_helpers_and_spacing() -> None:
     """
-    test_boundary_generation
-    Validates that the boundary generation calculation creates the expected number of nodes.
-
-    A square domain of 1x1 with a spacing of 0.5 must yield at least 8 boundary nodes.
+    Validate boundary sampling, cyclic traversal order, vertex deduplication, and spacing guard.
     """
-    # 1. Test initialization
-    contour = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-    cloud_size = 0.5
+    # 1. Basic boundary sampling on a unit square
+    square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    p = generate_boundary_points(square, 0.5)
+    assert isinstance(p, np.ndarray) and p.shape[1] == 2 and p.shape[0] >= 4
 
-    # 2. Execution
-    p = generate_boundary_points(contour, cloud_size)
+    # 2. Cyclic perimeter traversal order on a counter-clockwise rectangle
+    rect = [(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (0.0, 1.0)]
+    pts = generate_boundary_points(rect, cloud_size=1.0)
+    assert np.isclose(pts[0, 1], 0.0) and np.isclose(pts[1, 1], 0.0) and pts[1, 0] > pts[0, 0]
 
-    # 3. Assertions
-    assert isinstance(p, np.ndarray)
-    assert p.shape[1] == 2
-    assert p.shape[0] >= 4
+    # 3. Duplicate closing vertex removal
+    dedup = extract_preserved_boundary(square + [square[0]])
+    assert len(dedup) == 4
+    assert np.allclose(dedup[0], [0.0, 0.0]) and np.allclose(dedup[-1], [0.0, 1.0])
+
+    # 4. Domain-scale lower bound on dense contours (span 2.0 -> safe minimum 2.0 / 250 = 0.008)
+    angles = np.linspace(0.0, 2.0 * np.pi, 5000, endpoint=False)
+    circle = [(float(np.cos(a)), float(np.sin(a))) for a in angles]
+    assert calculate_cloud_size(circle) >= 0.008
 
 
-def test_multi_region_regular_exclusivity(tmp_path: Path) -> None:
+@pytest.mark.parametrize("method", ["regular", "natural"])
+def test_multi_region_exclusivity(tmp_path: Path, method: str) -> None:
     """
-    test_multi_region_regular_exclusivity
-    Validates that interior points generated via Regular distribution strictly respect region boundaries.
+    Validate that regular and natural interior generation respects nested region boundaries.
     """
-    # 1. Test initialization
-    csv_in = str(tmp_path / "domain_reg.csv")
-    csv_out = str(tmp_path / "cloud_reg.csv")
+    # 1. Build nested two-region contour input
+    csv_in = str(tmp_path / f"domain_{method}.csv")
+    csv_out = str(tmp_path / f"cloud_{method}.csv")
     outer = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
     inner = [(0.3, 0.3), (0.7, 0.3), (0.7, 0.7), (0.3, 0.7)]
     poly_inner = Polygon(inner)
 
-    with open(csv_in, "w") as f:
+    with open(csv_in, "w", encoding="utf-8") as f:
         f.write("x,y,region\n")
         for x, y in outer:
             f.write(f"{x},{y},1\n")
         for x, y in inner:
             f.write(f"{x},{y},2\n")
 
-    # 2. Execution
-    res = generate_cloud_regular(csv_in, csv_out, inside_regions=True, cloud_size=0.08, save=False)
+    # 2. Generate cloud and verify region exclusivity
+    gen = generate_cloud_regular if method == "regular" else generate_cloud_natural
+    res = gen(csv_in, csv_out, inside_regions=True, cloud_size=0.08, save=False)
     assert res["success"] is True
 
-    # 3. Assertions
     r1_int, r2_int = _read_interior_points(csv_out)
-
-    assert len(r1_int) > 0
-    assert len(r2_int) > 0
-    assert shapely.contains_xy(poly_inner, r1_int[:, 0], r1_int[:, 1]).sum() == 0
-    assert (~shapely.contains_xy(poly_inner, r2_int[:, 0], r2_int[:, 1])).sum() == 0
-
-
-def test_multi_region_natural_exclusivity(tmp_path: Path) -> None:
-    """
-    test_multi_region_natural_exclusivity
-    Validates that interior points generated via Natural distribution strictly respect region boundaries.
-    """
-    # 1. Test initialization
-    csv_in = str(tmp_path / "domain_nat.csv")
-    csv_out = str(tmp_path / "cloud_nat.csv")
-    outer = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-    inner = [(0.3, 0.3), (0.7, 0.3), (0.7, 0.7), (0.3, 0.7)]
-    poly_inner = Polygon(inner)
-
-    with open(csv_in, "w") as f:
-        f.write("x,y,region\n")
-        for x, y in outer:
-            f.write(f"{x},{y},1\n")
-        for x, y in inner:
-            f.write(f"{x},{y},2\n")
-
-    # 2. Execution
-    res = generate_cloud_natural(csv_in, csv_out, inside_regions=True, cloud_size=0.08, save=False)
-    assert res["success"] is True
-
-    # 3. Assertions
-    r1_int, r2_int = _read_interior_points(csv_out)
-
-    assert len(r1_int) > 0
-    assert len(r2_int) > 0
+    assert len(r1_int) > 0 and len(r2_int) > 0
     assert shapely.contains_xy(poly_inner, r1_int[:, 0], r1_int[:, 1]).sum() == 0
     assert (~shapely.contains_xy(poly_inner, r2_int[:, 0], r2_int[:, 1])).sum() == 0
 
 
 def test_multi_contour_jit_containment() -> None:
     """
-    test_multi_contour_jit_containment
-    Validates that _is_point_in_multipoly_with_holes_jit correctly classifies points with holes.
+    Validate that ``_is_point_in_multipoly_with_holes_jit`` classifies points with holes.
     """
     # 1. Test initialization
     ext = np.array([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)], dtype=np.float64)
@@ -191,112 +192,35 @@ def test_multi_contour_jit_containment() -> None:
     )
 
 
-def test_preserve_boundary_regular(tmp_path: Path) -> None:
+@pytest.mark.parametrize("method", ["regular", "natural"])
+def test_preserve_boundary(tmp_path: Path, method: str) -> None:
     """
-    test_preserve_boundary_regular
-    Validates that preserve_boundary=True keeps exact boundary coordinates without resampling.
+    Validate that ``preserve_boundary=True`` keeps exact boundary vertices in generated clouds.
     """
-    # 1. Test initialization
-    csv_in = str(tmp_path / "pentagon_in.csv")
-    csv_out = str(tmp_path / "pentagon_out.csv")
+    # 1. Write pentagon contour input
+    csv_in = str(tmp_path / f"pentagon_{method}_in.csv")
+    csv_out = str(tmp_path / f"pentagon_{method}_out.csv")
     contour = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 2.0), (0.0, 1.0)]
 
-    with open(csv_in, "w") as f:
+    with open(csv_in, "w", encoding="utf-8") as f:
         f.write("x,y,region\n")
         for x, y in contour:
             f.write(f"{x},{y},1\n")
 
-    # 2. Execution
-    res = generate_cloud_regular(
-        csv_in, csv_out, cloud_size=0.3, preserve_boundary=True, save=False
-    )
+    # 2. Generate cloud and verify preserved boundary coordinates
+    gen = generate_cloud_regular if method == "regular" else generate_cloud_natural
+    res = gen(csv_in, csv_out, cloud_size=0.3, preserve_boundary=True, save=False)
     assert res["success"] is True
 
-    # 3. Assertions
     b_pts = _read_boundary_points(csv_out)
     assert len(b_pts) == len(contour)
     assert np.allclose(b_pts, np.array(contour))
-
-
-def test_preserve_boundary_natural(tmp_path: Path) -> None:
-    """
-    test_preserve_boundary_natural
-    Validates that preserve_boundary=True keeps exact boundary coordinates in natural Poisson distribution.
-    """
-    # 1. Test initialization
-    csv_in = str(tmp_path / "pentagon_nat_in.csv")
-    csv_out = str(tmp_path / "pentagon_nat_out.csv")
-    contour = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 2.0), (0.0, 1.0)]
-
-    with open(csv_in, "w") as f:
-        f.write("x,y,region\n")
-        for x, y in contour:
-            f.write(f"{x},{y},1\n")
-
-    # 2. Execution
-    res = generate_cloud_natural(
-        csv_in, csv_out, cloud_size=0.3, preserve_boundary=True, save=False
-    )
-    assert res["success"] is True
-
-    # 3. Assertions
-    b_pts = _read_boundary_points(csv_out)
-    assert len(b_pts) == len(contour)
-    assert np.allclose(b_pts, np.array(contour))
-
-
-def test_calculate_cloud_size_bounding_box_guard() -> None:
-    """
-    test_calculate_cloud_size_bounding_box_guard
-    Validates that calculate_cloud_size enforces domain-scale lower bound when contour is ultra-dense.
-    """
-    # 1. Test initialization: 5000 points on unit circle (span = 2.0, perimeter step ~ 0.00125)
-    angles = np.linspace(0, 2 * np.pi, 5000, endpoint=False)
-    contour = [(float(np.cos(a)), float(np.sin(a))) for a in angles]
-
-    # 2. Execution
-    h = calculate_cloud_size(contour)
-
-    # 3. Assertions: bounding box span is 2.0 -> safe minimum is 2.0 / 250.0 = 0.008
-    assert h >= 0.008
-
-
-def test_boundary_preservation_cyclic_order() -> None:
-    """
-    test_boundary_preservation_cyclic_order
-    Validates that generate_boundary_points preserves cyclic perimeter traversal order.
-    """
-    # 1. Test initialization: rectangle oriented counter-clockwise
-    contour = [(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (0.0, 1.0)]
-
-    # 2. Execution
-    pts = generate_boundary_points(contour, cloud_size=1.0)
-
-    # 3. Assertions: first point is near (0,0), then along bottom edge y=0, then along x=3
-    assert np.isclose(pts[0, 1], 0.0)
-    assert np.isclose(pts[1, 1], 0.0)
-    assert pts[1, 0] > pts[0, 0]
-
-
-def test_extract_preserved_boundary_dedup() -> None:
-    """
-    test_extract_preserved_boundary_dedup
-    Validates that extract_preserved_boundary removes duplicate closing vertex without losing unique points.
-    """
-    # 1. Test initialization
-    closed_contour = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]
-
-    # 2. Execution
-    pts = extract_preserved_boundary(closed_contour)
-
-    # 3. Assertions
-    assert len(pts) == 4
-    assert np.allclose(pts[0], [0.0, 0.0])
-    assert np.allclose(pts[-1], [0.0, 1.0])
 
 
 def test_reduce_points_by_region(tmp_path: Path) -> None:
-    """Validates single-pass and multi-pass uniform thinning of region 1 while preserving subregions."""
+    """
+    Validate uniform thinning of region 1 while preserving all nodes in subregions.
+    """
     from mGFD.cloud_generator import reduce_points_by_region
 
     src_csv = tmp_path / "cloud_full.csv"
@@ -318,8 +242,10 @@ def test_reduce_points_by_region(tmp_path: Path) -> None:
     assert len(reg1) < 32 and len(reg2) == 5
 
 
-def test_cloud_cli_help_and_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Validates mgfd-cloud CLI --help formatting and end-to-end generate/reduce dispatch."""
+def test_cloud_cli_help_and_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Validate ``mgfd-cloud`` CLI ``--help`` output for top-level and subcommand entry points.
+    """
     from mGFD.cloud_generator.cli import main as cli_main
 
     for argv in (
@@ -331,3 +257,42 @@ def test_cloud_cli_help_and_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         with pytest.raises(SystemExit) as exc:
             cli_main()
         assert exc.value.code == 0
+
+
+def test_bridson_poisson_minimum_separation_and_classification_parity() -> None:
+    """
+    Validate Bridson 2D Poisson-disk minimum separation and Numba/Shapely classification parity.
+    """
+    from scipy.spatial import cKDTree
+    from shapely.geometry import LineString
+
+    from mGFD.cloud_generator.classification import classify_nodes
+    from mGFD.cloud_generator.sampling import poisson_disk_sampling
+
+    outer = [(0.0, 0.0), (2.0, 0.0), (2.0, 0.4), (0.0, 0.4)]
+    hole = [(0.8, 0.1), (1.2, 0.1), (1.2, 0.3), (0.8, 0.3)]
+    poly = Polygon(outer).difference(Polygon(hole))
+    radius = 0.05
+
+    pts = poisson_disk_sampling(poly, radius=radius)
+    assert len(pts) > 50
+    arr = np.asarray(pts, dtype=np.float64)
+    dists, _ = cKDTree(arr).query(arr, k=2)
+    assert float(np.min(dists[:, 1])) >= radius * (1.0 - 1e-12)
+    assert bool(np.all(shapely.contains_xy(poly, arr[:, 0], arr[:, 1])))
+
+    # Verify Numba exact point-to-segment classification matches Shapely distance identically
+    probe = np.vstack([np.asarray(outer), np.asarray(hole), arr[:40]])
+    regs = [1] * len(probe)
+    h = 0.05
+    labels_numba = classify_nodes(probe, regs, [outer, hole], cloud_size=h, inside_regions=False)
+
+    tol = h * 0.05
+    geoms = shapely.points(probe[:, 0], probe[:, 1])
+    outer_ls = LineString(outer + [outer[0]])
+    hole_ls = LineString(hole + [hole[0]])
+    expected_bnd = (shapely.distance(geoms, outer_ls) <= tol) | (
+        shapely.distance(geoms, hole_ls) <= tol
+    )
+    labels_shapely = np.where(expected_bnd, "boundary", "interior").tolist()
+    assert labels_numba == labels_shapely

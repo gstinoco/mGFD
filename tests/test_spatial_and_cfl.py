@@ -1,19 +1,20 @@
 """
-Test Spatial and CFL - Unit tests for neighbor search, SVD stencils, and CFL estimation
+tests.test_spatial_and_cfl - Unit Tests for Spatial Stencils, Neighbors, and CFL
 
 Overview:
-    Validates geometric neighbor search (quadrant-balanced and upwind), characteristic spacing,
-    explicit/implicit CFL time step estimation, adaptive CFL transient solves, scale invariance
-    across 6 orders of magnitude at O(h^2) and O(h^4), quadratic consistency on non-elliptic
-    operators, and reaction-term diagonal assembly.
+    Validates geometric neighbor search (quadrant-balanced and upwind), characteristic node
+    spacing, explicit and implicit CFL time step estimation, adaptive CFL transient solves,
+    scale invariance across 6 orders of magnitude at O(h^2) and O(h^4), quadratic consistency
+    on non-elliptic operators, reaction-term diagonal assembly, and degree-3 O(h^2) convergence.
 
 Public API:
-    test_find_distances_and_node_spacing                            Validates search radius and (h_min, h_avg) spacing.
-    test_compute_neighbors_balanced_and_upwind                      Validates balanced 9-node stars and upwind bias + zero-speed fallback.
-    test_estimate_cfl_dt_and_explicit_parabolic_scaling             Validates parabolic/hyperbolic CFL and O(h^2/4nu) explicit limit.
-    test_adaptive_cfl_transient_solvers                             Validates autonomous CFL step selection for 1st/2nd-order PDEs.
-    test_scale_invariance_order2_and_order4                         Validates scale invariance across 6 orders of magnitude.
-    test_quadratic_consistency_and_reaction_diagonal                Validates exact quadratic reproduction and F_react diagonal shift.
+    test_find_distances_and_node_spacing                        Validate search radius and (h_min, h_avg) spacing.
+    test_compute_neighbors_balanced_and_upwind                  Validate balanced 9-node stars and upwind bias.
+    test_estimate_cfl_dt_and_explicit_parabolic_scaling         Validate parabolic/hyperbolic CFL and explicit limit.
+    test_adaptive_cfl_transient_solvers                         Validate automatic CFL step selection for orders 1/2.
+    test_scale_invariance_order2_and_order4                     Validate scale invariance across 6 orders of magnitude.
+    test_quadratic_consistency_and_reaction_diagonal            Validate quadratic reproduction and reaction diagonal.
+    test_o2_degree3_quadratic_convergence_on_irregular_cloud    Validate O(h^2) slope on jittered unstructured clouds.
 
 Credits:
     All the codes presented below were developed by:
@@ -22,6 +23,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -58,7 +60,9 @@ from mGFD.temporal.cfl import estimate_cfl_dt
 
 
 def test_find_distances_and_node_spacing() -> None:
-    """Validates search radius (1.5 * h_max) and characteristic (h_min, h_avg) spacing."""
+    """
+    Validate search radius (``1.5 * h_max``) and characteristic ``(h_min, h_avg)`` spacing.
+    """
     p11 = generate_square_cloud(11)
     dist = find_distances(p11)
     assert np.isclose(dist, 0.15, atol=1e-3)
@@ -70,7 +74,9 @@ def test_find_distances_and_node_spacing() -> None:
 
 
 def test_compute_neighbors_balanced_and_upwind() -> None:
-    """Validates quadrant-balanced stabilization at 9 nodes, upwind directional bias, and zero-speed fallback."""
+    """
+    Validate quadrant-balanced 9-node stars, upwind directional bias, and zero-speed fallback.
+    """
     p = generate_square_cloud(11)
     vec = compute_neighbors(p, 20)
     assert vec.shape == (len(p), 20)
@@ -91,7 +97,9 @@ def test_compute_neighbors_balanced_and_upwind() -> None:
 
 
 def test_estimate_cfl_dt_and_explicit_parabolic_scaling() -> None:
-    """Validates parabolic/hyperbolic CFL, O(h^2 / 4nu) explicit scaling, and exact linspace alignment."""
+    """
+    Validate parabolic and hyperbolic CFL estimates, explicit scaling, and ``linspace`` alignment.
+    """
     p_sq = generate_square_cloud(15)
     L_ht = np.array([0.0, 0.0, 0.4, 0.0, 0.4, 0.0], dtype=np.float64)
 
@@ -110,7 +118,10 @@ def test_estimate_cfl_dt_and_explicit_parabolic_scaling() -> None:
 
 @pytest.mark.parametrize("order", [1, 2])
 def test_adaptive_cfl_transient_solvers(order: int) -> None:
-    """Validates automatic dt and t_steps resolution via cfl in Solver for order=1 and order=2."""
+    """
+    Validate automatic ``dt`` and ``t_steps`` selection via ``cfl`` in ``Solver`` for orders 1
+    and 2.
+    """
     p = generate_square_cloud(10)
     if order == 1:
         v = 0.2
@@ -142,7 +153,9 @@ def test_adaptive_cfl_transient_solvers(order: int) -> None:
 
 @pytest.mark.parametrize("scale", [1e-4, 1e-2, 1.0, 1e2])
 def test_scale_invariance_order2_and_order4(scale: float) -> None:
-    """Validates exact scale invariance of row-scaled SVD stencils at O(h^2) and O(h^4)."""
+    """
+    Validate scale invariance of row-scaled SVD stencils at O(h^2) and O(h^4).
+    """
     p_unit = generate_square_cloud(n=15, jitter=0.16, seed=17)
     p = p_unit.copy()
     p[:, 0] *= scale
@@ -203,7 +216,9 @@ def test_scale_invariance_order2_and_order4(scale: float) -> None:
 
 
 def test_quadratic_consistency_and_reaction_diagonal() -> None:
-    """Validates exact quadratic reproduction on non-elliptic operators and reaction diagonal shifts."""
+    """
+    Validate exact quadratic reproduction on non-elliptic operators and reaction diagonal shifts.
+    """
     p = generate_square_cloud(n=15, jitter=0.18, seed=29)
     vec = compute_neighbors(p, 15, min_neighbors=9)
     inner = p[:, 2] == 0.0
@@ -237,7 +252,9 @@ def test_quadratic_consistency_and_reaction_diagonal() -> None:
 
 
 def test_o2_degree3_quadratic_convergence_on_irregular_cloud() -> None:
-    """Validates true O(h^2) convergence on jittered unstructured clouds via degree-3 Taylor cancellation."""
+    """
+    Validate O(h^2) convergence on jittered unstructured clouds via degree-3 Taylor cancellation.
+    """
     u_ex = lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)
     src = lambda x, y: -2.0 * (np.pi**2) * np.sin(np.pi * x) * np.sin(np.pi * y)
 

@@ -48,27 +48,28 @@ logger = logging.getLogger(__name__)
 
 @nb.njit(cache=True, fastmath=True)
 def _generate_boundary_points_jit(contour: np.ndarray, cloud_size: float) -> np.ndarray:
-    """Numba JIT helper to interpolate points along each segment of a boundary contour.
+    """
+    Numba JIT helper to interpolate points along each segment of a boundary contour.
 
     Parameters
     ----------
-    contour : n x 2 ndarray
+    contour : ndarray of float, shape (n, 2)
         Ordered contour coordinates.
     cloud_size : float
         Target spacing between perimeter points.
 
     Returns
     -------
-    points : m x 2 ndarray
+    points : ndarray of float, shape (m, 2)
         Interpolated (x, y) boundary coordinates.
     """
-    # Preallocate an expandable coordinate buffer since Numba cannot append Python lists.
+    # 1. Preallocate an expandable coordinate buffer since Numba cannot append Python lists.
     n_pts = contour.shape[0]
     capacity = n_pts * 10
     out = np.zeros((capacity, 2), dtype=np.float64)
     count = 0
 
-    # Walk each boundary edge and place uniformly spaced samples along the segment.
+    # 2. Walk each boundary edge and place uniformly spaced samples along the segment.
     for i in range(n_pts - 1):
         x1, y1 = contour[i, 0], contour[i, 1]
         x2, y2 = contour[i + 1, 0], contour[i + 1, 1]
@@ -98,7 +99,8 @@ def _generate_boundary_points_jit(contour: np.ndarray, cloud_size: float) -> np.
 
 
 def generate_boundary_points(contour: List[Tuple[float, float]], cloud_size: float) -> np.ndarray:
-    """Generate uniformly spaced boundary points along a contour preserving order.
+    """
+    Generate uniformly spaced boundary points along a contour preserving order.
 
     Parameters
     ----------
@@ -109,16 +111,17 @@ def generate_boundary_points(contour: List[Tuple[float, float]], cloud_size: flo
 
     Returns
     -------
-    ndarray of float, shape (m, 2)
+    boundary_points : ndarray of float, shape (m, 2)
         Deduplicated boundary coordinates.
     """
     if len(contour) < 2:
         return np.empty((0, 2))
 
+    # 1. Resample contour segments in compiled Numba code.
     contour_arr = np.array(contour, dtype=np.float64)
     boundary_points = _generate_boundary_points_jit(contour_arr, cloud_size)
 
-    # Snap to a 0.1 * cloud_size tolerance grid to merge coincident corner endpoints,
+    # 2. Snap to a 0.1 * cloud_size tolerance grid to merge coincident corner endpoints,
     # then sort unique indices to keep the original cyclic perimeter traversal order.
     if len(boundary_points) > 0:
         rounded_points = np.round(boundary_points / (cloud_size * 0.1)) * (cloud_size * 0.1)
@@ -130,7 +133,8 @@ def generate_boundary_points(contour: List[Tuple[float, float]], cloud_size: flo
 
 
 def extract_preserved_boundary(contour: List[Tuple[float, float]]) -> np.ndarray:
-    """Extract exact boundary vertices from a contour, dropping a duplicate closing point.
+    """
+    Extract exact boundary vertices from a contour, dropping a duplicate closing point.
 
     Parameters
     ----------
@@ -139,7 +143,7 @@ def extract_preserved_boundary(contour: List[Tuple[float, float]]) -> np.ndarray
 
     Returns
     -------
-    ndarray of float, shape (m, 2)
+    points : ndarray of float, shape (m, 2)
         Sanitized boundary coordinate array.
     """
     if len(contour) < 2:
@@ -153,11 +157,12 @@ def extract_preserved_boundary(contour: List[Tuple[float, float]]) -> np.ndarray
 
 
 def check_boundary_interior_consistency(boundary_points: np.ndarray, cloud_size: float) -> None:
-    """Warn when the interior spacing exceeds three times the average boundary step size.
+    """
+    Warn when the interior spacing exceeds three times the average boundary step size.
 
     Parameters
     ----------
-    boundary_points : m x 2 ndarray
+    boundary_points : ndarray of float, shape (m, 2)
         Boundary coordinates.
     cloud_size : float
         Target interior spacing.
@@ -176,6 +181,7 @@ def check_boundary_interior_consistency(boundary_points: np.ndarray, cloud_size:
                     logger.warning(
                         f"mGFD Warning: High disparity between interior spacing ({cloud_size:.4e}) "
                         f"and boundary spacing ({h_b:.4e}, ratio={ratio:.1f}). "
-                        f"Disproportionately dense boundaries relative to the interior may degrade Generalized "
-                        f"Finite Difference stencil condition numbers and solver accuracy."
+                        "Disproportionately dense boundaries relative to the interior may degrade "
+                        "Generalized Finite Difference stencil condition numbers and solver "
+                        "accuracy."
                     )

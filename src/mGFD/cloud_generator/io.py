@@ -45,14 +45,35 @@ import numpy as np
 
 
 def _load_regions_geojson(json_file: str) -> List[List[Tuple[float, float]]]:
-    """Extract ordered exterior and interior hole rings from a GeoJSON Polygon/MultiPolygon file."""
+    """
+    Extract ordered exterior and interior hole rings from a GeoJSON file.
+
+    Parameters
+    ----------
+    json_file : str
+        Path to a GeoJSON or JSON file containing Polygon or MultiPolygon features.
+
+    Returns
+    -------
+    regions : list of list of tuple of float
+        Ordered list of extracted coordinate rings ``(x, y)``.
+    """
+    # 1. Read JSON payload and initialize the region ring accumulator.
     with open(json_file, "r", encoding="utf-8") as f:
         payload = json.load(f)
 
     regions: List[List[Tuple[float, float]]] = []
 
-    # Recursively walk GeoJSON containers and collect every Polygon/MultiPolygon ring
+    # 2. Recursively walk GeoJSON containers and collect Polygon/MultiPolygon rings.
     def _collect(obj: Any) -> None:
+        """
+        Recursively collect Polygon and MultiPolygon coordinate rings.
+
+        Parameters
+        ----------
+        obj : any
+            Parsed GeoJSON mapping (FeatureCollection, Feature, or Geometry).
+        """
         if not isinstance(obj, dict):
             return
         gtype = obj.get("type")
@@ -78,21 +99,22 @@ def _load_regions_geojson(json_file: str) -> List[List[Tuple[float, float]]]:
 
 
 def load_regions(csv_file: str) -> List[List[Tuple[float, float]]]:
-    """Parse boundary contours from a CSV ('x', 'y', optional 'region') or GeoJSON/JSON
+    """
+    Parse boundary contours from a CSV or GeoJSON/JSON polygon file.
 
-    polygon file, returning contours ordered by region (exterior first, holes following).
+    Returns contours ordered by region (exterior first, holes following).
 
     Parameters
     ----------
     csv_file : str
-        Path to the input CSV or GeoJSON file.
+        Path to the input CSV (``'x'``, ``'y'``, optional ``'region'``) or GeoJSON file.
 
     Returns
     -------
-    regions : List[List[Tuple[float, float]]]
+    regions : list of list of (float, float)
         Ordered list of region contours.
     """
-    # Dispatch GeoJSON files directly; otherwise parse CSV rows grouped by 'region'
+    # 1. Dispatch GeoJSON files directly; otherwise read CSV rows grouped by 'region'.
     if os.path.splitext(csv_file)[1].lower() in (".geojson", ".json"):
         return _load_regions_geojson(csv_file)
 
@@ -135,6 +157,7 @@ def load_regions(csv_file: str) -> List[List[Tuple[float, float]]]:
             except ValueError:
                 continue
 
+    # 2. Assemble ordered region lists from parsed CSV rows.
     regions: List[List[Tuple[float, float]]] = []
     if has_region_column and regions_dict:
         try:
@@ -152,17 +175,18 @@ def load_regions(csv_file: str) -> List[List[Tuple[float, float]]]:
 def export_to_csv(
     points: np.ndarray, classifications: List[str], regions_list: List[int], output_file: str
 ) -> bool:
-    """Write generated point cloud coordinates, region IDs, and classifications to CSV,
+    """
+    Write generated point cloud coordinates, region IDs, and classifications to CSV.
 
-    then verify that the written row count matches the input array.
+    Verifies that the written row count matches the input coordinate array.
 
     Parameters
     ----------
-    points : m x 2 ndarray
-        Node coordinates [x, y].
-    classifications : List[str]
-        Node labels ('boundary' or 'interior').
-    regions_list : List[int]
+    points : ndarray of float, shape (m, 2)
+        Node coordinates ``[x, y]``.
+    classifications : list of str
+        Node labels (``'boundary'`` or ``'interior'``).
+    regions_list : list of int
         Region identifier per node.
     output_file : str
         Target CSV file path.
@@ -170,9 +194,10 @@ def export_to_csv(
     Returns
     -------
     success : bool
-        True if written and verified, False otherwise.
+        ``True`` if written and verified, ``False`` otherwise.
     """
     try:
+        # 1. Normalize target path, ensure parent directory exists, and validate lengths.
         if not output_file.lower().endswith(".csv"):
             output_file += ".csv"
 
@@ -181,24 +206,31 @@ def export_to_csv(
         if len(points) != len(classifications) or len(points) != len(regions_list):
             return False
 
-        # Write standardized columns and re-count rows to confirm intact disk output
+        # 2. Write standardized columns in buffered chunks and verify exact row count on disk.
+        pts_arr = np.asarray(points, dtype=np.float64)
+        n_rows = len(pts_arr)
+        xs = pts_arr[:, 0].tolist() if n_rows > 0 else []
+        ys = pts_arr[:, 1].tolist() if n_rows > 0 else []
+
         with open(output_file, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=["x", "y", "region", "classification"])
-            writer.writeheader()
-            for i in range(len(points)):
-                writer.writerow(
-                    {
-                        "x": points[i, 0],
-                        "y": points[i, 1],
-                        "region": regions_list[i],
-                        "classification": classifications[i],
-                    }
+            f.write("x,y,region,classification\n")
+            chunk = 8192
+            for start in range(0, n_rows, chunk):
+                end = start + chunk
+                f.writelines(
+                    f"{x},{y},{r},{c}\n"
+                    for x, y, r, c in zip(
+                        xs[start:end],
+                        ys[start:end],
+                        regions_list[start:end],
+                        classifications[start:end],
+                    )
                 )
 
-        with open(output_file, "r", newline="", encoding="utf-8") as f:
-            written_rows = sum(1 for _ in csv.DictReader(f))
+        with open(output_file, "rb") as f:
+            written_rows = f.read().count(b"\n") - 1
 
-        return written_rows == len(points)
+        return written_rows == n_rows
 
     except Exception:
         return False

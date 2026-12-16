@@ -1,19 +1,39 @@
-"""Generalized partial differential equation definitions for mGFD.
+"""
+mGFD.oop.pde - Generalized Linear PDE Definitions
 
-Public API
-----------
-PDE
-    Unified linear PDE specification supporting arbitrary 2nd- and 4th-order
-    operators plus convenience classmethods for Poisson, Heat, Wave, and
-    Advection-Diffusion equations.
+Overview:
+    Defines the ``PDE`` specification class supporting arbitrary 2nd-order and 4th-order
+    linear differential operators alongside factory constructors for Poisson, Heat, Wave,
+    and Advection-Diffusion equations.
 
-Credits
--------
-Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
-and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
-Based on Tinoco-Guerrero et al., Computers & Mathematics with Applications
-195 (2025) 396-418, https://doi.org/10.1016/j.camwa.2025.07.034.
+Public API:
+    PDE                         Unified linear PDE specification and convenience factories.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    August, 2026.
+Last Modification:
+    December, 2026.
 """
 
 from typing import Any, Callable, List, Optional, Tuple, Union
@@ -26,7 +46,8 @@ FieldSpec = Optional[Union[Callable, float, Any]]
 
 
 class PDE:
-    """Linear partial differential equation definition on a 2D domain.
+    """
+    Linear partial differential equation definition on a 2D domain.
 
     Represents stationary (`order=0`: $L u = F$), first-order transient
     (`order=1`: $u_t = L u + F$), or second-order transient
@@ -47,11 +68,11 @@ class PDE:
         6-element vector ``[D, E, 2*A, B, 2*C, F_react]`` (or 5-element without
         reaction), or a 14/15-element vector for explicit 4th-order operators
         with ``spatial_order=4``.
-    source : callable, float, or ndarray, optional
+    source : callable, float, or ndarray of float, shape (m,) or (m, t), optional
         Forcing term ``F(x, y)`` or ``F(x, y, t)``.
-    ic : callable, float, or ndarray, optional
+    ic : callable, float, or ndarray of float, shape (m,), optional
         Initial state ``u(x, y, t_0)`` for transient problems.
-    g : callable, float, or ndarray, optional
+    g : callable, float, or ndarray of float, shape (m,), optional
         Initial velocity ``u_t(x, y, t_0)`` for second-order wave problems.
     coef : any, optional
         Optional physical parameters forwarded to analytical callables.
@@ -81,7 +102,10 @@ class PDE:
         damping: Optional[float] = None,
         alpha: Optional[float] = None,
     ) -> None:
-        # Convert and validate the spatial differential operator vector (5, 6, 14, or 15 terms).
+        """
+        Validate the operator vector and store PDE configuration attributes.
+        """
+        # 1. Convert and validate the spatial differential operator vector (5, 6, 14, or 15 terms).
         self.operator: Optional[np.ndarray] = None
         if operator is not None:
             op_arr = np.asarray(operator)
@@ -91,6 +115,7 @@ class PDE:
                 )
             self.operator = op_arr
 
+        # 2. Store forcing, initial conditions, time order, and optional wave parameters.
         self.source = source
         self.ic = ic
         self.g = g
@@ -101,11 +126,12 @@ class PDE:
 
     @classmethod
     def poisson(cls, source: FieldSpec = 0.0, coef: Optional[Any] = None) -> "PDE":
-        """Build a stationary Poisson PDE $u_{xx} + u_{yy} = f(x, y)$.
+        """
+        Build a stationary Poisson PDE $u_{xx} + u_{yy} = f(x, y)$.
 
         Parameters
         ----------
-        source : callable, float, or ndarray, default=0.0
+        source : callable, float, or ndarray of float, shape (m,), default=0.0
             Right-hand side forcing term ``f(x, y)``.
         coef : any, optional
             Optional physical parameters forwarded to callables.
@@ -125,15 +151,16 @@ class PDE:
         source: FieldSpec = None,
         coef: Optional[Any] = None,
     ) -> "PDE":
-        """Build a transient heat equation $u_t = \\nu (u_{xx} + u_{yy}) + F$.
+        """
+        Build a transient heat equation $u_t = \\nu (u_{xx} + u_{yy}) + F$.
 
         Parameters
         ----------
         nu : float, default=1.0
             Thermal diffusivity coefficient $\\nu$.
-        ic : callable, float, or ndarray, optional
+        ic : callable, float, or ndarray of float, shape (m,), optional
             Initial temperature field ``u(x, y, t_0)``.
-        source : callable, float, or ndarray, optional
+        source : callable, float, or ndarray of float, shape (m,) or (m, t), optional
             Optional heat source ``F(x, y, t)``.
         coef : any, optional
             Optional physical parameters forwarded to callables.
@@ -164,17 +191,18 @@ class PDE:
         alpha: Optional[float] = None,
         coef: Optional[Any] = None,
     ) -> "PDE":
-        """Build a wave equation $u_{tt} + \\eta u_t = c^2 (u_{xx} + u_{yy}) + F$.
+        """
+        Build a wave equation $u_{tt} + \\eta u_t = c^2 (u_{xx} + u_{yy}) + F$.
 
         Parameters
         ----------
         c : float, default=1.0
             Wave propagation speed.
-        ic : callable, float, or ndarray, optional
+        ic : callable, float, or ndarray of float, shape (m,), optional
             Initial displacement ``u(x, y, t_0)``.
-        g : callable, float, or ndarray, default=0.0
+        g : callable, float, or ndarray of float, shape (m,), default=0.0
             Initial velocity ``u_t(x, y, t_0)``.
-        source : callable, float, or ndarray, optional
+        source : callable, float, or ndarray of float, shape (m,) or (m, t), optional
             Optional external forcing ``F(x, y, t)``.
         damping : float, optional
             Velocity damping coefficient $\\eta$.
@@ -213,7 +241,8 @@ class PDE:
         order: int = 1,
         coef: Optional[Any] = None,
     ) -> "PDE":
-        """Build an advection-diffusion-reaction PDE.
+        """
+        Build an advection-diffusion-reaction PDE.
 
         Defines $u_t = \\nu \\nabla^2 u - v_x u_x - v_y u_y + \\sigma u + F$
         for `order=1`, or the stationary problem
@@ -227,9 +256,9 @@ class PDE:
             Isotropic diffusion coefficient.
         reaction : float, default=0.0
             Linear reaction coefficient $\\sigma$.
-        ic : callable, float, or ndarray, optional
+        ic : callable, float, or ndarray of float, shape (m,), optional
             Initial state (used when ``order=1``).
-        source : callable, float, or ndarray, optional
+        source : callable, float, or ndarray of float, shape (m,) or (m, t), optional
             Forcing term ``F(x, y)`` or ``F(x, y, t)``.
         order : {0, 1}, default=1
             ``1`` for transient evolution, ``0`` for stationary balance.
@@ -259,5 +288,8 @@ class PDE:
         )
 
     def __repr__(self) -> str:
+        """
+        Return a string representation of the PDE order and operator vector.
+        """
         op_str = self.operator.tolist() if self.operator is not None else None
         return f"PDE(order={self.order}, operator={op_str})"

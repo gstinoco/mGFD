@@ -1,5 +1,5 @@
 """
-Linear Solvers - Preconditioned Krylov Methods and Algebraic Multigrid (AMG)
+mGFD.solvers.linear_solvers - Preconditioned Krylov Methods and Algebraic Multigrid
 
 Overview:
     Provides scalable linear algebra backends for large-scale meshless point clouds (>20,000 nodes)
@@ -23,7 +23,7 @@ Public API:
     SUPPORTED_PRECONDITIONERS   Tuple of supported preconditioner names.
     SUPPORTED_AMG_BACKENDS      Tuple of supported AMG backend selectors.
     NativeAMG                   Zero-dependency Smoothed Aggregation AMG hierarchy (CPU & CUDA).
-    LinearSystemSolver          Reusable pre-factored / preconditioned linear solver with warm start.
+    LinearSystemSolver          Reusable pre-factored / preconditioned solver with warm start.
     solve_linear_system         One-shot convenience wrapper to solve A x = b.
 
 Credits:
@@ -33,6 +33,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -59,6 +60,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from mGFD.solvers._krylov import CPUKrylovWorkspace, CUDAKrylovWorkspace, nrm2_cpu
 from mGFD.solvers.amg import (  # noqa: F401
     SUPPORTED_AMG_BACKENDS,
     NativeAMG,
@@ -86,12 +88,13 @@ SUPPORTED_PRECONDITIONERS: Tuple[str, ...] = (
 
 
 def _parse_linear_solver(linear_solver: Optional[str]) -> str:
-    """Validate and normalize a linear solver identifier, resolving common aliases.
+    """
+    Validate and normalize a linear solver identifier, resolving common aliases.
 
     Parameters
     ----------
-    linear_solver : Optional[str]
-        Solver name ('spsolve', 'cg', 'bicgstab', 'gmres', 'amg') or alias.
+    linear_solver : str, optional
+        Solver name (``'spsolve'``, ``'cg'``, ``'bicgstab'``, ``'gmres'``, ``'amg'``) or alias.
 
     Returns
     -------
@@ -102,7 +105,8 @@ def _parse_linear_solver(linear_solver: Optional[str]) -> str:
         return "spsolve"
     if not isinstance(linear_solver, str):
         raise ValueError(
-            f"Unsupported linear_solver '{linear_solver}'. Supported solvers: {SUPPORTED_LINEAR_SOLVERS}."
+            f"Unsupported linear_solver '{linear_solver}'. "
+            f"Supported solvers: {SUPPORTED_LINEAR_SOLVERS}."
         )
     key = linear_solver.strip().lower().replace("-", "_")
     aliases = {
@@ -115,18 +119,20 @@ def _parse_linear_solver(linear_solver: Optional[str]) -> str:
     key = aliases.get(key, key)
     if key not in SUPPORTED_LINEAR_SOLVERS:
         raise ValueError(
-            f"Unsupported linear_solver '{linear_solver}'. Supported solvers: {SUPPORTED_LINEAR_SOLVERS}."
+            f"Unsupported linear_solver '{linear_solver}'. "
+            f"Supported solvers: {SUPPORTED_LINEAR_SOLVERS}."
         )
     return key
 
 
 def _parse_preconditioner(preconditioner: Optional[str]) -> str:
-    """Validate and normalize a preconditioner identifier, resolving common aliases.
+    """
+    Validate and normalize a preconditioner identifier, resolving common aliases.
 
     Parameters
     ----------
-    preconditioner : Optional[str]
-        Preconditioner name ('none', 'jacobi', 'ilu', 'amg') or None.
+    preconditioner : str, optional
+        Preconditioner name (``'none'``, ``'jacobi'``, ``'ilu'``, ``'amg'``) or ``None``.
 
     Returns
     -------
@@ -137,7 +143,8 @@ def _parse_preconditioner(preconditioner: Optional[str]) -> str:
         return "none"
     if not isinstance(preconditioner, str):
         raise ValueError(
-            f"Unsupported preconditioner '{preconditioner}'. Supported preconditioners: {SUPPORTED_PRECONDITIONERS}."
+            f"Unsupported preconditioner '{preconditioner}'. "
+            f"Supported preconditioners: {SUPPORTED_PRECONDITIONERS}."
         )
     key = preconditioner.strip().lower().replace("-", "_")
     aliases = {
@@ -150,7 +157,8 @@ def _parse_preconditioner(preconditioner: Optional[str]) -> str:
     key = aliases.get(key, key)
     if key not in SUPPORTED_PRECONDITIONERS:
         raise ValueError(
-            f"Unsupported preconditioner '{preconditioner}'. Supported preconditioners: {SUPPORTED_PRECONDITIONERS}."
+            f"Unsupported preconditioner '{preconditioner}'. "
+            f"Supported preconditioners: {SUPPORTED_PRECONDITIONERS}."
         )
     return key
 
@@ -165,47 +173,59 @@ def _call_krylov(
     max_iter: int,
     restart: Optional[int] = None,
 ) -> Tuple[Any, int, int]:
-    """Invoke a SciPy or CuPy Krylov solver (cg, bicgstab, gmres) with version-safe rtol/tol arguments
+    """
+    Invoke a SciPy or CuPy Krylov solver with version-safe tolerance arguments.
 
-    and exact iteration counting via callback.
+    Supports ``cg``, ``bicgstab``, and ``gmres`` while tracking exact iteration
+    counts through a callback.
 
     Parameters
     ----------
-    solver_fn : Callable
+    solver_fn : callable
         SciPy or CuPy iterative solver function.
-    A : n x n spmatrix
+    A : scipy.sparse.spmatrix or cupyx.scipy.sparse.spmatrix, shape (n, n)
         Sparse linear operator.
-    b : n ndarray
+    b : ndarray of float, shape (n,) or cupy.ndarray
         Right-hand side vector.
-    M : Optional
-        Preconditioner LinearOperator or None.
-    x0 : Optional
+    M : LinearOperator, optional
+        Preconditioner operator, or ``None`` for unpreconditioned solves.
+    x0 : ndarray of float, shape (n,) or cupy.ndarray, optional
         Optional initial guess vector.
     tol : float
         Relative residual tolerance.
     max_iter : int
         Maximum number of iterations.
-    restart : Optional[int]
-        Restart parameter for GMRES (ignored for cg/bicgstab).
+    restart : int, optional
+        Restart parameter for GMRES (ignored for CG and BiCGSTAB).
 
     Returns
     -------
-    x : n ndarray
+    x : ndarray of float, shape (n,) or cupy.ndarray
         Computed solution iterate.
     info : int
-        Convergence exit code (0 = converged).
+        Convergence exit code (``0`` indicates convergence).
     iters : int
         Number of Krylov iterations executed.
     """
+    # 1. Configure iteration-counting callback and shared solver arguments
     iters = [0]
 
     def _cb(_: Any) -> None:
+        """
+        Increment the Krylov iteration counter on each solver callback.
+
+        Parameters
+        ----------
+        _ : any
+            Residual norm or iterate passed by the SciPy/CuPy Krylov driver.
+        """
         iters[0] += 1
 
     kwargs: dict[str, Any] = {"x0": x0, "M": M, "maxiter": int(max_iter), "callback": _cb}
     if restart is not None:
         kwargs["restart"] = int(restart)
 
+    # 2. Dispatch solver call across SciPy and CuPy tolerance keyword conventions
     try:
         if restart is not None:
             x, info = solver_fn(
@@ -228,12 +248,12 @@ def _call_krylov(
 
 class LinearSystemSolver:
     """
-    LinearSystemSolver
-    Reusable linear system solver supporting direct LU, preconditioned Krylov (PCG, BiCGSTAB, GMRES),
-    and Algebraic Multigrid (PyAMG / NativeAMG) on CPU and CUDA GPU backends.
+    Reusable linear system solver for CPU and CUDA GPU sparse operators.
 
-    Factorization and preconditioner setup execute once in __init__ so later calls run O(1) triangular
-    solves or warm-started preconditioned Krylov solves across hundreds of transient time steps.
+    Supports direct sparse LU, preconditioned Krylov methods (PCG, BiCGSTAB,
+    GMRES), and Algebraic Multigrid (PyAMG / NativeAMG). Factorization and
+    preconditioner setup run once in ``__init__`` so repeated calls execute
+    triangular solves or warm-started Krylov iterations across transient steps.
     """
 
     def __init__(
@@ -247,13 +267,15 @@ class LinearSystemSolver:
         amg_backend: str = "auto",
         gmres_restart: int = 50,
         verbose: bool = False,
+        allow_parallel_spmv: bool = True,
     ) -> None:
-        """Initialize and build the direct factorization or preconditioner for ``A``.
+        """
+        Initialize and build the direct factorization or preconditioner for ``A``.
 
         Parameters
         ----------
-        A : scipy.sparse.spmatrix
-            Global sparse system matrix of shape ``(m, m)``.
+        A : scipy.sparse.spmatrix, shape (m, m)
+            Global sparse system matrix.
         method : {'spsolve', 'cg', 'pcg', 'bicgstab', 'gmres', 'amg'}, default='spsolve'
             Linear solver strategy.
         preconditioner : {'none', 'jacobi', 'ilu', 'amg'}, optional
@@ -270,6 +292,8 @@ class LinearSystemSolver:
             Restart basis size for GMRES.
         verbose : bool, default=False
             Enable structured solver logs.
+        allow_parallel_spmv : bool, default=True
+            Permit multithreaded CPU sparse matrix-vector products.
         """
         # 1. Validate inputs and resolve method/preconditioner defaults
         self.method = _parse_linear_solver(method)
@@ -300,6 +324,8 @@ class LinearSystemSolver:
         self._active_idx_gpu: Any = None
         self._diri_idx_gpu: Any = None
         self._M_op: Any = None
+        self._cpu_krylov: Optional[CPUKrylovWorkspace] = None
+        self._cuda_krylov: Optional[CUDAKrylovWorkspace] = None
         self._effective_krylov: str = self.method
 
         # 2. Direct sparse LU path
@@ -347,15 +373,27 @@ class LinearSystemSolver:
         elif self.method == "cg" and not is_sym:
             if self.verbose:
                 logger.warning(
-                    "\tReduced system is non-symmetric; delegating from CG to BiCGSTAB with the same preconditioner."
+                    "\tReduced system is non-symmetric; delegating from CG to BiCGSTAB "
+                    "with the same preconditioner."
                 )
             self._effective_krylov = "bicgstab"
         else:
             self._effective_krylov = self.method
 
-        # 5. Build preconditioner once on target hardware
+        # 5. Build preconditioner and reusable fused Krylov workspace once on target hardware
         if self.device == "cpu":
             self._M_op = self._build_preconditioner_cpu(A_pos)
+            if self._effective_krylov in ("cg", "bicgstab"):
+                diag_p = np.asarray(A_pos.diagonal(), dtype=np.float64)
+                diag_inv_p = np.where(np.abs(diag_p) > 1e-15, 1.0 / diag_p, 1.0)
+                m_fn = self._M_op.matvec if self._M_op is not None else None
+                self._cpu_krylov = CPUKrylovWorkspace(
+                    A_pos,
+                    precond_kind=self.preconditioner,
+                    M_fn=m_fn,
+                    diag_inv=diag_inv_p,
+                    allow_parallel=allow_parallel_spmv,
+                )
         else:
             import cupy as cp
             import cupyx.scipy.sparse as cpsp
@@ -366,20 +404,40 @@ class LinearSystemSolver:
             self._active_idx_gpu = cp.where(cp.asarray(active_mask))[0]
             self._diri_idx_gpu = cp.where(cp.asarray(is_diri))[0]
             self._M_op = self._build_preconditioner_cuda(A_pos)
+            if self._effective_krylov in ("cg", "bicgstab"):
+                diag_p = np.asarray(A_pos.diagonal(), dtype=np.float64)
+                diag_inv_gpu = cp.asarray(
+                    np.where(np.abs(diag_p) > 1e-15, 1.0 / diag_p, 1.0), dtype=cp.float64
+                )
+                m_fn_gpu = (
+                    self._M_op.matvec
+                    if (self._M_op is not None and self.preconditioner not in ("none", "jacobi"))
+                    else None
+                )
+                stride = 1 if self.preconditioner in ("amg", "ilu") else 4
+                self._cuda_krylov = CUDAKrylovWorkspace(
+                    self._A_pos_gpu,
+                    precond_kind=self.preconditioner,
+                    M_fn=m_fn_gpu,
+                    diag_inv_gpu=diag_inv_gpu,
+                    check_every=stride,
+                )
 
     def _build_preconditioner_cpu(self, A_pos: sp.csr_matrix) -> Any:
-        """Build the requested CPU preconditioner LinearOperator for positive-diagonal matrix A_pos.
+        """
+        Build the CPU preconditioner ``LinearOperator`` for positive-diagonal ``A_pos``.
 
         Parameters
         ----------
-        A_pos : n x n csr_matrix
+        A_pos : scipy.sparse.csr_matrix, shape (n, n)
             Reduced active sparse system matrix.
 
         Returns
         -------
-        M : Optional
-            SciPy LinearOperator or None.
+        M : scipy.sparse.linalg.LinearOperator or None
+            Constructed CPU preconditioner operator, or ``None`` if disabled.
         """
+        # 1. Handle disabled and Jacobi diagonal preconditioners
         n = int(A_pos.shape[0])
         if self.preconditioner == "none":
             return None
@@ -387,6 +445,8 @@ class LinearSystemSolver:
             diag = np.asarray(A_pos.diagonal(), dtype=np.float64)
             diag_inv = np.where(np.abs(diag) > 1e-15, 1.0 / diag, 1.0)
             return spla.LinearOperator((n, n), matvec=lambda x: diag_inv * x, dtype=np.float64)
+
+        # 2. Build incomplete LU preconditioner with Jacobi fallback on singular pivots
         if self.preconditioner == "ilu":
             try:
                 ilu = spla.spilu(A_pos.tocsc(), drop_tol=1e-4, fill_factor=10)
@@ -394,11 +454,14 @@ class LinearSystemSolver:
             except RuntimeError:
                 if self.verbose:
                     logger.warning(
-                        "\tCPU spilu encountered a singular pivot; falling back to Jacobi preconditioner."
+                        "\tCPU spilu encountered a singular pivot; "
+                        "falling back to Jacobi preconditioner."
                     )
                 diag = np.asarray(A_pos.diagonal(), dtype=np.float64)
                 diag_inv = np.where(np.abs(diag) > 1e-15, 1.0 / diag, 1.0)
                 return spla.LinearOperator((n, n), matvec=lambda x: diag_inv * x, dtype=np.float64)
+
+        # 3. Build Algebraic Multigrid preconditioner
         if self.preconditioner == "amg":
             M_amg, engine = _build_amg_preconditioner(
                 A_pos, device="cpu", amg_backend=self.amg_backend, verbose=self.verbose
@@ -408,18 +471,20 @@ class LinearSystemSolver:
         return None
 
     def _build_preconditioner_cuda(self, A_pos: sp.csr_matrix) -> Any:
-        """Build the requested CUDA VRAM-resident preconditioner LinearOperator for A_pos.
+        """
+        Build the CUDA VRAM-resident preconditioner ``LinearOperator`` for ``A_pos``.
 
         Parameters
         ----------
-        A_pos : n x n csr_matrix
-            CPU copy of reduced active sparse matrix.
+        A_pos : scipy.sparse.csr_matrix, shape (n, n)
+            Host copy of the reduced active sparse system matrix.
 
         Returns
         -------
-        M : Optional
-            CuPy LinearOperator or None.
+        M : cupyx.scipy.sparse.linalg.LinearOperator or None
+            Constructed CUDA preconditioner operator, or ``None`` if disabled.
         """
+        # 1. Import CuPy sparse modules and handle disabled or Jacobi preconditioners
         import cupy as cp
         import cupyx.scipy.sparse as cpsp
         import cupyx.scipy.sparse.linalg as cpspla
@@ -431,6 +496,8 @@ class LinearSystemSolver:
             diag = np.asarray(A_pos.diagonal(), dtype=np.float64)
             diag_inv = cp.asarray(np.where(np.abs(diag) > 1e-15, 1.0 / diag, 1.0), dtype=cp.float64)
             return cpspla.LinearOperator((n, n), matvec=lambda x: diag_inv * x, dtype=np.float64)
+
+        # 2. Build GPU incomplete LU preconditioner with Jacobi fallback on singular pivots
         if self.preconditioner == "ilu":
             try:
                 ilu = cpspla.spilu(cpsp.csc_matrix(A_pos), drop_tol=1e-4, fill_factor=10)
@@ -438,7 +505,8 @@ class LinearSystemSolver:
             except RuntimeError:
                 if self.verbose:
                     logger.warning(
-                        "\tCUDA spilu encountered a singular pivot; falling back to GPU Jacobi preconditioner."
+                        "\tCUDA spilu encountered a singular pivot; "
+                        "falling back to GPU Jacobi preconditioner."
                     )
                 diag = np.asarray(A_pos.diagonal(), dtype=np.float64)
                 diag_inv = cp.asarray(
@@ -447,6 +515,8 @@ class LinearSystemSolver:
                 return cpspla.LinearOperator(
                     (n, n), matvec=lambda x: diag_inv * x, dtype=np.float64
                 )
+
+        # 3. Build GPU Algebraic Multigrid preconditioner
         if self.preconditioner == "amg":
             M_amg, engine = _build_amg_preconditioner(
                 A_pos, device="cuda", amg_backend=self.amg_backend, verbose=self.verbose
@@ -456,21 +526,22 @@ class LinearSystemSolver:
         return None
 
     def solve(self, b: Any, x0: Optional[Any] = None) -> Tuple[Any, bool, int]:
-        """Solve ``A x = b`` using the pre-configured linear solver.
+        """
+        Solve ``A x = b`` using the pre-configured linear solver.
 
         Accepts NumPy arrays on CPU and CuPy arrays on CUDA, staying resident in
         GPU VRAM across transient time steps when CuPy vectors are supplied.
 
         Parameters
         ----------
-        b : ndarray or cupy.ndarray
-            Right-hand side vector of length ``m``.
-        x0 : ndarray or cupy.ndarray, optional
+        b : ndarray of float, shape (m,) or cupy.ndarray
+            Right-hand side vector.
+        x0 : ndarray of float, shape (m,) or cupy.ndarray, optional
             Initial guess for warm-started Krylov iterations.
 
         Returns
         -------
-        x : ndarray or cupy.ndarray
+        x : ndarray of float, shape (m,) or cupy.ndarray
             Solution vector matching the input array backend.
         converged : bool
             ``True`` when direct factorization or Krylov iteration converged.
@@ -514,26 +585,36 @@ class LinearSystemSolver:
             b_pos = self._row_sign * b_act
             x0_in = np.asarray(x0, dtype=np.float64)[self._active_mask] if x0 is not None else None
 
-            if float(np.linalg.norm(b_pos)) == 0.0:
+            if nrm2_cpu(b_pos) == 0.0:
                 return u_out, True, 0
 
-            solver_map: dict[str, Callable] = {
-                "cg": spla.cg,
-                "bicgstab": spla.bicgstab,
-                "gmres": spla.gmres,
-            }
-            solver_fn = solver_map[self._effective_krylov]
-            restart = self.gmres_restart if self._effective_krylov == "gmres" else None
-            x_act, info, iters = _call_krylov(
-                solver_fn,
-                self._A_pos_cpu,
-                b_pos,
-                self._M_op,
-                x0_in,
-                self.tol,
-                self.max_iter,
-                restart=restart,
-            )
+            if self._cpu_krylov is not None:
+                if self._effective_krylov == "cg":
+                    x_act, info, iters = self._cpu_krylov.solve_cg(
+                        b_pos, x0_in, self.tol, self.max_iter
+                    )
+                else:
+                    x_act, info, iters = self._cpu_krylov.solve_bicgstab(
+                        b_pos, x0_in, self.tol, self.max_iter
+                    )
+            else:
+                solver_map: dict[str, Callable] = {
+                    "cg": spla.cg,
+                    "bicgstab": spla.bicgstab,
+                    "gmres": spla.gmres,
+                }
+                solver_fn = solver_map[self._effective_krylov]
+                restart = self.gmres_restart if self._effective_krylov == "gmres" else None
+                x_act, info, iters = _call_krylov(
+                    solver_fn,
+                    self._A_pos_cpu,
+                    b_pos,
+                    self._M_op,
+                    x0_in,
+                    self.tol,
+                    self.max_iter,
+                    restart=restart,
+                )
             u_out[self._active_mask] = np.asarray(x_act, dtype=np.float64)
             return u_out, (info == 0), iters
 
@@ -554,7 +635,7 @@ class LinearSystemSolver:
             b_act_gpu = b_act_gpu - self._A_act_diri_gpu @ b_gpu[self._diri_idx_gpu]
         b_pos_gpu = self._row_sign_gpu * b_act_gpu
 
-        if float(cp.linalg.norm(b_pos_gpu)) == 0.0:
+        if self._cuda_krylov is None and float(cp.linalg.norm(b_pos_gpu)) == 0.0:
             return (u_gpu if is_gpu_in else u_gpu.get()), True, 0
 
         x0_gpu = None
@@ -562,23 +643,33 @@ class LinearSystemSolver:
             x0_full = x0 if isinstance(x0, cp.ndarray) else cp.asarray(x0, dtype=cp.float64)
             x0_gpu = x0_full[self._active_idx_gpu]
 
-        gpu_solver_map: dict[str, Callable] = {
-            "cg": cpspla.cg,
-            "bicgstab": cpspla.bicgstab,
-            "gmres": cpspla.gmres,
-        }
-        solver_fn = gpu_solver_map[self._effective_krylov]
-        restart = self.gmres_restart if self._effective_krylov == "gmres" else None
-        x_act_gpu, info, iters = _call_krylov(
-            solver_fn,
-            self._A_pos_gpu,
-            b_pos_gpu,
-            self._M_op,
-            x0_gpu,
-            self.tol,
-            self.max_iter,
-            restart=restart,
-        )
+        if self._cuda_krylov is not None:
+            if self._effective_krylov == "cg":
+                x_act_gpu, info, iters = self._cuda_krylov.solve_cg(
+                    b_pos_gpu, x0_gpu, self.tol, self.max_iter
+                )
+            else:
+                x_act_gpu, info, iters = self._cuda_krylov.solve_bicgstab(
+                    b_pos_gpu, x0_gpu, self.tol, self.max_iter
+                )
+        else:
+            gpu_solver_map: dict[str, Callable] = {
+                "cg": cpspla.cg,
+                "bicgstab": cpspla.bicgstab,
+                "gmres": cpspla.gmres,
+            }
+            solver_fn = gpu_solver_map[self._effective_krylov]
+            restart = self.gmres_restart if self._effective_krylov == "gmres" else None
+            x_act_gpu, info, iters = _call_krylov(
+                solver_fn,
+                self._A_pos_gpu,
+                b_pos_gpu,
+                self._M_op,
+                x0_gpu,
+                self.tol,
+                self.max_iter,
+                restart=restart,
+            )
         u_gpu[self._active_idx_gpu] = x_act_gpu
         return (u_gpu if is_gpu_in else u_gpu.get()), (info == 0), iters
 
@@ -595,14 +686,15 @@ def solve_linear_system(
     amg_backend: str = "auto",
     verbose: bool = False,
 ) -> Tuple[np.ndarray, bool, int]:
-    """Solve a single sparse linear system ``A x = b`` on CPU or CUDA GPU.
+    """
+    Solve a single sparse linear system ``A x = b`` on CPU or CUDA GPU.
 
     Parameters
     ----------
-    A : scipy.sparse.spmatrix
-        Sparse system matrix of shape ``(m, m)``.
-    b : ndarray
-        Right-hand side vector of length ``m``.
+    A : scipy.sparse.spmatrix, shape (m, m)
+        Sparse system matrix.
+    b : ndarray of float, shape (m,)
+        Right-hand side vector.
     method : {'spsolve', 'cg', 'pcg', 'bicgstab', 'gmres', 'amg'}, default='spsolve'
         Linear solver method.
     preconditioner : {'none', 'jacobi', 'ilu', 'amg'}, optional
@@ -613,7 +705,7 @@ def solve_linear_system(
         Relative residual tolerance.
     max_iter : int, optional
         Maximum Krylov iterations.
-    x0 : ndarray, optional
+    x0 : ndarray of float, shape (m,), optional
         Initial guess vector.
     amg_backend : {'auto', 'pyamg', 'native'}, default='auto'
         Multigrid backend selector.
@@ -622,7 +714,7 @@ def solve_linear_system(
 
     Returns
     -------
-    x : ndarray
+    x : ndarray of float, shape (m,)
         Computed solution vector.
     converged : bool
         ``True`` if the linear solve converged cleanly.

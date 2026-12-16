@@ -1,5 +1,5 @@
 """
-Private Solvers Backends Package - mGFD Backends
+mGFD.solvers._backends - Private Solver Backends Package
 
 Overview:
     Encapsulates the unified CPU/CUDA numerical execution routines (`stationary`,
@@ -33,5 +33,5 @@ Credits:
 Date:
     August, 2026.
 Last Modification:
-    August, 2026.
+    December, 2026.
 """

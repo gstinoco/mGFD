@@ -89,7 +89,19 @@ SUPPORTED_CLOUD_FORMATS: Tuple[str, ...] = (
 
 
 def _detect_delimiter(file_path: str) -> Optional[str]:
-    """Inspect the first non-empty line to distinguish comma, semicolon, and whitespace files."""
+    """
+    Inspect the first non-empty line to distinguish comma, semicolon, and whitespace files.
+
+    Parameters
+    ----------
+    file_path : str
+        Path to the delimited text file.
+
+    Returns
+    -------
+    str or None
+        Detected delimiter (``','`` or ``';'``), or ``None`` for arbitrary whitespace.
+    """
     # Scan past leading blank or comment lines (stripping any UTF-8 BOM via
     # utf-8-sig) and infer whether fields are separated by commas, semicolons,
     # or arbitrary whitespace (represented by None for numpy.genfromtxt).
@@ -107,7 +119,8 @@ def _detect_delimiter(file_path: str) -> Optional[str]:
 
 
 def load_points(file_path: str, verbose: bool = False) -> np.ndarray:
-    """Load a point cloud from CSV, TXT, or DAT into ``(m, 3)`` ``[x, y, flag]``.
+    """
+    Load a point cloud from CSV, TXT, or DAT into ``(m, 3)`` ``[x, y, flag]``.
 
     Supports headered tables (``x``, ``y``, optional ``flag`` or
     ``classification``) and headerless 2- or 3-column files delimited by
@@ -125,10 +138,8 @@ def load_points(file_path: str, verbose: bool = False) -> np.ndarray:
     ndarray of float, shape (m, 3)
         Contiguous float64 array ``[x, y, flag]``.
     """
+    # 1. Detect delimiter and attempt named-header parsing ('x', 'y', optional 'flag')
     delimiter = _detect_delimiter(file_path)
-
-    # First pass: try reading the file as a named table with headers ('x', 'y',
-    # and optional 'flag' or textual 'classification' columns).
     try:
         data = np.genfromtxt(
             file_path, delimiter=delimiter, names=True, dtype=None, encoding="utf-8-sig"
@@ -154,8 +165,7 @@ def load_points(file_path: str, verbose: bool = False) -> np.ndarray:
     except Exception:
         pass
 
-    # Fallback path: parse as a headerless numeric table and normalize 2- or
-    # 3-column layouts into contiguous (m, 3) [x, y, flag] float64 arrays.
+    # 2. Fallback to headerless numeric parsing and (m, 3) array normalization
     raw = np.genfromtxt(file_path, delimiter=delimiter, skip_header=0)
     if raw.ndim == 1:
         raw = np.vstack([raw])
@@ -166,14 +176,27 @@ def load_points(file_path: str, verbose: bool = False) -> np.ndarray:
 
 
 def _load_numpy_cloud(file_path: str, key: Optional[str] = None) -> np.ndarray:
-    """Load point cloud coordinates from a native NumPy .npy or .npz archive."""
+    """
+    Load point cloud coordinates from a native NumPy ``.npy`` or ``.npz`` archive.
+
+    Parameters
+    ----------
+    file_path : str
+        Path to the ``.npy`` or ``.npz`` file.
+    key : str, optional
+        Specific array key to extract from a ``.npz`` archive.
+
+    Returns
+    -------
+    ndarray of float, shape (m, 3)
+        Contiguous float64 array ``[x, y, flag]``.
+    """
+    # 1. Handle single-array .npy files directly
     ext = os.path.splitext(file_path)[1].lower()
     if ext == ".npy":
         return normalize_cloud_array(np.load(file_path, allow_pickle=False))
 
-    # For .npz archives, resolve arrays in priority order: caller-specified key,
-    # standard combined array names ('p', 'points', 'cloud', 'nodes'), split
-    # coordinate vectors ('x', 'y', optional 'flag'), or the first stored entry.
+    # 2. Inspect .npz archive keys and resolve caller-specified or standard cloud arrays
     with np.load(file_path, allow_pickle=False) as archive:
         keys = list(archive.files)
         if not keys:
@@ -187,6 +210,8 @@ def _load_numpy_cloud(file_path: str, key: Optional[str] = None) -> np.ndarray:
         for candidate in ("p", "points", "cloud", "nodes"):
             if candidate in key_map:
                 return normalize_cloud_array(archive[key_map[candidate]])
+
+        # 3. Assemble split coordinate vectors or fall back to the first archive entry
         if "x" in key_map and "y" in key_map:
             x = np.asarray(archive[key_map["x"]], dtype=np.float64).ravel()
             y = np.asarray(archive[key_map["y"]], dtype=np.float64).ravel()
@@ -205,7 +230,20 @@ def _load_numpy_cloud(file_path: str, key: Optional[str] = None) -> np.ndarray:
 
 
 def _load_vtk_cloud(file_path: str) -> np.ndarray:
-    """Load 2D point coordinates and boundary flags from a VTK/PLY/STL/OBJ mesh file."""
+    """
+    Load 2D point coordinates and boundary flags from a VTK/PLY/STL/OBJ mesh file.
+
+    Parameters
+    ----------
+    file_path : str
+        Path to the mesh file readable by PyVista.
+
+    Returns
+    -------
+    ndarray of float, shape (m, 3)
+        Contiguous float64 array ``[x, y, flag]``.
+    """
+    # 1. Read mesh geometry and extract 2D vertex coordinates
     import pyvista as pv
 
     mesh = pv.read(file_path)
@@ -214,8 +252,7 @@ def _load_vtk_cloud(file_path: str) -> np.ndarray:
     if n_pts == 0:
         raise ValueError(f"Mesh file '{file_path}' contains no points.")
 
-    # Prefer explicit boundary metadata stored in VTK point_data arrays
-    # ('flag', 'boundary', or textual 'classification').
+    # 2. Extract boundary flags from point_data metadata or open topological edges
     pd_map = {str(k).strip().lower(): k for k in mesh.point_data.keys()}
     if "flag" in pd_map:
         flag = np.asarray(mesh.point_data[pd_map["flag"]], dtype=np.float64).ravel()
@@ -228,8 +265,6 @@ def _load_vtk_cloud(file_path: str) -> np.ndarray:
             .astype(np.float64)
         )
     else:
-        # When no point-data flags exist on a meshed surface/volume, extract
-        # open topological boundary edges and tag matching vertices via KD-tree.
         flag = np.zeros(n_pts, dtype=np.float64)
         if getattr(mesh, "n_cells", 0) > 0:
             try:
@@ -252,18 +287,27 @@ def _load_vtk_cloud(file_path: str) -> np.ndarray:
             except Exception:
                 pass
 
+    # 3. Pack coordinates and boundary flags into a contiguous (m, 3) array
     return np.ascontiguousarray(
         np.column_stack([coords[:, 0], coords[:, 1], flag]), dtype=np.float64
     )
 
 
 def _extract_geojson_rows(obj: Any, out_rows: List[Tuple[float, float, float]]) -> None:
-    """Collect (x, y, flag) tuples from GeoJSON FeatureCollection, Feature, or Geometry objects."""
+    """
+    Collect ``(x, y, flag)`` tuples from GeoJSON feature or geometry objects.
+
+    Parameters
+    ----------
+    obj : any
+        Parsed GeoJSON dictionary (FeatureCollection, Feature, or Geometry).
+    out_rows : list of tuple of (float, float, float)
+        Output list appended in place with extracted ``(x, y, flag)`` rows.
+    """
+    # 1. Recursively unwrap container GeoJSON nodes and propagate feature flags
     if not isinstance(obj, dict):
         return
 
-    # Unwrap container GeoJSON nodes recursively, propagating any feature-level
-    # flag or classification metadata down into child geometries via _mGFD_flag.
     gtype = obj.get("type")
     if gtype == "FeatureCollection":
         for feat in obj.get("features", []):
@@ -290,9 +334,7 @@ def _extract_geojson_rows(obj: Any, out_rows: List[Tuple[float, float, float]]) 
             _extract_geojson_rows(sub, out_rows)
         return
 
-    # Map primitive GeoJSON geometries to (x, y, flag) rows: points default to
-    # interior (0), lines to boundary (1), and polygon rings to outer (1) or
-    # hole (2) boundaries with duplicate closing vertices removed.
+    # 2. Convert primitive GeoJSON geometries into (x, y, flag) coordinate rows
     coords = obj.get("coordinates", [])
     default_flag = float(obj.get("_mGFD_flag", 0.0))
 
@@ -320,12 +362,24 @@ def _extract_geojson_rows(obj: Any, out_rows: List[Tuple[float, float, float]]) 
 
 
 def _load_json_cloud(file_path: str) -> np.ndarray:
-    """Load point cloud coordinates from a GeoJSON geometry/collection or structured JSON file."""
+    """
+    Load point cloud coordinates from a GeoJSON or structured JSON file.
+
+    Parameters
+    ----------
+    file_path : str
+        Path to the ``.json`` or ``.geojson`` file.
+
+    Returns
+    -------
+    ndarray of float, shape (m, 3)
+        Contiguous float64 array ``[x, y, flag]``.
+    """
+    # 1. Parse JSON payload from disk
     with open(file_path, "r", encoding="utf-8") as f:
         payload = json.load(f)
 
-    # Support three JSON layouts: GeoJSON objects (identified by 'type'),
-    # column/key dictionaries ('x'/'y' or 'points'/'cloud'), and raw 2D lists.
+    # 2. Handle GeoJSON feature and geometry layouts
     if isinstance(payload, dict) and "type" in payload:
         rows: List[Tuple[float, float, float]] = []
         _extract_geojson_rows(payload, rows)
@@ -335,6 +389,7 @@ def _load_json_cloud(file_path: str) -> np.ndarray:
             )
         return np.asarray(rows, dtype=np.float64)
 
+    # 3. Handle column/key dictionaries or fall back to raw 2D coordinate lists
     if isinstance(payload, dict):
         key_map = {str(k).strip().lower(): k for k in payload.keys()}
         if "x" in key_map and "y" in key_map:
@@ -359,7 +414,8 @@ def _load_json_cloud(file_path: str) -> np.ndarray:
 
 
 def load_cloud(file_path: str, key: Optional[str] = None, verbose: bool = False) -> np.ndarray:
-    """Load a 2D point cloud into ``(m, 3)`` ``[x, y, flag]``, dispatching by extension.
+    """
+    Load a 2D point cloud into ``(m, 3)`` ``[x, y, flag]``, dispatching by extension.
 
     Supports text tables (`.csv`, `.txt`, `.dat`), NumPy (`.npy`, `.npz`),
     VTK/CAD meshes (`.vtk`, `.vtp`, `.vtu`, `.ply`, `.stl`, `.obj`), JSON/GeoJSON,
@@ -379,13 +435,13 @@ def load_cloud(file_path: str, key: Optional[str] = None, verbose: bool = False)
     ndarray of float, shape (m, 3)
         Contiguous float64 array ``[x, y, flag]``.
     """
+    # 1. Validate file existence and extract lowercase extension
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"Point cloud file not found: '{file_path}'.")
 
     ext = os.path.splitext(file_path)[1].lower()
 
-    # Dispatch by file extension while keeping heavy third-party readers
-    # (pandas, pyarrow, openpyxl, xarray) lazily imported on demand.
+    # 2. Dispatch reader by file format with lazy optional dependencies
     if ext in _TEXT_FORMATS:
         return load_points(file_path, verbose=verbose)
 
@@ -402,7 +458,8 @@ def load_cloud(file_path: str, key: Optional[str] = None, verbose: bool = False)
             df = pd.read_parquet(file_path)
         except ImportError as exc:
             raise ImportError(
-                "Reading .parquet files requires 'pandas' and 'pyarrow' (`pip install pandas pyarrow`)."
+                "Reading .parquet files requires 'pandas' and 'pyarrow' "
+                "(`pip install pandas pyarrow`)."
             ) from exc
         pts = extract_cloud(df)
     elif ext in (".xlsx", ".xls"):
@@ -412,7 +469,8 @@ def load_cloud(file_path: str, key: Optional[str] = None, verbose: bool = False)
             df = pd.read_excel(file_path)
         except ImportError as exc:
             raise ImportError(
-                "Reading Excel files requires 'pandas' and 'openpyxl' (`pip install pandas openpyxl`)."
+                "Reading Excel files requires 'pandas' and 'openpyxl' "
+                "(`pip install pandas openpyxl`)."
             ) from exc
         pts = extract_cloud(df)
     elif ext == ".nc":
@@ -427,16 +485,19 @@ def load_cloud(file_path: str, key: Optional[str] = None, verbose: bool = False)
             ) from exc
     else:
         raise ValueError(
-            f"Unsupported point cloud format '{ext}'. Supported formats: {SUPPORTED_CLOUD_FORMATS}."
+            f"Unsupported point cloud format '{ext}'. "
+            f"Supported formats: {SUPPORTED_CLOUD_FORMATS}."
         )
 
+    # 3. Log summary when requested and return normalized cloud
     if verbose:
         logger.info(f"Loaded {pts.shape[0]} points from {file_path}")
     return pts
 
 
 def save_solution(p: np.ndarray, u_ap: np.ndarray, filepath: str, verbose: bool = False) -> str:
-    """Save a stationary or transient PDE solution in a format chosen by extension.
+    """
+    Save a stationary or transient PDE solution in a format chosen by extension.
 
     Supports ``.npy``, ``.npz``, ``.csv``, ``.vtp``, ``.vtu``, ``.vtk``, ``.pvd``,
     and optional ``.parquet`` or ``.nc`` files.
@@ -445,7 +506,7 @@ def save_solution(p: np.ndarray, u_ap: np.ndarray, filepath: str, verbose: bool 
     ----------
     p : ndarray of float, shape (m, 3)
         Point cloud array ``[x, y, flag]``.
-    u_ap : ndarray of float
+    u_ap : ndarray of float, shape (m,) or (m, t)
         Stationary ``(m,)`` or transient ``(m, t)`` solution array.
     filepath : str
         Target output path with format extension.
@@ -457,14 +518,14 @@ def save_solution(p: np.ndarray, u_ap: np.ndarray, filepath: str, verbose: bool 
     str
         Path written to disk.
     """
-    # Normalize inputs and ensure the parent directory exists before routing to
-    # the extension-specific writer (NumPy, CSV, VTK/ParaView, Parquet, NetCDF).
+    # 1. Normalize cloud and solution arrays and create output directory
     pts = normalize_cloud_array(p)
     u = np.squeeze(np.asarray(u_ap, dtype=np.float64))
     ext = os.path.splitext(filepath)[1].lower()
     out_dir = os.path.dirname(os.path.abspath(filepath))
     os.makedirs(out_dir, exist_ok=True)
 
+    # 2. Route export to the format-specific writer by file extension
     if ext == ".npy":
         np.save(filepath, u)
     elif ext == ".npz":
@@ -494,16 +555,19 @@ def save_solution(p: np.ndarray, u_ap: np.ndarray, filepath: str, verbose: bool 
             df.to_parquet(filepath, index=False)
         except ImportError as exc:
             raise ImportError(
-                "Writing .parquet files requires 'pyarrow' or 'fastparquet' (`pip install pyarrow`)."
+                "Writing .parquet files requires 'pyarrow' or 'fastparquet' "
+                "(`pip install pyarrow`)."
             ) from exc
     elif ext == ".nc":
         ds = solution_to_xarray(pts, u)
         ds.to_netcdf(filepath)
     else:
         raise ValueError(
-            f"Unsupported solution output format '{ext}'. Supported: .npy, .npz, .csv, .vtp, .pvd, .parquet, .nc."
+            f"Unsupported solution output format '{ext}'. "
+            "Supported: .npy, .npz, .csv, .vtp, .pvd, .parquet, .nc."
         )
 
+    # 3. Log saved destination and return filepath
     if verbose:
         logger.info(f"Saved solution to {filepath}")
     return filepath

@@ -1,10 +1,39 @@
-"""Temporal CFL estimation and adaptive time-stepping for mGFD.
+"""
+mGFD.temporal.cfl - Courant-Friedrichs-Lewy Time-Step Estimation
 
-Public API
-----------
-estimate_cfl_dt
-    Estimate maximum stable time step ``dt``, discrete step count ``t``, and
-    resulting CFL number for explicit or implicit transient PDEs.
+Overview:
+    Estimates stable discrete time steps ``dt``, total step counts ``t``, and effective CFL
+    numbers for explicit and implicit parabolic, advective, and hyperbolic PDEs on 2D point
+    clouds.
+
+Public API:
+    estimate_cfl_dt             Estimate stable time step, step count, and effective CFL.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    August, 2026.
+Last Modification:
+    December, 2026.
 """
 
 from typing import Optional, Tuple
@@ -24,7 +53,8 @@ def estimate_cfl_dt(
     t_end: float = 1.0,
     implicit: bool = True,
 ) -> Tuple[float, int, float]:
-    """Estimate stable time step ``dt``, step count ``t``, and effective CFL number.
+    """
+    Estimate stable time step ``dt``, step count ``t``, and effective CFL number.
 
     For implicit parabolic PDEs (`order=1, implicit=True`), computes an
     $O(h)$ accuracy-calibrated step. For explicit parabolic PDEs

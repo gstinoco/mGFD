@@ -55,6 +55,8 @@ On the exact same 961 points, the RMSE drops by `44x` (from `1.91e-03` down to `
 Real problems rarely live on squares with fixed values everywhere. Here is a circular disk (`Cloud.disk`) where the right half has a fixed value (`Dirichlet`) and the left half is insulated (`Neumann`, zero outward flux $\partial u / \partial \hat{n} = 0$):
 
 ```python
+from mGFD import Neumann
+
 disk = Cloud.disk(n_radial=14, radius=1.0, jitter=0.15, seed=7)      # (1)!
 
 mixed_domain = Domain(

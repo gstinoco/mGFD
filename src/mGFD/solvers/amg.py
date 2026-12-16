@@ -1,5 +1,5 @@
 """
-Algebraic Multigrid (AMG) Engine - mGFD Solvers
+mGFD.solvers.amg - Algebraic Multigrid (AMG) Engine
 
 Overview:
     Provides the built-in zero-dependency Aggregation AMG V-cycle engine (`NativeAMG`) and the
@@ -12,7 +12,7 @@ Overview:
       - 100% VRAM-resident fused damped Jacobi V-cycle + GPU dense coarse inverse on CUDA
 
 Public API:
-    SUPPORTED_AMG_BACKENDS      Tuple of supported AMG backend selectors ('auto', 'pyamg', 'native').
+    SUPPORTED_AMG_BACKENDS      Supported AMG backend selectors ('auto', 'pyamg', 'native').
     NativeAMG                   Zero-dependency Aggregation AMG V-cycle class (CPU & CUDA).
 
 Credits:
@@ -50,6 +50,13 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from mGFD.solvers._krylov import (
+    csr_add_matvec_cpu,
+    csr_matvec_cpu,
+    csr_res_cpu,
+    nrm2_cpu,
+)
+
 logger = logging.getLogger(__name__)
 
 # Supported AMG backend names.
@@ -61,12 +68,13 @@ SUPPORTED_AMG_BACKENDS: Tuple[str, ...] = (
 
 
 def _parse_amg_backend(amg_backend: Optional[str]) -> str:
-    """Validate and normalize the AMG backend selector ('auto', 'pyamg', 'native').
+    """
+    Validate and normalize the AMG backend selector ('auto', 'pyamg', 'native').
 
     Parameters
     ----------
-    amg_backend : Optional[str]
-        AMG backend selector or None.
+    amg_backend : str, optional
+        AMG backend selector or ``None``.
 
     Returns
     -------
@@ -77,12 +85,14 @@ def _parse_amg_backend(amg_backend: Optional[str]) -> str:
         return "auto"
     if not isinstance(amg_backend, str):
         raise ValueError(
-            f"Unsupported amg_backend '{amg_backend}'. Supported backends: {SUPPORTED_AMG_BACKENDS}."
+            f"Unsupported amg_backend '{amg_backend}'. "
+            f"Supported backends: {SUPPORTED_AMG_BACKENDS}."
         )
     key = amg_backend.strip().lower()
     if key not in SUPPORTED_AMG_BACKENDS:
         raise ValueError(
-            f"Unsupported amg_backend '{amg_backend}'. Supported backends: {SUPPORTED_AMG_BACKENDS}."
+            f"Unsupported amg_backend '{amg_backend}'. "
+            f"Supported backends: {SUPPORTED_AMG_BACKENDS}."
         )
     return key
 
@@ -91,15 +101,16 @@ def _parse_amg_backend(amg_backend: Optional[str]) -> str:
 def _greedy_aggregate_jit(
     indptr: np.ndarray, indices: np.ndarray, data: np.ndarray, n: int, theta: float
 ) -> Tuple[np.ndarray, int]:
-    """Three-pass uncoupled strength-of-connection aggregation for Aggregation AMG.
+    """
+    Perform three-pass uncoupled strength-of-connection aggregation for AMG.
 
     Parameters
     ----------
-    indptr : n + 1 ndarray[int]
+    indptr : ndarray of int32, shape (n + 1,)
         CSR row pointers.
-    indices : nnz ndarray[int]
+    indices : ndarray of int32, shape (nnz,)
         CSR column indices.
-    data : nnz ndarray[float]
+    data : ndarray of float64, shape (nnz,)
         CSR non-zero entries.
     n : int
         Number of rows/nodes at current level.
@@ -108,13 +119,12 @@ def _greedy_aggregate_jit(
 
     Returns
     -------
-    agg : n ndarray[int64]
+    agg : ndarray of int64, shape (n,)
         Coarse aggregate index assigned to each fine node.
     n_agg : int
         Total number of coarse aggregates created.
     """
-    # Precompute the largest off-diagonal magnitude in each row to define
-    # strong couplings |A_ij| >= theta * max_{k != i} |A_ik|.
+    # 1. Compute largest off-diagonal magnitude per row to define strong couplings
     agg = np.full(n, -1, dtype=np.int64)
     row_max = np.zeros(n, dtype=np.float64)
 
@@ -128,7 +138,7 @@ def _greedy_aggregate_jit(
                     mval = av
         row_max[i] = mval
 
-    # Pass 1: form root aggregates from nodes whose entire strong neighborhood is free
+    # 2. Pass 1: form root aggregates from nodes whose strong neighborhood is free
     n_agg = 0
     for i in range(n):
         if agg[i] != -1:
@@ -155,7 +165,7 @@ def _greedy_aggregate_jit(
                     agg[j] = n_agg
             n_agg += 1
 
-    # Pass 2: attach remaining unaggregated nodes to their strongest aggregated neighbor
+    # 3. Pass 2: attach remaining unaggregated nodes to strongest aggregated neighbor
     for i in range(n):
         if agg[i] != -1:
             continue
@@ -171,7 +181,7 @@ def _greedy_aggregate_jit(
         if best_agg != -1:
             agg[i] = best_agg
 
-    # Pass 3: group any remaining unaggregated nodes into new aggregates with free neighbors
+    # 4. Pass 3: group leftover unaggregated nodes into new aggregates with free neighbors
     for i in range(n):
         if agg[i] != -1:
             continue
@@ -195,21 +205,22 @@ def _gauss_seidel_fwd_jit(
     x: np.ndarray,
     b: np.ndarray,
 ) -> None:
-    """Perform one in-place forward Gauss-Seidel smoothing sweep on A x = b in CSR format.
+    """
+    Perform one in-place forward Gauss-Seidel smoothing sweep on ``A x = b``.
 
     Parameters
     ----------
-    indptr : n + 1 ndarray[int]
+    indptr : ndarray of int32, shape (n + 1,)
         CSR row pointers.
-    indices : nnz ndarray[int]
+    indices : ndarray of int32, shape (nnz,)
         CSR column indices.
-    data : nnz ndarray[float]
+    data : ndarray of float64, shape (nnz,)
         CSR non-zero entries.
-    diag_inv : n ndarray[float]
-        Reciprocal main diagonal 1 / A_ii.
-    x : n ndarray[float]
-        Current iterate (updated in-place).
-    b : n ndarray[float]
+    diag_inv : ndarray of float64, shape (n,)
+        Reciprocal main diagonal ``1 / A_ii``.
+    x : ndarray of float64, shape (n,)
+        Current iterate updated in place.
+    b : ndarray of float64, shape (n,)
         Right-hand side vector.
     """
     n = x.shape[0]
@@ -231,24 +242,25 @@ def _gauss_seidel_bwd_jit(
     x: np.ndarray,
     b: np.ndarray,
 ) -> None:
-    """Perform one in-place backward Gauss-Seidel smoothing sweep on A x = b in CSR format.
+    """
+    Perform one in-place backward Gauss-Seidel smoothing sweep on ``A x = b``.
 
-    Paired with _gauss_seidel_fwd_jit as pre/post-smoother, preserves exact symmetry of the V-cycle
-    preconditioner whenever A is symmetric positive definite (required for PCG).
+    Paired with ``_gauss_seidel_fwd_jit`` as pre/post-smoother, this keeps the
+    V-cycle preconditioner symmetric whenever ``A`` is symmetric positive definite.
 
     Parameters
     ----------
-    indptr : n + 1 ndarray[int]
+    indptr : ndarray of int32, shape (n + 1,)
         CSR row pointers.
-    indices : nnz ndarray[int]
+    indices : ndarray of int32, shape (nnz,)
         CSR column indices.
-    data : nnz ndarray[float]
+    data : ndarray of float64, shape (nnz,)
         CSR non-zero entries.
-    diag_inv : n ndarray[float]
-        Reciprocal main diagonal 1 / A_ii.
-    x : n ndarray[float]
-        Current iterate (updated in-place).
-    b : n ndarray[float]
+    diag_inv : ndarray of float64, shape (n,)
+        Reciprocal main diagonal ``1 / A_ii``.
+    x : ndarray of float64, shape (n,)
+        Current iterate updated in place.
+    b : ndarray of float64, shape (n,)
         Right-hand side vector.
     """
     n = x.shape[0]
@@ -261,33 +273,373 @@ def _gauss_seidel_bwd_jit(
         x[i] = s * diag_inv[i]
 
 
-_GPU_JACOBI_KERNEL: Any = None
+@nb.njit(cache=True, fastmath=True, boundscheck=False)
+def _dense_lu_factor_jit(A: np.ndarray) -> Tuple[np.ndarray, np.ndarray, bool]:
+    """
+    Compute partial-pivoted Doolittle LU factorization for small dense AMG matrices.
 
-
-def _get_gpu_jacobi_kernel() -> Any:
-    """Lazily compile and cache a fused CuPy elementwise kernel for damped Jacobi updates
-
-    x <- x + w_dinv * (b - Ax), reducing GPU kernel-launch latency inside AMG V-cycles.
+    Parameters
+    ----------
+    A : ndarray of float64, shape (n, n)
+        Dense coarsest-level system matrix.
 
     Returns
     -------
-    kernel : Callable
+    LU : ndarray of float64, shape (n, n)
+        Packed unit-lower and upper triangular factors.
+    piv : ndarray of int64, shape (n,)
+        Row permutation indices produced by partial pivoting.
+    ok : bool
+        ``True`` when all pivots exceed ``1e-14``, otherwise ``False``.
+    """
+    # 1. Copy input matrix and initialize row pivot permutation
+    n = A.shape[0]
+    LU = A.copy()
+    piv = np.arange(n, dtype=np.int64)
+
+    # 2. Factor column by column with partial pivoting
+    for k in range(n):
+        max_val = abs(LU[k, k])
+        max_row = k
+        for i in range(k + 1, n):
+            av = abs(LU[i, k])
+            if av > max_val:
+                max_val = av
+                max_row = i
+        if max_val < 1e-14:
+            return LU, piv, False
+        if max_row != k:
+            tmp_p = piv[k]
+            piv[k] = piv[max_row]
+            piv[max_row] = tmp_p
+            for j in range(n):
+                tmp_v = LU[k, j]
+                LU[k, j] = LU[max_row, j]
+                LU[max_row, j] = tmp_v
+
+        # 3. Eliminate subdiagonal entries in column k
+        inv_diag = 1.0 / LU[k, k]
+        for i in range(k + 1, n):
+            fac = LU[i, k] * inv_diag
+            LU[i, k] = fac
+            for j in range(k + 1, n):
+                LU[i, j] -= fac * LU[k, j]
+    return LU, piv, True
+
+
+@nb.njit(cache=True, fastmath=True, boundscheck=False)
+def _dense_lu_solve_jit(LU: np.ndarray, piv: np.ndarray, b: np.ndarray, out: np.ndarray) -> None:
+    """
+    Solve ``A x = b`` from precomputed ``_dense_lu_factor_jit`` factors.
+
+    Parameters
+    ----------
+    LU : ndarray of float64, shape (n, n)
+        Packed Doolittle LU factors returned by ``_dense_lu_factor_jit``.
+    piv : ndarray of int64, shape (n,)
+        Row permutation indices from partial pivoting.
+    b : ndarray of float64, shape (n,)
+        Right-hand side vector.
+    out : ndarray of float64, shape (n,)
+        Output buffer overwritten in place with the solution vector.
+    """
+    n = b.shape[0]
+    for i in range(n):
+        s = b[piv[i]]
+        for j in range(i):
+            s -= LU[i, j] * out[j]
+        out[i] = s
+    for i in range(n - 1, -1, -1):
+        s = out[i]
+        for j in range(i + 1, n):
+            s -= LU[i, j] * out[j]
+        out[i] = s / LU[i, i]
+
+
+# Hybrid block-parallel Gauss-Seidel activates on very large clouds (>=450k nnz)
+# where multi-core smoothing outperforms serial GS without degrading convergence.
+_HYBRID_GS_NNZ_THRESHOLD: int = 450_000
+
+
+@nb.njit(cache=True, fastmath=True, boundscheck=False)
+def _block_locality_jit(indptr: np.ndarray, indices: np.ndarray, n: int, n_blocks: int) -> float:
+    """
+    Return the fraction of CSR off-diagonal entries inside contiguous row blocks.
+
+    Parameters
+    ----------
+    indptr : ndarray of int32, shape (n + 1,)
+        CSR row pointer array.
+    indices : ndarray of int32, shape (nnz,)
+        CSR column index array.
+    n : int
+        Number of matrix rows.
+    n_blocks : int
+        Number of contiguous row blocks.
+
+    Returns
+    -------
+    locality : float
+        Ratio of intra-block off-diagonal entries to total off-diagonal entries.
+    """
+    blk = (n + n_blocks - 1) // n_blocks
+    inside = 0
+    total = 0
+    for i in range(n):
+        b_id = i // blk
+        r0 = b_id * blk
+        r1 = min(n, r0 + blk)
+        for p in range(indptr[i], indptr[i + 1]):
+            j = indices[p]
+            if j != i:
+                total += 1
+                if r0 <= j < r1:
+                    inside += 1
+    return float(inside) / float(total) if total > 0 else 1.0
+
+
+@nb.njit(parallel=True, cache=True, fastmath=True, boundscheck=False)
+def _hybrid_gs_fwd_jit(
+    indptr: np.ndarray,
+    indices: np.ndarray,
+    data: np.ndarray,
+    diag_inv: np.ndarray,
+    x_in: np.ndarray,
+    x_out: np.ndarray,
+    b: np.ndarray,
+    n_blocks: int,
+) -> None:
+    """
+    Run deterministic block-parallel forward Gauss-Seidel with Jacobi block edges.
+
+    Parameters
+    ----------
+    indptr : ndarray of int32, shape (n + 1,)
+        CSR row pointer array.
+    indices : ndarray of int32, shape (nnz,)
+        CSR column index array.
+    data : ndarray of float64, shape (nnz,)
+        CSR non-zero entry values.
+    diag_inv : ndarray of float64, shape (n,)
+        Reciprocal main diagonal ``1 / A_ii``.
+    x_in : ndarray of float64, shape (n,)
+        Input iterate vector read for cross-block and unvisited entries.
+    x_out : ndarray of float64, shape (n,)
+        Output iterate vector written in place per block.
+    b : ndarray of float64, shape (n,)
+        Right-hand side vector.
+    n_blocks : int
+        Number of parallel contiguous row blocks.
+    """
+    n = x_in.shape[0]
+    blk = (n + n_blocks - 1) // n_blocks
+    for blk_id in nb.prange(n_blocks):  # type: ignore
+        r0 = blk_id * blk
+        r1 = min(n, r0 + blk)
+        for i in range(r0, r1):
+            s = b[i]
+            for p in range(indptr[i], indptr[i + 1]):
+                j = indices[p]
+                if j != i:
+                    if r0 <= j < i:
+                        s -= data[p] * x_out[j]
+                    else:
+                        s -= data[p] * x_in[j]
+            x_out[i] = s * diag_inv[i]
+
+
+@nb.njit(parallel=True, cache=True, fastmath=True, boundscheck=False)
+def _hybrid_gs_bwd_jit(
+    indptr: np.ndarray,
+    indices: np.ndarray,
+    data: np.ndarray,
+    diag_inv: np.ndarray,
+    x_in: np.ndarray,
+    x_out: np.ndarray,
+    b: np.ndarray,
+    n_blocks: int,
+) -> None:
+    """
+    Run deterministic block-parallel backward Gauss-Seidel paired for SPD symmetry.
+
+    Parameters
+    ----------
+    indptr : ndarray of int32, shape (n + 1,)
+        CSR row pointer array.
+    indices : ndarray of int32, shape (nnz,)
+        CSR column index array.
+    data : ndarray of float64, shape (nnz,)
+        CSR non-zero entry values.
+    diag_inv : ndarray of float64, shape (n,)
+        Reciprocal main diagonal ``1 / A_ii``.
+    x_in : ndarray of float64, shape (n,)
+        Input iterate vector read for cross-block and unvisited entries.
+    x_out : ndarray of float64, shape (n,)
+        Output iterate vector written in place per block.
+    b : ndarray of float64, shape (n,)
+        Right-hand side vector.
+    n_blocks : int
+        Number of parallel contiguous row blocks.
+    """
+    n = x_in.shape[0]
+    blk = (n + n_blocks - 1) // n_blocks
+    for blk_id in nb.prange(n_blocks):  # type: ignore
+        r0 = blk_id * blk
+        r1 = min(n, r0 + blk)
+        for i in range(r1 - 1, r0 - 1, -1):
+            s = b[i]
+            for p in range(indptr[i], indptr[i + 1]):
+                j = indices[p]
+                if j != i:
+                    if i < j < r1:
+                        s -= data[p] * x_out[j]
+                    else:
+                        s -= data[p] * x_in[j]
+            x_out[i] = s * diag_inv[i]
+
+
+_GPU_JACOBI_KERNEL: Any = None
+_GPU_AMG_RAW_KERNELS: Any = None
+
+_CUDA_AMG_KERNEL_SRC: str = r"""
+extern "C" {
+__global__ void mgfd_jacobi_first(int n, const double* __restrict__ w_dinv,
+                                  const double* __restrict__ b, double* __restrict__ x_out) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) x_out[i] = w_dinv[i] * b[i];
+}
+__global__ void mgfd_jacobi_sweep(int n, const int* __restrict__ indptr,
+                                  const int* __restrict__ indices, const double* __restrict__ data,
+                                  const double* __restrict__ w_dinv, const double* __restrict__ b,
+                                  const double* __restrict__ x_in, double* __restrict__ x_out) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    int p0 = indptr[i], p1 = indptr[i + 1];
+    double s = 0.0;
+    for (int k = p0; k < p1; ++k) s += data[k] * x_in[indices[k]];
+    x_out[i] = x_in[i] + w_dinv[i] * (b[i] - s);
+}
+__global__ void mgfd_csr_res(int n, const int* __restrict__ indptr,
+                             const int* __restrict__ indices, const double* __restrict__ data,
+                             const double* __restrict__ x, const double* __restrict__ b,
+                             double* __restrict__ r) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    int p0 = indptr[i], p1 = indptr[i + 1];
+    double s = 0.0;
+    for (int k = p0; k < p1; ++k) s += data[k] * x[indices[k]];
+    r[i] = b[i] - s;
+}
+__global__ void mgfd_csr_spmv(int n, const int* __restrict__ indptr,
+                              const int* __restrict__ indices, const double* __restrict__ data,
+                              const double* __restrict__ x, double* __restrict__ y) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    int p0 = indptr[i], p1 = indptr[i + 1];
+    double s = 0.0;
+    for (int k = p0; k < p1; ++k) s += data[k] * x[indices[k]];
+    y[i] = s;
+}
+__global__ void mgfd_csr_add_spmv(int n, const int* __restrict__ indptr,
+                                  const int* __restrict__ indices, const double* __restrict__ data,
+                                  const double* __restrict__ x, double* __restrict__ y) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    int p0 = indptr[i], p1 = indptr[i + 1];
+    double s = 0.0;
+    for (int k = p0; k < p1; ++k) s += data[k] * x[indices[k]];
+    y[i] += s;
+}
+__global__ void mgfd_dense_mv(int n, const double* __restrict__ A,
+                              const double* __restrict__ b, double* __restrict__ x) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const double* row = A + (size_t)i * n;
+    double s = 0.0;
+    for (int j = 0; j < n; ++j) s += row[j] * b[j];
+    x[i] = s;
+}
+}
+"""
+
+
+def _get_gpu_amg_kernels() -> Tuple[Any, ...]:
+    """
+    Lazily compile native CUDA C kernels for graph-capturable GPU AMG V-cycles.
+
+    Returns
+    -------
+    kernels : tuple of any
+        Six compiled CuPy ``RawKernel`` functions: ``mgfd_jacobi_first``,
+        ``mgfd_jacobi_sweep``, ``mgfd_csr_res``, ``mgfd_csr_spmv``,
+        ``mgfd_csr_add_spmv``, and ``mgfd_dense_mv``.
+    """
+    global _GPU_AMG_RAW_KERNELS
+    if _GPU_AMG_RAW_KERNELS is None:
+        import cupy as cp
+
+        mod = cp.RawModule(code=_CUDA_AMG_KERNEL_SRC)
+        _GPU_AMG_RAW_KERNELS = (
+            mod.get_function("mgfd_jacobi_first"),
+            mod.get_function("mgfd_jacobi_sweep"),
+            mod.get_function("mgfd_csr_res"),
+            mod.get_function("mgfd_csr_spmv"),
+            mod.get_function("mgfd_csr_add_spmv"),
+            mod.get_function("mgfd_dense_mv"),
+        )
+    return _GPU_AMG_RAW_KERNELS
+
+
+def _get_gpu_jacobi_kernel() -> Any:
+    """
+    Lazily compile a fused CuPy elementwise kernel for damped Jacobi updates.
+
+    Computes ``x + w_dinv * (b - Ax)`` in one kernel launch to lower launch
+    overhead inside eager GPU AMG V-cycles.
+
+    Returns
+    -------
+    kernel : callable
         Fused CuPy elementwise Jacobi update function.
     """
     global _GPU_JACOBI_KERNEL
+
+    # 1. Compile and cache fused CuPy elementwise Jacobi update on first call
     if _GPU_JACOBI_KERNEL is None:
         import cupy as cp
 
         @cp.fuse()
         def _jacobi_update(x: Any, w_dinv: Any, b: Any, Ax: Any) -> Any:
+            """
+            Compute fused GPU damped-Jacobi update ``x + w_dinv * (b - Ax)``.
+
+            Parameters
+            ----------
+            x : cupy.ndarray of float64, shape (n,)
+                Current iterate vector on GPU.
+            w_dinv : cupy.ndarray of float64, shape (n,)
+                Damped reciprocal diagonal weights ``omega * D^{-1}``.
+            b : cupy.ndarray of float64, shape (n,)
+                Right-hand side vector on GPU.
+            Ax : cupy.ndarray of float64, shape (n,)
+                Matrix-vector product ``A @ x`` on GPU.
+
+            Returns
+            -------
+            x_next : cupy.ndarray of float64, shape (n,)
+                Updated iterate vector on GPU.
+            """
             return x + w_dinv * (b - Ax)
 
         _GPU_JACOBI_KERNEL = _jacobi_update
+
+    # 2. Return cached Jacobi update kernel
     return _GPU_JACOBI_KERNEL
 
 
 class NativeAMG:
-    """Zero-dependency Aggregation Algebraic Multigrid V-cycle engine (CPU and CUDA).
+    """
+    Zero-dependency Aggregation Algebraic Multigrid V-cycle engine (CPU and CUDA).
 
     Builds a multilevel Galerkin hierarchy $A_{l+1} = R_l A_l P_l$ via
     greedy strength-of-connection aggregation, selecting Smoothed Aggregation
@@ -298,7 +650,7 @@ class NativeAMG:
 
     Parameters
     ----------
-    A : scipy.sparse.spmatrix
+    A : scipy.sparse.spmatrix of float64, shape (n, n)
         Sparse system matrix (preferably positive diagonal).
     max_coarse : int, default=300
         Maximum dimension of the coarsest direct level.
@@ -325,6 +677,10 @@ class NativeAMG:
         smooth_prolongator: Optional[bool] = None,
         device: str = "cpu",
     ) -> None:
+        """
+        Construct the multilevel aggregation hierarchy and smoother buffers.
+        """
+        # 1. Initialize solver configuration and level containers
         self.device = device.lower()
         self.smooth_sweeps = max(1, int(smooth_sweeps))
         self.levels: List[
@@ -333,11 +689,31 @@ class NativeAMG:
             ]
         ] = []
         self._coarse_solve: Optional[Callable[[np.ndarray], np.ndarray]] = None
+        self._cpu_level_arrays: List[
+            Tuple[
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]],
+                Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]],
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                bool,
+                int,
+            ]
+        ] = []
         self._gpu_levels: List[Tuple[Any, Any, Any, Any]] = []
+        self._gpu_raw_levels: List[Tuple[Any, ...]] = []
+        self._gpu_raw_kernels: Any = None
         self._coarse_inv_gpu: Any = None
         self._gpu_jacobi_fn: Any = None
+        self._gpu_vcycle_graph: Any = None
+        self._gpu_graph_b: Any = None
+        self._gpu_graph_x: Any = None
 
-        # 1. Construct multilevel Galerkin hierarchy on CPU CSR matrices.
+        # 2. Construct multilevel Galerkin hierarchy on CPU CSR matrices
         # Measure scale-invariant diagonal-normalized asymmetry to pick Smoothed
         # Aggregation (SA-AMG) for elliptic systems or Unsmoothed Aggregation
         # (UA-AMG) for strongly non-symmetric upwind transport.
@@ -379,11 +755,11 @@ class NativeAMG:
                 v = np.ones(n, dtype=np.float64) / np.sqrt(float(n))
                 for _p in range(8):
                     w = diag_inv * (A_cur @ v)
-                    nw = float(np.linalg.norm(w))
+                    nw = nrm2_cpu(w)
                     if nw <= 1e-15:
                         break
                     v = w / nw
-                rho = max(float(np.linalg.norm(diag_inv * (A_cur @ v))), 1.0)
+                rho = max(nrm2_cpu(diag_inv * (A_cur @ v)), 1.0)
                 omega = 4.0 / (3.0 * rho)
             else:
                 omega = 1.0
@@ -401,14 +777,94 @@ class NativeAMG:
             diag_inv_c = np.where(np.abs(diag_c) > 1e-15, 1.0 / diag_c, 0.0)
             self.levels.append((A_cur, diag_inv_c, 1.0, None, None))
 
-        # 2. Prepare coarsest solver and optional CUDA VRAM hierarchy transfer
+        # 3. Prepare coarsest solver and pack CPU buffers or transfer hierarchy to CUDA
         A_coarsest = self.levels[-1][0]
         if self.device == "cpu":
-            try:
-                self._coarse_solve = spla.factorized(A_coarsest.tocsc())
-            except RuntimeError:
-                A_pinv = np.linalg.pinv(A_coarsest.toarray())
-                self._coarse_solve = lambda rhs: A_pinv @ rhs
+            n_c = int(A_coarsest.shape[0])
+            if n_c <= 400:
+                A_dense = np.ascontiguousarray(A_coarsest.toarray(), dtype=np.float64)
+                lu_mat, piv_arr, lu_ok = _dense_lu_factor_jit(A_dense)
+                if lu_ok:
+                    c_out = np.zeros(n_c, dtype=np.float64)
+
+                    def _dense_coarse_solve(rhs: np.ndarray) -> np.ndarray:
+                        """
+                        Solve the coarsest AMG level via pre-factored Numba dense LU.
+
+                        Parameters
+                        ----------
+                        rhs : ndarray of float64, shape (n_c,)
+                            Coarsest-level right-hand side vector.
+
+                        Returns
+                        -------
+                        x : ndarray of float64, shape (n_c,)
+                            Coarsest-level solution buffer overwritten in place.
+                        """
+                        _dense_lu_solve_jit(lu_mat, piv_arr, rhs, c_out)
+                        return c_out
+
+                    self._coarse_solve = _dense_coarse_solve
+                else:
+                    A_pinv = np.linalg.pinv(A_dense)
+                    self._coarse_solve = lambda rhs: A_pinv @ rhs
+            else:
+                try:
+                    self._coarse_solve = spla.factorized(A_coarsest.tocsc())
+                except RuntimeError:
+                    A_pinv = np.linalg.pinv(A_coarsest.toarray())
+                    self._coarse_solve = lambda rhs: A_pinv @ rhs
+
+            # Pre-pack contiguous int32/float64 CSR views and reusable level work buffers.
+            # Enable Hybrid Block-Parallel Symmetric Gauss-Seidel on large levels (>=300k nnz)
+            # whose node numbering has >=80% intra-block locality (preserves exact SPD symmetry
+            # and avoids divergence on randomly shuffled non-symmetric clouds).
+            n_blk_cap = min(max(1, int(nb.get_num_threads())), 8)
+            for A_l, dinv_l, _, P_l, R_l in self.levels:
+                n_l = int(A_l.shape[0])
+                a_ip = np.ascontiguousarray(A_l.indptr, dtype=np.int32)
+                a_ix = np.ascontiguousarray(A_l.indices, dtype=np.int32)
+                a_dt = np.ascontiguousarray(A_l.data, dtype=np.float64)
+                d_inv = np.ascontiguousarray(dinv_l, dtype=np.float64)
+                use_hyb = False
+                if (
+                    P_l is not None
+                    and R_l is not None
+                    and a_dt.shape[0] >= _HYBRID_GS_NNZ_THRESHOLD
+                    and n_blk_cap > 1
+                ):
+                    use_hyb = _block_locality_jit(a_ip, a_ix, n_l, n_blk_cap) >= 0.80
+                if P_l is not None and R_l is not None:
+                    p_tup: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = (
+                        np.ascontiguousarray(P_l.indptr, dtype=np.int32),
+                        np.ascontiguousarray(P_l.indices, dtype=np.int32),
+                        np.ascontiguousarray(P_l.data, dtype=np.float64),
+                    )
+                    r_tup: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = (
+                        np.ascontiguousarray(R_l.indptr, dtype=np.int32),
+                        np.ascontiguousarray(R_l.indices, dtype=np.int32),
+                        np.ascontiguousarray(R_l.data, dtype=np.float64),
+                    )
+                    rc_buf = np.zeros(int(R_l.shape[0]), dtype=np.float64)
+                else:
+                    p_tup = None
+                    r_tup = None
+                    rc_buf = np.empty(0, dtype=np.float64)
+                self._cpu_level_arrays.append(
+                    (
+                        a_ip,
+                        a_ix,
+                        a_dt,
+                        d_inv,
+                        p_tup,
+                        r_tup,
+                        np.zeros(n_l, dtype=np.float64),
+                        np.zeros(n_l, dtype=np.float64),
+                        rc_buf,
+                        use_hyb,
+                        n_blk_cap,
+                    )
+                )
         else:
             import cupy as cp
             import cupyx.scipy.sparse as cpsp
@@ -421,11 +877,11 @@ class NativeAMG:
                         A_inv = np.linalg.inv(A_dense)
                     except np.linalg.LinAlgError:
                         A_inv = np.linalg.pinv(A_dense)
-                    self._coarse_inv_gpu = cp.asarray(A_inv, dtype=cp.float64)
+                    self._coarse_inv_gpu = cp.ascontiguousarray(cp.asarray(A_inv, dtype=cp.float64))
                     self._gpu_levels.append((cpsp.csr_matrix(A_l), None, None, None))
                 else:
                     wj_l = 0.5 * om_l
-                    w_dinv_gpu = cp.asarray(wj_l * dinv_l, dtype=cp.float64)
+                    w_dinv_gpu = cp.ascontiguousarray(cp.asarray(wj_l * dinv_l, dtype=cp.float64))
                     self._gpu_levels.append(
                         (
                             cpsp.csr_matrix(A_l),
@@ -435,39 +891,226 @@ class NativeAMG:
                         )
                     )
 
+            # Capture the entire multilevel GPU V-cycle into one CUDA Graph using fused
+            # native CUDA C RawKernels (cuSPARSE does not support stream capture), cutting
+            # ~40-60 per-V-cycle launches down to a single driver call.
+            try:
+                self._gpu_raw_kernels = _get_gpu_amg_kernels()
+                for A_g, w_dinv_g, P_g, R_g in self._gpu_levels:
+                    n_g = int(A_g.shape[0])
+                    a_ip_g = cp.ascontiguousarray(A_g.indptr, dtype=cp.int32)
+                    a_ix_g = cp.ascontiguousarray(A_g.indices, dtype=cp.int32)
+                    a_dt_g = cp.ascontiguousarray(A_g.data, dtype=cp.float64)
+                    b_buf = cp.zeros(n_g, dtype=cp.float64)
+                    xa = cp.zeros(n_g, dtype=cp.float64)
+                    xb = cp.zeros(n_g, dtype=cp.float64)
+                    r_buf = cp.zeros(n_g, dtype=cp.float64)
+                    if P_g is not None and R_g is not None:
+                        p_ip_g = cp.ascontiguousarray(P_g.indptr, dtype=cp.int32)
+                        p_ix_g = cp.ascontiguousarray(P_g.indices, dtype=cp.int32)
+                        p_dt_g = cp.ascontiguousarray(P_g.data, dtype=cp.float64)
+                        r_ip_g = cp.ascontiguousarray(R_g.indptr, dtype=cp.int32)
+                        r_ix_g = cp.ascontiguousarray(R_g.indices, dtype=cp.int32)
+                        r_dt_g = cp.ascontiguousarray(R_g.data, dtype=cp.float64)
+                        nc_g = int(R_g.shape[0])
+                    else:
+                        p_ip_g = p_ix_g = p_dt_g = None
+                        r_ip_g = r_ix_g = r_dt_g = None
+                        nc_g = 0
+                    self._gpu_raw_levels.append(
+                        (
+                            n_g,
+                            a_ip_g,
+                            a_ix_g,
+                            a_dt_g,
+                            w_dinv_g,
+                            p_ip_g,
+                            p_ix_g,
+                            p_dt_g,
+                            r_ip_g,
+                            r_ix_g,
+                            r_dt_g,
+                            nc_g,
+                            b_buf,
+                            xa,
+                            xb,
+                            r_buf,
+                        )
+                    )
+                cap_stream = cp.cuda.Stream(non_blocking=True)
+                with cap_stream:
+                    _ = self._run_gpu_raw_vcycle(0)
+                    cap_stream.synchronize()
+                    cap_stream.begin_capture()
+                    x_out_g = self._run_gpu_raw_vcycle(0)
+                    graph = cap_stream.end_capture()
+                cap_stream.synchronize()
+                self._gpu_graph_b = self._gpu_raw_levels[0][12]
+                self._gpu_graph_x = x_out_g
+                self._gpu_vcycle_graph = graph
+            except Exception:
+                self._gpu_vcycle_graph = None
+
     @property
     def num_levels(self) -> int:
-        """Total number of levels in the multigrid hierarchy (``>= 1``)."""
+        """
+        Total number of levels in the multigrid hierarchy (``>= 1``).
+
+        Returns
+        -------
+        n_levels : int
+            Count of fine-to-coarse hierarchy levels.
+        """
         return len(self.levels)
 
     @property
     def operator_complexity(self) -> float:
-        """AMG operator complexity $\\sum_l \\mathrm{nnz}(A_l) / \\mathrm{nnz}(A_0)$."""
+        """
+        Compute AMG operator complexity $\\sum_l \\mathrm{nnz}(A_l) / \\mathrm{nnz}(A_0)$.
+
+        Returns
+        -------
+        complexity : float
+            Ratio of total hierarchy non-zeros to finest-level non-zeros.
+        """
         nnz0 = max(1, int(self.levels[0][0].nnz))
         return float(sum(int(lv[0].nnz) for lv in self.levels)) / float(nnz0)
 
     def _vcycle_cpu(self, lvl: int, b: np.ndarray) -> np.ndarray:
-        """Apply one symmetric AMG V-cycle on CPU using Numba Gauss-Seidel smoothing."""
-        A, diag_inv, _, P, R = self.levels[lvl]
-        if P is None or R is None:
+        """
+        Apply one symmetric AMG V-cycle on CPU using Numba Gauss-Seidel and CSR SpMV.
+
+        Parameters
+        ----------
+        lvl : int
+            Zero-based hierarchy level index.
+        b : ndarray of float64, shape (n_l,)
+            Right-hand side vector at level ``lvl``.
+
+        Returns
+        -------
+        x : ndarray of float64, shape (n_l,)
+            Approximate V-cycle correction vector at level ``lvl``.
+        """
+        # 1. Unpack level arrays and handle coarsest direct solve
+        (
+            a_ip,
+            a_ix,
+            a_dt,
+            diag_inv,
+            p_tup,
+            r_tup,
+            x_buf,
+            r_buf,
+            rc_buf,
+            use_hyb,
+            n_blk,
+        ) = self._cpu_level_arrays[lvl]
+        if p_tup is None or r_tup is None:
             assert self._coarse_solve is not None
             return np.asarray(self._coarse_solve(b), dtype=np.float64)
 
-        # Pre-smooth on fine grid, restrict residual, solve coarse error recursively,
-        # prolongate correction back to fine grid, and post-smooth symmetrically.
-        x = np.zeros_like(b, dtype=np.float64)
-        for _ in range(self.smooth_sweeps):
-            _gauss_seidel_fwd_jit(A.indptr, A.indices, A.data, diag_inv, x, b)
-        r = b - A @ x
-        rc = R @ r
-        ec = self._vcycle_cpu(lvl + 1, rc)
-        x += P @ ec
-        for _ in range(self.smooth_sweeps):
-            _gauss_seidel_bwd_jit(A.indptr, A.indices, A.data, diag_inv, x, b)
-        return x
+        # 2. Run block-parallel hybrid symmetric Gauss-Seidel V-cycle when enabled
+        x_buf.fill(0.0)
+        if use_hyb:
+            cur, nxt = x_buf, r_buf
+            for _ in range(self.smooth_sweeps):
+                _hybrid_gs_fwd_jit(a_ip, a_ix, a_dt, diag_inv, cur, nxt, b, n_blk)
+                cur, nxt = nxt, cur
+            csr_res_cpu(a_ip, a_ix, a_dt, cur, b, nxt)
+            csr_matvec_cpu(r_tup[0], r_tup[1], r_tup[2], nxt, rc_buf)
+            ec = self._vcycle_cpu(lvl + 1, rc_buf)
+            csr_add_matvec_cpu(p_tup[0], p_tup[1], p_tup[2], ec, cur)
+            for _ in range(self.smooth_sweeps):
+                _hybrid_gs_bwd_jit(a_ip, a_ix, a_dt, diag_inv, cur, nxt, b, n_blk)
+                cur, nxt = nxt, cur
+            return cur.copy() if lvl == 0 else cur
 
-    def _vcycle_gpu(self, lvl: int, b: Any) -> Any:
-        """Apply one VRAM-resident AMG V-cycle on CUDA using fused damped Jacobi smoothing."""
+        # 3. Run serial symmetric Gauss-Seidel V-cycle
+        for _ in range(self.smooth_sweeps):
+            _gauss_seidel_fwd_jit(a_ip, a_ix, a_dt, diag_inv, x_buf, b)
+        csr_res_cpu(a_ip, a_ix, a_dt, x_buf, b, r_buf)
+        csr_matvec_cpu(r_tup[0], r_tup[1], r_tup[2], r_buf, rc_buf)
+        ec = self._vcycle_cpu(lvl + 1, rc_buf)
+        csr_add_matvec_cpu(p_tup[0], p_tup[1], p_tup[2], ec, x_buf)
+        for _ in range(self.smooth_sweeps):
+            _gauss_seidel_bwd_jit(a_ip, a_ix, a_dt, diag_inv, x_buf, b)
+        return x_buf.copy() if lvl == 0 else x_buf
+
+    def _run_gpu_raw_vcycle(self, lvl: int) -> Any:
+        """
+        Execute one RawKernel GPU V-cycle on pre-allocated buffers for CUDA Graph capture.
+
+        Parameters
+        ----------
+        lvl : int
+            Zero-based hierarchy level index.
+
+        Returns
+        -------
+        x : cupy.ndarray of float64, shape (n_l,)
+            Device output buffer containing the level ``lvl`` V-cycle result.
+        """
+        # 1. Unpack raw CUDA kernels and level buffers; solve coarsest grid directly
+        k_j0, k_js, k_res, k_mv, k_add, k_dmv = self._gpu_raw_kernels
+        (
+            n,
+            a_ip,
+            a_ix,
+            a_dt,
+            w_dinv,
+            p_ip,
+            p_ix,
+            p_dt,
+            r_ip,
+            r_ix,
+            r_dt,
+            nc,
+            b_buf,
+            xa,
+            xb,
+            r_buf,
+        ) = self._gpu_raw_levels[lvl]
+        blk = (128,)
+        grd = ((n + 127) // 128,)
+        if p_ip is None:
+            k_dmv(grd, blk, (n, self._coarse_inv_gpu, b_buf, xa))
+            return xa
+
+        # 2. Run damped-Jacobi pre-smoothing and restrict residual to the coarse level
+        k_j0(grd, blk, (n, w_dinv, b_buf, xa))
+        cur, nxt = xa, xb
+        for _ in range(self.smooth_sweeps):
+            k_js(grd, blk, (n, a_ip, a_ix, a_dt, w_dinv, b_buf, cur, nxt))
+            cur, nxt = nxt, cur
+        k_res(grd, blk, (n, a_ip, a_ix, a_dt, cur, b_buf, r_buf))
+        b_coarse = self._gpu_raw_levels[lvl + 1][12]
+        k_mv(((nc + 127) // 128,), blk, (nc, r_ip, r_ix, r_dt, r_buf, b_coarse))
+
+        # 3. Solve coarse level, prolongate correction, and run post-smoothing
+        ec = self._run_gpu_raw_vcycle(lvl + 1)
+        k_add(grd, blk, (n, p_ip, p_ix, p_dt, ec, cur))
+        for _ in range(self.smooth_sweeps + 1):
+            k_js(grd, blk, (n, a_ip, a_ix, a_dt, w_dinv, b_buf, cur, nxt))
+            cur, nxt = nxt, cur
+        return cur
+
+    def _vcycle_gpu_eager(self, lvl: int, b: Any) -> Any:
+        """
+        Apply one eager VRAM-resident AMG V-cycle on CUDA with damped Jacobi smoothing.
+
+        Parameters
+        ----------
+        lvl : int
+            Zero-based hierarchy level index.
+        b : cupy.ndarray of float64, shape (n_l,)
+            Device right-hand side vector at level ``lvl``.
+
+        Returns
+        -------
+        x : cupy.ndarray of float64, shape (n_l,)
+            Device correction vector at level ``lvl``.
+        """
         A, w_dinv, P, R = self._gpu_levels[lvl]
         if P is None or R is None:
             return self._coarse_inv_gpu @ b
@@ -477,18 +1120,41 @@ class NativeAMG:
         for _ in range(self.smooth_sweeps):
             x = j_fn(x, w_dinv, b, A @ x)
         r = b - A @ x
-        ec = self._vcycle_gpu(lvl + 1, R @ r)
+        ec = self._vcycle_gpu_eager(lvl + 1, R @ r)
         x = x + P @ ec
         for _ in range(self.smooth_sweeps + 1):
             x = j_fn(x, w_dinv, b, A @ x)
         return x
 
-    def aspreconditioner(self) -> Any:
-        """Wrap the AMG V-cycle as a SciPy or CuPy ``LinearOperator`` for Krylov solvers.
+    def _vcycle_gpu(self, lvl: int, b: Any) -> Any:
+        """
+        Apply one VRAM-resident AMG V-cycle and replay the captured CUDA Graph at level 0.
+
+        Parameters
+        ----------
+        lvl : int
+            Zero-based hierarchy level index.
+        b : cupy.ndarray of float64, shape (n_l,)
+            Device right-hand side vector at level ``lvl``.
 
         Returns
         -------
-        LinearOperator
+        x : cupy.ndarray of float64, shape (n_l,)
+            Device correction vector at level ``lvl``.
+        """
+        if lvl == 0 and self._gpu_vcycle_graph is not None:
+            self._gpu_graph_b[:] = b
+            self._gpu_vcycle_graph.launch()
+            return self._gpu_graph_x.copy()
+        return self._vcycle_gpu_eager(lvl, b)
+
+    def aspreconditioner(self) -> Any:
+        """
+        Wrap the AMG V-cycle as a SciPy or CuPy ``LinearOperator`` for Krylov solvers.
+
+        Returns
+        -------
+        M : LinearOperator
             Preconditioner operator compatible with SciPy or CuPy Krylov solvers.
         """
         n = int(self.levels[0][0].shape[0])
@@ -505,13 +1171,14 @@ class NativeAMG:
     def solve(
         self, b: Any, x0: Optional[Any] = None, tol: float = 1e-10, maxiter: int = 100
     ) -> Any:
-        """Solve ``A x = b`` using standalone AMG V-cycle iterations.
+        """
+        Solve ``A x = b`` using standalone AMG V-cycle iterations.
 
         Parameters
         ----------
-        b : ndarray or cupy.ndarray
+        b : ndarray or cupy.ndarray of float64, shape (n,)
             Right-hand side vector.
-        x0 : ndarray or cupy.ndarray, optional
+        x0 : ndarray or cupy.ndarray of float64, shape (n,), optional
             Initial guess vector.
         tol : float, default=1e-10
             Relative residual stopping tolerance.
@@ -520,9 +1187,10 @@ class NativeAMG:
 
         Returns
         -------
-        ndarray or cupy.ndarray
+        x : ndarray or cupy.ndarray of float64, shape (n,)
             Approximate solution vector matching the backend type of ``self.device``.
         """
+        # 1. Execute standalone CPU V-cycle iterations
         if self.device == "cpu":
             A0 = self.levels[0][0]
             b_arr = np.asarray(b, dtype=np.float64)
@@ -534,6 +1202,8 @@ class NativeAMG:
                     break
                 x += self._vcycle_cpu(0, r)
             return x
+
+        # 2. Execute standalone CUDA V-cycle iterations
         import cupy as cp
 
         A0_gpu = self._gpu_levels[0][0]
@@ -551,19 +1221,21 @@ class NativeAMG:
 def _build_amg_preconditioner(
     A: sp.csr_matrix, device: str = "cpu", amg_backend: str = "auto", verbose: bool = False
 ) -> Tuple[Any, str]:
-    """Build an Algebraic Multigrid V-cycle preconditioner using PyAMG (when requested/installed on CPU)
+    """
+    Build an Algebraic Multigrid V-cycle preconditioner on CPU or CUDA.
 
-    or the built-in zero-dependency NativeAMG engine (CPU and CUDA GPU).
+    Uses PyAMG when requested or installed on CPU, and otherwise builds the
+    built-in zero-dependency ``NativeAMG`` engine on CPU or CUDA GPU.
 
     Parameters
     ----------
-    A : n x n csr_matrix
+    A : scipy.sparse.csr_matrix of float64, shape (n, n)
         Positive-diagonal sparse system matrix.
-    device : str
-        Target hardware backend ('cpu' or 'cuda').
-    amg_backend : str
-        AMG backend selector ('auto', 'pyamg', 'native').
-    verbose : bool
+    device : str, default='cpu'
+        Target hardware backend (``'cpu'`` or ``'cuda'``).
+    amg_backend : str, default='auto'
+        AMG backend selector (``'auto'``, ``'pyamg'``, or ``'native'``).
+    verbose : bool, default=False
         Enable structured logging of selected AMG engine.
 
     Returns
@@ -571,8 +1243,9 @@ def _build_amg_preconditioner(
     M : LinearOperator
         AMG V-cycle preconditioner operator.
     backend_used : str
-        Actual backend used ('pyamg' or 'native').
+        Actual backend used (``'pyamg'`` or ``'native'``).
     """
+    # 1. Normalize backend selector and try PyAMG on CPU when eligible
     backend_norm = _parse_amg_backend(amg_backend)
 
     if device == "cpu" and backend_norm in ("auto", "pyamg"):
@@ -588,13 +1261,16 @@ def _build_amg_preconditioner(
         except ImportError:
             if backend_norm == "pyamg":
                 raise ImportError(
-                    "PyAMG is not installed. Install it with 'pip install mGFD[amg]' or use amg_backend='native'."
+                    "PyAMG is not installed. Install it with 'pip install mGFD[amg]' "
+                    "or use amg_backend='native'."
                 )
 
+    # 2. Log fallback when PyAMG is requested on CUDA
     if device == "cuda" and backend_norm == "pyamg":
         if verbose:
             logger.info("\tPyAMG is CPU-only; using VRAM-resident NativeAMG on CUDA.")
 
+    # 3. Build NativeAMG hierarchy and wrap as LinearOperator
     amg = NativeAMG(A, device=device)
     if verbose:
         logger.info(

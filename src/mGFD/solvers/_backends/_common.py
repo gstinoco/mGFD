@@ -1,5 +1,5 @@
 """
-Shared Backend Utilities - mGFD Solvers
+mGFD.solvers._backends._common - Shared CPU and CUDA Backend Utilities
 
 Overview:
     Centralizes the solver configuration, optional CuPy loader, reusable linear-step factory,
@@ -14,7 +14,7 @@ Public API:
     apply_pure_neumann_gauge        Pin reference node u(p_0) = 0 for pure Neumann systems.
     call_field_callable             Dispatch (x, y[, t[, coef]][, nx, ny]) user callables cleanly.
     evaluate_stationary_dirichlet   Evaluate stationary Dirichlet values on boundary nodes.
-    evaluate_nodal_field            Evaluate initial condition or velocity u(x, y, t_0) at all nodes.
+    evaluate_nodal_field            Evaluate initial condition or velocity u(x, y, t_0) on nodes.
     evaluate_space_time_field       Evaluate Dirichlet, Neumann, or source history into (n, n_t).
     enforce_explicit_neumann        Update Neumann boundary values explicitly from K_spatial rows.
 
@@ -54,6 +54,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import factorized
 
 from mGFD.exceptions import DimensionMismatchError
+from mGFD.solvers._krylov import CUDAKrylovWorkspace
 from mGFD.solvers.linear_solvers import (
     LinearSystemSolver,
     _parse_linear_solver,
@@ -63,7 +64,28 @@ from mGFD.solvers.linear_solvers import (
 
 @dataclass(frozen=True)
 class LinearSolverConfig:
-    """Encapsulates hardware device, linear solver, preconditioner, tolerances, and verbosity."""
+    """
+    Immutable configuration for hardware device, linear solver, and tolerances.
+
+    Attributes
+    ----------
+    device : {'cpu', 'cuda'}, default='cpu'
+        Target execution device.
+    method : str, default='spsolve'
+        Linear solver identifier.
+    preconditioner : str, optional
+        Preconditioner identifier for Krylov methods.
+    tol : float, default=1e-10
+        Relative residual tolerance for iterative solvers.
+    max_iter : int, optional
+        Maximum iteration budget for iterative solvers.
+    amg_backend : str, default='auto'
+        Algebraic multigrid backend selector.
+    verbose : bool, default=True
+        Emit solver progress logs when ``True``.
+    allow_parallel_spmv : bool, default=True
+        Permit multithreaded CPU sparse matrix-vector products.
+    """
 
     device: str = "cpu"
     method: str = "spsolve"
@@ -72,12 +94,30 @@ class LinearSolverConfig:
     max_iter: Optional[int] = None
     amg_backend: str = "auto"
     verbose: bool = True
+    allow_parallel_spmv: bool = True
 
 
 def import_cupy() -> Tuple[Any, Any, Any, Any, Any]:
     """
-    import_cupy
-    Lazily import CuPy and its sparse linear algebra helpers, raising a clear ImportError if absent.
+    Lazily import CuPy and its sparse linear algebra helpers.
+
+    Returns
+    -------
+    cp : module
+        The ``cupy`` root module.
+    cp_csr_matrix : type
+        ``cupyx.scipy.sparse.csr_matrix`` sparse matrix class.
+    cp_spsolve : callable
+        ``cupyx.scipy.sparse.linalg.spsolve`` direct sparse solver.
+    cp_LinearOperator : type
+        ``cupyx.scipy.sparse.linalg.LinearOperator`` operator wrapper.
+    cp_bicgstab : callable
+        ``cupyx.scipy.sparse.linalg.bicgstab`` iterative solver.
+
+    Raises
+    ------
+    ImportError
+        If CuPy is not installed in the current Python environment.
     """
     try:
         import cupy as cp
@@ -89,7 +129,8 @@ def import_cupy() -> Tuple[Any, Any, Any, Any, Any]:
         return cp, cp_csr_matrix, cp_spsolve, cp_LinearOperator, cp_bicgstab
     except ImportError as exc:
         raise ImportError(
-            "CuPy is not installed. Please install it with 'pip install mGFD[gpu]' to use device='cuda'."
+            "CuPy is not installed. Please install it with 'pip install mGFD[gpu]' "
+            "to use device='cuda'."
         ) from exc
 
 
@@ -97,9 +138,20 @@ def make_step_solver(
     A: csr_matrix, cfg: LinearSolverConfig
 ) -> Callable[[Any, Any], Tuple[Any, bool, int]]:
     """
-    make_step_solver
     Build a reusable per-step linear solver for implicit transient stepping on CPU or CUDA.
-    For CPU, inputs and outputs are NumPy vectors; for CUDA, they stay resident in GPU VRAM.
+
+    Parameters
+    ----------
+    A : scipy.sparse.csr_matrix, shape (m, m)
+        Time-invariant sparse linear system matrix.
+    cfg : LinearSolverConfig
+        Solver, preconditioner, device, and tolerance configuration.
+
+    Returns
+    -------
+    step_fn : callable
+        Function ``(rhs, x0) -> (solution, converged, n_iter)`` operating on
+        NumPy arrays (CPU) or CuPy device arrays (CUDA).
     """
     solver_name = _parse_linear_solver(cfg.method)
     precond_val = _parse_preconditioner(cfg.preconditioner)
@@ -118,26 +170,47 @@ def make_step_solver(
             max_iter=cfg.max_iter,
             amg_backend=cfg.amg_backend,
             verbose=cfg.verbose,
+            allow_parallel_spmv=cfg.allow_parallel_spmv,
         )
         return lambda rhs, x0: lin_cpu.solve(rhs, x0=x0)
 
     # 2. CUDA execution branch (system matrix and iterates remain resident in GPU VRAM).
     # When default spsolve is requested on GPU without a preconditioner, run Jacobi-scaled
     # BiCGSTAB to avoid repeated host/device synchronization and direct-factor fill-in.
-    cp, cp_csr_matrix, _, cp_LinearOperator, cp_bicgstab = import_cupy()
+    cp, cp_csr_matrix, _, _, _ = import_cupy()
     if solver_name == "spsolve" and precond_val == "none":
-        m = A.shape[0]
         A_gpu = cp_csr_matrix(A)
         diag_A = A.diagonal().astype(np.float64)
-        inv_d_gpu = cp.asarray(np.where(np.abs(diag_A) > 1e-14, 1.0 / diag_A, 1.0))
-        M_gpu = cp_LinearOperator((m, m), matvec=lambda v: inv_d_gpu * v, dtype=np.float64)
+        inv_d_gpu = cp.asarray(
+            np.where(np.abs(diag_A) > 1e-14, 1.0 / diag_A, 1.0), dtype=cp.float64
+        )
         max_it = 200 if cfg.max_iter is None else cfg.max_iter
+        gpu_ws = CUDAKrylovWorkspace(
+            A_gpu, precond_kind="jacobi", diag_inv_gpu=inv_d_gpu, check_every=4
+        )
 
         def _gpu_bicgstab_step(rhs: Any, x0: Any) -> Tuple[Any, bool, int]:
-            sol, info = cp_bicgstab(
-                A_gpu, rhs, x0=x0, M=M_gpu, rtol=cfg.tol, atol=cfg.tol, maxiter=max_it
-            )
-            return sol, (int(info) == 0), 0
+            """
+            Solve one transient GPU step via the pre-allocated CUDA BiCGSTAB workspace.
+
+            Parameters
+            ----------
+            rhs : cupy.ndarray of float, shape (m,)
+                Right-hand side vector resident on the GPU.
+            x0 : cupy.ndarray of float, shape (m,)
+                Warm-start initial guess vector resident on the GPU.
+
+            Returns
+            -------
+            sol : cupy.ndarray of float, shape (m,)
+                Computed solution vector on the GPU.
+            converged : bool
+                ``True`` when BiCGSTAB exits with convergence code ``0``.
+            n_it : int
+                Number of BiCGSTAB iterations executed.
+            """
+            sol, info, n_it = gpu_ws.solve_bicgstab(rhs, x0, cfg.tol, max_it)
+            return sol, (info == 0), n_it
 
         return _gpu_bicgstab_step
 
@@ -159,8 +232,29 @@ def classify_nodes(
     p: np.ndarray, bc_types: Optional[np.ndarray]
 ) -> Tuple[np.ndarray, np.ndarray, bool, np.ndarray, np.ndarray, np.ndarray]:
     """
-    classify_nodes
     Classify point-cloud nodes into interior, Dirichlet, and Neumann boolean masks.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    bc_types : ndarray of int, shape (m,), optional
+        Per-node boundary classification (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
+
+    Returns
+    -------
+    boun_n : ndarray of bool, shape (m,)
+        Mask of all geometric boundary nodes.
+    inne_n : ndarray of bool, shape (m,)
+        Mask of all geometric interior nodes.
+    has_neumann : bool
+        ``True`` if at least one Neumann node is present.
+    is_diri : ndarray of bool, shape (m,)
+        Mask of Dirichlet boundary nodes.
+    is_neu : ndarray of bool, shape (m,)
+        Mask of Neumann boundary nodes.
+    is_int : ndarray of bool, shape (m,)
+        Mask of interior PDE nodes.
     """
     m = int(p.shape[0])
     boun_n = (p[:, 2] == 1) | (p[:, 2] == 2)
@@ -188,9 +282,29 @@ def apply_pure_neumann_gauge(
     log: Optional[logging.Logger] = None,
 ) -> Tuple[csr_matrix, np.ndarray]:
     """
-    apply_pure_neumann_gauge
-    Pin gauge u(p_0) = 0 on row 0 when a stationary problem has pure Neumann boundaries (no Dirichlet
-    nodes) to eliminate the 1D constant nullspace.
+    Pin reference gauge ``u(p_0) = 0`` when a stationary PDE has pure Neumann boundaries.
+
+    Parameters
+    ----------
+    K : scipy.sparse.csr_matrix, shape (m, m)
+        Assembled sparse system matrix.
+    R : ndarray of float, shape (m,)
+        Right-hand side vector.
+    has_neumann : bool
+        Whether the domain contains Neumann boundary nodes.
+    is_diri : ndarray of bool, shape (m,)
+        Boolean mask of Dirichlet boundary nodes.
+    verbose : bool, default=False
+        Emit an info log when gauge pinning is applied.
+    log : logging.Logger, optional
+        Logger used when ``verbose=True``.
+
+    Returns
+    -------
+    K_out : scipy.sparse.csr_matrix, shape (m, m)
+        Possibly gauge-pinned sparse matrix.
+    R_out : ndarray of float, shape (m,)
+        Corresponding right-hand side vector.
     """
     # Pure-Neumann stationary PDEs are defined only up to an additive constant;
     # replacing row 0 with u(p_0) = 0 removes the 1D constant nullspace.
@@ -218,12 +332,33 @@ def call_field_callable(
     allow_static: bool = True,
 ) -> np.ndarray:
     """
-    call_field_callable
-    Invoke a user-supplied PDE field callable by trying supported argument signatures in order
-    (normal-aware signatures first when nx/ny are supplied, then (x, y, t, coef), (x, y, t), (x, y)).
+    Invoke a user-supplied PDE field callable across supported argument signatures.
+
+    Parameters
+    ----------
+    fn : callable
+        User-defined boundary, initial condition, or forcing function.
+    x : float or ndarray of float, shape (...)
+        Spatial x-coordinates.
+    y : float or ndarray of float, shape (...)
+        Spatial y-coordinates.
+    t : float or ndarray of float, shape (...), default=0.0
+        Time evaluation point(s).
+    coef : any, optional
+        Optional physical PDE coefficient passed to 4-argument callables.
+    nx : ndarray of float, shape (n_neu,), optional
+        Outward unit normal x-components on Neumann nodes.
+    ny : ndarray of float, shape (n_neu,), optional
+        Outward unit normal y-components on Neumann nodes.
+    allow_static : bool, default=True
+        Allow fallback to ``fn(x, y)`` when time-dependent signatures raise ``TypeError``.
+
+    Returns
+    -------
+    values : ndarray of float, shape (...)
+        Evaluated nodal field values.
     """
-    # Build an ordered list of candidate call signatures, prioritizing normal-aware
-    # Neumann signatures first, then time-dependent signatures, and static (x, y) last.
+    # 1. Build ordered candidate call signatures (normal-aware, time-dependent, then static)
     attempts = []
     if nx is not None and ny is not None:
         attempts.extend(
@@ -240,6 +375,7 @@ def call_field_callable(
     if allow_static:
         attempts.append(lambda: fn(x, y))
 
+    # 2. Evaluate candidate signatures in priority order until one succeeds
     last_err: Optional[TypeError] = None
     for attempt in attempts:
         try:
@@ -254,8 +390,18 @@ def evaluate_stationary_dirichlet(
     p: np.ndarray, is_diri: np.ndarray, phi: Any, u_ap: np.ndarray
 ) -> None:
     """
-    evaluate_stationary_dirichlet
-    Evaluate stationary Dirichlet boundary condition phi onto u_ap[is_diri] in-place.
+    Evaluate stationary Dirichlet boundary values onto ``u_ap[is_diri]`` in place.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    is_diri : ndarray of bool, shape (m,)
+        Boolean mask of Dirichlet boundary nodes.
+    phi : callable, float, or ndarray of float, shape (m,)
+        Dirichlet boundary specification.
+    u_ap : ndarray of float, shape (m,)
+        Solution buffer updated on Dirichlet indices in place.
     """
     if not np.any(is_diri):
         return
@@ -271,8 +417,27 @@ def evaluate_nodal_field(
     spec: Any, p: np.ndarray, t0: float, coef: Any, allow_2d_col0: bool = True, name: str = "field"
 ) -> np.ndarray:
     """
-    evaluate_nodal_field
-    Evaluate an initial state u(x, y, t_0) or initial velocity g(x, y, t_0) across all m nodes.
+    Evaluate an initial state ``u(x, y, t_0)`` or initial velocity ``g(x, y, t_0)`` at all nodes.
+
+    Parameters
+    ----------
+    spec : callable, float, ndarray of float, shape (m,) or (m, t), or None
+        Field specification (``None`` evaluates to zeros).
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    t0 : float
+        Initial time coordinate.
+    coef : any
+        Optional physical PDE coefficient.
+    allow_2d_col0 : bool, default=True
+        Accept a 2D ``(m, t)`` array and slice column ``0``.
+    name : str, default="field"
+        Field label included in validation error messages.
+
+    Returns
+    -------
+    values : ndarray of float, shape (m,)
+        Evaluated nodal field at ``t = t0``.
     """
     m = int(p.shape[0])
     if spec is None:
@@ -303,10 +468,35 @@ def evaluate_space_time_field(
     name: str = "field",
 ) -> np.ndarray:
     """
-    evaluate_space_time_field
-    Evaluate a Dirichlet, Neumann, or source specification over masked nodes and T[t_start_idx:]
-    into a dense float64 array of shape (n_masked, len(T) - t_start_idx).
+    Evaluate a Dirichlet, Neumann, or source field over masked nodes and time levels.
+
+    Parameters
+    ----------
+    spec : callable, float, ndarray of float, shape (m,) or (m, t_full), or None
+        Space-time field specification.
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    T : ndarray of float, shape (t_full,)
+        Discrete time grid.
+    coef : any
+        Optional physical PDE coefficient.
+    mask : ndarray of bool, shape (m,), optional
+        Subset of nodes to evaluate (defaults to all ``m`` nodes).
+    normals : ndarray of float, shape (m, 2), optional
+        Outward unit normal vectors for normal-aware Neumann callables.
+    t_start_idx : int, default=0
+        First time index evaluated from ``T``.
+    strict_array : bool, default=False
+        Raise ``DimensionMismatchError`` if an array input has incompatible shape.
+    name : str, default="field"
+        Field label included in validation error messages.
+
+    Returns
+    -------
+    out : ndarray of float, shape (n_masked, n_t)
+        Dense space-time matrix of evaluated values.
     """
+    # 1. Allocate output buffer and exit early on empty selections or None input
     m = int(p.shape[0])
     t_full = int(T.shape[0])
     T_sub = T[t_start_idx:]
@@ -317,6 +507,7 @@ def evaluate_space_time_field(
     if n_sel == 0 or n_t == 0 or spec is None:
         return out
 
+    # 2. Slice precomputed array specifications or broadcast constant scalars
     if isinstance(spec, np.ndarray):
         if spec.ndim == 2 and spec.shape == (m, t_full):
             return np.asarray(spec[sel, t_start_idx:], dtype=np.float64)
@@ -333,13 +524,13 @@ def evaluate_space_time_field(
         out[:, :] = float(spec)
         return out
 
+    # 3. Evaluate callable fields via vectorized fast path or per-step fallback
     if callable(spec):
         xs = p[sel, 0]
         ys = p[sel, 1]
         nx = normals[sel, 0] if normals is not None else None
         ny = normals[sel, 1] if normals is not None else None
 
-        # Fast path: 2D vectorized evaluation when no normals are needed
         if nx is None:
             try:
                 res = call_field_callable(
@@ -357,7 +548,6 @@ def evaluate_space_time_field(
             except Exception:
                 pass
 
-        # Per-step evaluation (supports scalar-t branches, normals, and static (x, y) callables)
         for k in range(n_t):
             out[:, k] = call_field_callable(
                 spec, xs, ys, t=float(T_sub[k]), coef=coef, nx=nx, ny=ny
@@ -369,11 +559,20 @@ def enforce_explicit_neumann(
     u_curr: np.ndarray, K_csr: csr_matrix, neu_idx: np.ndarray, g_N_col: np.ndarray
 ) -> None:
     """
-    enforce_explicit_neumann
-    Update Neumann boundary nodal values explicitly in-place by solving each scalar row equation
-    diag_i * u_i + sum_{j != i} K_{ij} u_j = g_N[i].
+    Update Neumann boundary nodal values explicitly in place from interior neighbors.
+
+    Parameters
+    ----------
+    u_curr : ndarray of float, shape (m,)
+        Current solution vector updated on ``neu_idx`` in place.
+    K_csr : scipy.sparse.csr_matrix, shape (m, m)
+        Sparse operator matrix holding directional Neumann rows.
+    neu_idx : ndarray of int, shape (n_neu,)
+        Global indices of Neumann boundary nodes.
+    g_N_col : ndarray of float, shape (m,)
+        Prescribed normal flux vector at the current time level.
     """
-    # Solve each boundary row scalar equation explicitly for u[n_node] using updated interior values.
+    # Solve each boundary row scalar equation explicitly for u[n_node] using interior values.
     for n_node in neu_idx:
         row_start, row_end = K_csr.indptr[n_node], K_csr.indptr[n_node + 1]
         cols = K_csr.indices[row_start:row_end]

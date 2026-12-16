@@ -1,21 +1,25 @@
 """
-Spatial Discretization Module - mGFD Spatial
+mGFD.spatial - Spatial Discretization Package
 
 Overview:
-    This package contains the core geometric operations for Generalized Finite Differences (GFD).
-    It includes KDTree-based neighbor search algorithms (`neighbors.py`) and the assembly of
-    stencil coefficients / spatial derivatives (`gammas.py`).
+    Core geometric and stencil operations for Generalized Finite Differences (GFD),
+    including KDTree neighbor search (`neighbors.py`), Numba Taylor and Neumann
+    stencil solvers (`stencils.py`), sparse and matrix-free operator assembly
+    (`assembly.py`, `gammas.py`), ghost-node Neumann elimination (`ghost.py`),
+    boundary normal estimation (`normals.py`), and meshless adaptivity (`adaptivity.py`).
 
 Public API:
     SUPPORTED_ERROR_INDICATORS  Tuple of supported a posteriori error indicator method names.
     SUPPORTED_SPATIAL_ORDERS    Tuple of supported Taylor reconstruction spatial orders (2, 4).
+    apply_ghost_neumann         Replace Neumann boundary rows with ghost-eliminated PDE rows.
+    assemble_operator_matrix    Assemble sparse operator with operator-split upwind for mixed PDEs.
     compute_error_indicator     Compute local a posteriori error indicators at interior nodes.
     compute_gradient            Evaluate discrete spatial derivatives (u_x, u_y) via GFD stencils.
     compute_K_matvec            Build a matrix-free callable K @ x stencil operator.
     compute_sparse_matrix       Assemble sparse CSR stencil matrix with optional symmetrization.
-    assemble_operator_matrix    Assemble sparse operator with operator-split upwind for mixed PDEs.
     estimate_cloud_normals      Outward unit normal vector estimation for irregular 2D clouds.
-    refine_cloud                Insert new interior nodes around high-error regions without remeshing.
+    refine_cloud                Insert interior nodes around high-error regions without remeshing.
+    supports_ghost_neumann      Check whether an operator supports ghost-node Neumann rows.
 
 Credits:
     All the codes presented below were developed by:

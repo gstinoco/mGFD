@@ -1,5 +1,5 @@
 """
-Sparse & Matrix-Free Operator Assembly - mGFD Spatial
+mGFD.spatial.assembly - Sparse and Matrix-Free Operator Assembly
 
 Overview:
     Provides the high-level operator assembly routines built on top of `mGFD.spatial.stencils`:
@@ -7,7 +7,7 @@ Overview:
       - `RHS`: right-hand-side vector assembly for Dirichlet and mixed Neumann problems
       - `CloudStencil`, `compute_K_matvec`: matrix-free stencil application
       - `compute_sparse_matrix`: sparse CSR operator with optional conservative symmetrization
-      - `assemble_operator_matrix`: unified operator-split upwind + balanced assembly for O(h^2)/O(h^4)
+      - `assemble_operator_matrix`: operator-split upwind and balanced assembly for O(h^2)/O(h^4)
 
 Public API:
     Cloud                       Build a full dense stencil matrix K.
@@ -62,8 +62,26 @@ from mGFD.spatial.stencils import (
 def _populate_neumann_interior_stars(
     p_np: np.ndarray, vec_np: np.ndarray, bc_types: Optional[np.ndarray]
 ) -> np.ndarray:
-    """Assign each Neumann boundary node its nearest interior nodes so high-order
-    directional Taylor stencils have a full inward star without boundary cycles."""
+    """
+    Assign each Neumann boundary node its nearest interior nodes.
+
+    Replaces Neumann rows of the neighbor matrix with inward interior stars so
+    high-order directional Taylor stencils avoid boundary cycles.
+
+    Parameters
+    ----------
+    p_np : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    vec_np : ndarray of int, shape (m, nvec)
+        Neighbor indices per node padded with ``-1``.
+    bc_types : ndarray of int32, shape (m,), optional
+        Node classification (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
+
+    Returns
+    -------
+    vec_eff : ndarray of int, shape (m, nvec)
+        Neighbor index array with inward interior stars populated on Neumann nodes.
+    """
     if bc_types is None:
         return vec_np
     bc_arr = np.asarray(bc_types, dtype=np.int32)
@@ -87,25 +105,26 @@ def _populate_neumann_interior_stars(
 def _prepare_bc_and_normals(
     m: int, bc_types: Optional[np.ndarray], normals: Optional[np.ndarray]
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
-    """Normalize optional bc_types and normals arrays for Numba stencil routines.
+    """
+    Normalize optional ``bc_types`` and ``normals`` arrays for Numba stencil routines.
 
     Parameters
     ----------
     m : int
-        Total number of nodes in point cloud.
-    bc_types : m Optional[ndarray]
-        Boundary classification flags (0=in, 1=Diri, 2=Neu).
-    normals : m x 2 Optional[ndarray]
+        Total number of nodes in the point cloud.
+    bc_types : ndarray of int32, shape (m,), optional
+        Boundary classification flags (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
+    normals : ndarray of float, shape (m, 2), optional
         Unit outward boundary normal vectors.
 
     Returns
     -------
-    bc_types_np : m ndarray[int32]
-        Normalized int32 classification array.
-    normals_np : m x 2 ndarray[float64]
+    bc_types_np : ndarray of int32, shape (m,)
+        Normalized int32 boundary classification array.
+    normals_np : ndarray of float, shape (m, 2)
         Normalized float64 normals array.
     has_neumann : bool
-        True if any node has bc_types == 2.
+        ``True`` if any node has ``bc_types == 2``.
     """
     if bc_types is not None:
         bc_types_np = np.asarray(bc_types, dtype=np.int32)
@@ -130,15 +149,16 @@ def Cloud(
     normals: Optional[np.ndarray] = None,
     spatial_order: int = 2,
 ) -> np.ndarray:
-    """Assemble a full dense stencil matrix ``K`` (use ``compute_sparse_matrix`` for large clouds).
+    """
+    Assemble a full dense stencil matrix ``K`` (use ``compute_sparse_matrix`` for large clouds).
 
     Parameters
     ----------
-    p : array_like, shape (m, 3)
+    p : ndarray of float, shape (m, 3)
         Point cloud array ``[x, y, flag]``.
-    vec : array_like of int, shape (m, nvec)
+    vec : ndarray of int, shape (m, nvec)
         Neighbor indices per node padded with ``-1``.
-    L : array_like
+    L : ndarray of float, shape (k,)
         Operator vector (5, 6, 14, or 15 entries).
     bc_types : ndarray of int32, shape (m,), optional
         Node classification (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
@@ -149,7 +169,7 @@ def Cloud(
 
     Returns
     -------
-    ndarray of float, shape (m, m)
+    K : ndarray of float, shape (m, m)
         Dense operator matrix.
     """
     return compute_sparse_matrix(
@@ -169,18 +189,19 @@ def _assign_rhs_segment(
     p: np.ndarray,
     val: Optional[Union[Callable, np.ndarray, float, int]],
 ) -> None:
-    """Evaluate and assign a callable, array, or scalar field into RHS entries selected by mask.
+    """
+    Evaluate and assign a callable, array, or scalar field into masked RHS entries.
 
     Parameters
     ----------
-    R : m ndarray
-        Target right-hand side vector (modified in-place).
-    mask : m ndarray[bool]
+    R : ndarray of float, shape (m,)
+        Target right-hand side vector (modified in place).
+    mask : ndarray of bool, shape (m,)
         Boolean mask selecting target entries.
-    p : m x 3 ndarray
-        Point cloud coordinates [x, y, flag].
-    val : Optional[Union]
-        Callable f(x, y), nodal array, or scalar constant.
+    p : ndarray of float, shape (m, 3)
+        Point cloud coordinates ``[x, y, flag]``.
+    val : callable, ndarray, float, or int, optional
+        Callable ``f(x, y)``, nodal array, or scalar constant.
     """
     if val is None or not np.any(mask):
         return
@@ -201,7 +222,8 @@ def RHS(
     bc_types: Optional[np.ndarray] = None,
     neumann_val: Optional[Union[Callable, np.ndarray, float, int]] = None,
 ) -> np.ndarray:
-    """Build the right-hand side vector for a stationary BVP on a point cloud.
+    """
+    Build the right-hand side vector for a stationary BVP on a point cloud.
 
     Parameters
     ----------
@@ -220,7 +242,7 @@ def RHS(
 
     Returns
     -------
-    ndarray of float, shape (m,)
+    R : ndarray of float, shape (m,)
         Assembled right-hand side vector.
     """
     R = np.zeros(p.shape[0], dtype=np.float64)
@@ -246,7 +268,8 @@ def CloudStencil(
     neumann_lebesgue_max: float = NEUMANN_LEBESGUE_MAX,
     allow_deg3_o2: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Compute compact stencil coefficients ``(diag, w)`` without dense allocation.
+    """
+    Compute compact stencil coefficients ``(diag, w)`` without dense allocation.
 
     Parameters
     ----------
@@ -254,7 +277,7 @@ def CloudStencil(
         Point cloud array ``[x, y, flag]``.
     vec : ndarray of int, shape (m, nvec)
         Neighbor indices per node padded with ``-1``.
-    L : ndarray of float
+    L : ndarray of float, shape (k,)
         Operator vector ``[D, E, 2*A, B, 2*C(, F)]`` or 14/15-term 4th-order vector.
     bc_types : ndarray of int32, shape (m,), optional
         Node classification (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
@@ -304,7 +327,8 @@ def compute_K_matvec(
     normals: Optional[np.ndarray] = None,
     spatial_order: int = 2,
 ) -> Callable[[np.ndarray], np.ndarray]:
-    """Build a matrix-free callable computing ``K @ x`` via Numba JIT.
+    """
+    Build a matrix-free callable computing ``K @ x`` via Numba JIT.
 
     Parameters
     ----------
@@ -312,7 +336,7 @@ def compute_K_matvec(
         Point cloud array ``[x, y, flag]``.
     vec : ndarray of int, shape (m, nvec)
         Neighbor indices per node padded with ``-1``.
-    L : ndarray of float
+    L : ndarray of float, shape (k,)
         Differential operator vector.
     bc_types : ndarray of int32, shape (m,), optional
         Boundary classification flags.
@@ -323,10 +347,11 @@ def compute_K_matvec(
 
     Returns
     -------
-    callable
+    matvec : callable
         Function ``matvec(x) -> ndarray`` evaluating ``K @ x`` without assembling
         a sparse matrix.
     """
+    # 1. Precompute interior-enhanced neighbor stars and GFD stencil coefficients.
     p_np = np.asarray(p, dtype=np.float64)
     vec_eff = _populate_neumann_interior_stars(p_np, np.asarray(vec, dtype=np.int64), bc_types)
     diag, w = CloudStencil(
@@ -338,7 +363,21 @@ def compute_K_matvec(
         spatial_order=spatial_order,
     )
 
+    # 2. Wrap the compiled Numba matvec kernel in a closure over the stencil arrays.
     def matvec(x: np.ndarray) -> np.ndarray:
+        """
+        Apply the matrix-free GFD operator ``K @ x`` using compiled stencil arrays.
+
+        Parameters
+        ----------
+        x : ndarray of float, shape (m,)
+            Input nodal vector.
+
+        Returns
+        -------
+        y : ndarray of float, shape (m,)
+            Result of applying the stencil operator ``K`` to ``x``.
+        """
         return _compute_K_matvec_numba(np.asarray(x, dtype=np.float64), diag, w, vec_eff)
 
     return matvec
@@ -354,7 +393,8 @@ def compute_sparse_matrix(
     spatial_order: int = 2,
     diag_sign_guard: int = 0,
 ) -> csr_matrix:
-    """Assemble the sparse CSR operator matrix ``K`` from GFD stencils.
+    """
+    Assemble the sparse CSR operator matrix ``K`` from GFD stencils.
 
     Supports optional conservative interior-block graph-Laplacian symmetrization
     (``symmetric=True``) while preserving full interior-to-boundary coupling.
@@ -365,7 +405,7 @@ def compute_sparse_matrix(
         Point cloud array ``[x, y, flag]``.
     vec : ndarray of int, shape (m, nvec)
         Neighbor indices per node padded with ``-1``.
-    L : ndarray of float
+    L : ndarray of float, shape (k,)
         Differential operator vector (5, 6, 14, or 15 entries).
     symmetric : bool, default=False
         Apply conservative interior-block symmetrization when ``True``.
@@ -380,7 +420,7 @@ def compute_sparse_matrix(
 
     Returns
     -------
-    scipy.sparse.csr_matrix
+    K_mat : scipy.sparse.csr_matrix
         Sparse ``(m, m)`` operator matrix.
     """
     # 1. Stencil calculation (Neumann nodes use dedicated inward interior stars;
@@ -463,7 +503,8 @@ def assemble_operator_matrix(
     normals: Optional[np.ndarray] = None,
     spatial_order: int = 2,
 ) -> Tuple[csr_matrix, np.ndarray]:
-    """Assemble sparse GFD matrix ``K`` with optional operator-split upwinding.
+    """
+    Assemble sparse GFD matrix ``K`` with optional operator-split upwinding.
 
     When ``upwind=True`` and both diffusive and advective terms are present,
     diffusive, reactive, and boundary rows assemble on balanced isotropic stars
@@ -473,7 +514,7 @@ def assemble_operator_matrix(
     ----------
     p : ndarray of float, shape (m, 3)
         Point cloud coordinates and boundary flags.
-    L : ndarray of float
+    L : ndarray of float, shape (k,)
         Differential operator vector (5, 6, 14, or 15 entries).
     nvec : int
         Target neighbor count per star.
@@ -542,7 +583,7 @@ def assemble_operator_matrix(
         )
         return K_adv, vec_upw
 
-    # 3. Mixed advection-diffusion operator-split upwind path (balanced diffusion + upwind advection)
+    # 3. Mixed advection-diffusion split path (balanced diffusion + upwind advection)
     vec_bal = Neighbors.compute_neighbors(p, nvec, min_neighbors=min_nb) if vec is None else vec
     vec_upw = Neighbors.compute_upwind_neighbors(p, vel_a, vel_b, nvec)
     L_diff = L_flat.copy()

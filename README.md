@@ -197,7 +197,7 @@ mGFD/
 │   ├── io/, utils/, viz/     # Multi-format I/O, VTK export, adapters, triangulation, 3D plotting
 ├── docs/                     # Bilingual (EN/ES) Material for MkDocs portal and visual assets
 ├── examples/                 # 5 standalone runnable tutorials
-├── tests/                    # 7 thematic pytest modules and fixtures (87 passing tests)
+├── tests/                    # 7 thematic pytest modules and fixtures (76 passing tests)
 └── pyproject.toml            # PEP 621 package metadata, extras, black/isort config
 ```
 

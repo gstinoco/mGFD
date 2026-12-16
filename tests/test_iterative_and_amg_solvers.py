@@ -1,24 +1,26 @@
 """
-Test Iterative and AMG Solvers - Unit tests for preconditioned Krylov and Algebraic Multigrid
+tests.test_iterative_and_amg_solvers - Unit Tests for Iterative Krylov and AMG Solvers
 
 Overview:
     Validates preconditioned Krylov linear solvers (PCG/CG, BiCGSTAB, GMRES), preconditioners
-    (Jacobi, ILU/spilu, AMG), the zero-dependency NativeAMG V-cycle engine (hierarchy construction,
-    exact V-cycle symmetry for PCG, grid-independent O(N) iteration scaling), optional PyAMG bridge,
-    end-to-end OOP Solver workflows (stationary, mixed Neumann, O(h^4), parabolic Heat, hyperbolic
-    Wave, and h-adaptive solve_adaptive), and VRAM-resident CUDA GPU parity.
+    (Jacobi, ILU/spilu, AMG), the zero-dependency ``NativeAMG`` V-cycle engine (hierarchy
+    construction, V-cycle symmetry for PCG, grid-independent O(N) iteration scaling), optional
+    PyAMG bridge, OOP ``Solver`` workflows (stationary, mixed Neumann, O(h^4), parabolic Heat,
+    hyperbolic Wave, and h-adaptive ``solve_adaptive``), and CUDA GPU parity.
 
 Public API:
-    generate_square_cloud                           Generates a regular or perturbed unit square cloud.
-    test_linear_solver_validation_and_aliases       Validates solver/preconditioner/AMG parsers and aliases.
-    test_native_amg_symmetry_and_standalone_solve   Validates exact V-cycle symmetry x^T M y == y^T M x.
-    test_native_amg_grid_independent_scaling        Validates O(N) mesh-independent AMG iteration count.
-    test_stationary_krylov_and_preconditioners_cpu  Validates PCG, BiCGSTAB, GMRES, AMG vs spsolve on CPU.
-    test_fourth_order_and_mixed_neumann_amg         Validates AMG & ILU on O(h^4), mixed Neumann, and AdvDif.
-    test_transient_heat_and_wave_iterative_cpu      Validates warm-started Krylov/AMG on Heat and Wave.
-    test_adaptive_solver_with_amg                   Validates solve_adaptive() combined with linear_solver='amg'.
-    test_pyamg_backend_guard                        Validates explicit amg_backend='pyamg' handling.
-    test_cuda_krylov_ilu_jacobi_and_vram_amg        Validates GPU CG, BiCGSTAB, GMRES, ILU, Jacobi, and VRAM AMG.
+    test_linear_solver_validation_and_aliases           Validate solver, preconditioner, and AMG aliases.
+    test_native_amg_symmetry_and_standalone_solve       Validate V-cycle symmetry and standalone solve.
+    test_native_amg_grid_independent_scaling            Validate O(N) mesh-independent AMG iterations.
+    test_stationary_krylov_and_preconditioners_cpu      Validate PCG, BiCGSTAB, GMRES, AMG vs spsolve.
+    test_fourth_order_and_mixed_neumann_amg             Validate AMG and ILU on O(h^4), Neumann, AdvDif.
+    test_transient_heat_and_wave_iterative_cpu          Validate warm-started Krylov/AMG on Heat and Wave.
+    test_adaptive_solver_with_amg                       Validate solve_adaptive() with linear_solver='amg'.
+    test_pyamg_backend_guard                            Validate explicit amg_backend='pyamg' handling.
+    test_cuda_krylov_ilu_jacobi_and_vram_amg            Validate GPU Krylov, ILU, Jacobi, and VRAM AMG.
+    test_strongly_nonsymmetric_perturbation_amg         Validate UA-AMG on advection-dominated problems.
+    test_operator_split_upwind_order2_and_order4_with_amg  Validate operator-split upwind with AMG.
+    test_cpu_krylov_workspace_and_hybrid_gs_symmetry    Validate CPUKrylovWorkspace and hybrid GS symmetry.
 
 Credits:
     All the codes presented below were developed by:
@@ -27,9 +29,10 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
-        Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
-        Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
         Aula CIMNE-Morelia. México.
         SIIIA MATH: Soluciones de Ingeniería. México.
 
@@ -58,7 +61,6 @@ from mGFD import (
     Cloud,
     Dirichlet,
     Domain,
-    LinearSystemSolver,
     NativeAMG,
     Neumann,
     Solver,
@@ -71,9 +73,8 @@ HAS_PYAMG = importlib.util.find_spec("pyamg") is not None
 
 def test_linear_solver_validation_and_aliases() -> None:
     """
-    test_linear_solver_validation_and_aliases
     Verify supported linear solver, preconditioner, and AMG backend tuples, alias resolution,
-    repr output, and fail-fast ValueError on invalid options.
+    ``repr`` output, and ``ValueError`` guards on invalid options.
     """
     assert SUPPORTED_LINEAR_SOLVERS == ("spsolve", "cg", "bicgstab", "gmres", "amg")
     assert SUPPORTED_PRECONDITIONERS == ("none", "jacobi", "ilu", "amg")
@@ -102,10 +103,8 @@ def test_linear_solver_validation_and_aliases() -> None:
 
 def test_native_amg_symmetry_and_standalone_solve() -> None:
     """
-    test_native_amg_symmetry_and_standalone_solve
-    Verify that the NativeAMG V-cycle preconditioner with forward/backward Gauss-Seidel smoothing is
-    strictly symmetric positive definite (x^T M y == y^T M x) on a 2D SPD Poisson matrix, and that
-    standalone V-cycle iterations converge accurately.
+    Verify that the ``NativeAMG`` V-cycle preconditioner with forward/backward Gauss-Seidel
+    smoothing is symmetric positive definite on a 2D SPD Poisson matrix and converges standalone.
     """
     n_side = 25
     d1 = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n_side, n_side), format="csr")
@@ -139,9 +138,8 @@ def test_native_amg_symmetry_and_standalone_solve() -> None:
 
 def test_native_amg_grid_independent_scaling() -> None:
     """
-    test_native_amg_grid_independent_scaling
-    Verify textbook grid-independent iteration count of NativeAMG across a 16x increase in problem
-    size (625 -> 2,500 -> 10,000 interior unknowns) on a 2D SPD Laplacian solved with PCG+AMG.
+    Verify grid-independent iteration count of ``NativeAMG`` across a 16x increase in problem size
+    (625 to 10,000 unknowns) on a 2D SPD Laplacian solved with PCG+AMG.
     """
     iter_counts = []
     for n_side in [25, 50, 100]:
@@ -182,8 +180,7 @@ def test_native_amg_grid_independent_scaling() -> None:
 )
 def test_stationary_krylov_and_preconditioners_cpu(method: str, precond: str) -> None:
     """
-    test_stationary_krylov_and_preconditioners_cpu
-    Verify exact numerical parity (< 1e-8) between direct spsolve and every Krylov/preconditioner
+    Verify numerical parity (< 1e-8) between direct ``spsolve`` and each Krylov/preconditioner
     combination on CPU for a 2D Poisson problem.
     """
     p = generate_square_cloud(n=21, jitter=0.0)
@@ -211,11 +208,8 @@ def test_stationary_krylov_and_preconditioners_cpu(method: str, precond: str) ->
 
 def test_fourth_order_and_mixed_neumann_amg() -> None:
     """
-    test_fourth_order_and_mixed_neumann_amg
-    Validate preconditioned Krylov and AMG solvers on challenging non-symmetric mGFD matrices:
-      1. Fourth-order (spatial_order=4) Poisson on a perturbed irregular cloud (also tests CG fallback).
-      2. Mixed Dirichlet-Neumann Poisson on a perturbed irregular cloud.
-      3. Strongly advective upwind Advection-Diffusion-Reaction stationary PDE.
+    Validate preconditioned Krylov and AMG solvers on non-symmetric mGFD matrices for 4th-order
+    Poisson, mixed Dirichlet-Neumann Poisson, and upwind Advection-Diffusion-Reaction PDEs.
     """
     p = generate_square_cloud(n=17, jitter=0.15, seed=17)
     u_ex = lambda x, y: np.sin(np.pi * x) * np.cos(np.pi * y)
@@ -294,7 +288,6 @@ def test_fourth_order_and_mixed_neumann_amg() -> None:
 
 def test_transient_heat_and_wave_iterative_cpu() -> None:
     """
-    test_transient_heat_and_wave_iterative_cpu
     Validate reusable preconditioned Krylov and AMG solvers with warm start across implicit
     transient Heat (order=1) and Wave (order=2) simulations on CPU.
     """
@@ -347,8 +340,7 @@ def test_transient_heat_and_wave_iterative_cpu() -> None:
 
 def test_adaptive_solver_with_amg() -> None:
     """
-    test_adaptive_solver_with_amg
-    Verify meshless h-adaptivity (solve_adaptive) with linear_solver='amg'.
+    Verify meshless h-adaptivity (``solve_adaptive``) with ``linear_solver='amg'``.
     """
     p0 = generate_square_cloud(n=15)
     cx, cy = 0.4, 0.6
@@ -372,8 +364,7 @@ def test_adaptive_solver_with_amg() -> None:
 
 def test_pyamg_backend_guard() -> None:
     """
-    test_pyamg_backend_guard
-    Verify explicit amg_backend='pyamg' raises a helpful ImportError when PyAMG is absent, or solves
+    Verify explicit ``amg_backend='pyamg'`` raises ``ImportError`` when PyAMG is absent or solves
     accurately when PyAMG is installed.
     """
     p = generate_square_cloud(n=11)
@@ -392,9 +383,8 @@ def test_pyamg_backend_guard() -> None:
 @pytest.mark.skipif(not HAS_CUPY, reason="CuPy / CUDA environment not available.")
 def test_cuda_krylov_ilu_jacobi_and_vram_amg() -> None:
     """
-    test_cuda_krylov_ilu_jacobi_and_vram_amg
-    Validate GPU preconditioned Krylov solvers (CG, BiCGSTAB, GMRES) with Jacobi, spilu (ILU), and
-    VRAM-resident NativeAMG on stationary Poisson, transient Heat, and transient Wave PDEs.
+    Validate GPU preconditioned Krylov solvers (CG, BiCGSTAB, GMRES) with Jacobi, ``spilu``, and
+    VRAM-resident ``NativeAMG`` on stationary Poisson, transient Heat, and transient Wave PDEs.
     """
     p = generate_square_cloud(n=17, jitter=0.0)
     u_ex = lambda x, y: np.sin(np.pi * x) * np.cos(np.pi * y)
@@ -468,10 +458,8 @@ def test_cuda_krylov_ilu_jacobi_and_vram_amg() -> None:
 
 def test_strongly_nonsymmetric_perturbation_amg() -> None:
     """
-    test_strongly_nonsymmetric_perturbation_amg
-    Verify that NativeAMG automatically activates unsmoothed aggregation (UA-AMG, P = T, R = T^T) on
-    strongly non-symmetric advection-dominated singular perturbation problems (D = 1e-5, upwind=True)
-    and converges accurately without blow-up on both CPU and CUDA.
+    Verify that ``NativeAMG`` activates unsmoothed aggregation (UA-AMG) on advection-dominated
+    singular perturbation problems (``D = 1e-5``, ``upwind=True``) on CPU and CUDA.
     """
     p = generate_square_cloud(n=25, jitter=0.0)
     D_val = 1e-5
@@ -522,9 +510,8 @@ def test_strongly_nonsymmetric_perturbation_amg() -> None:
 
 def test_operator_split_upwind_order2_and_order4_with_amg() -> None:
     """
-    test_operator_split_upwind_order2_and_order4_with_amg
-    Verify that operator-split upwinding (balanced diffusion + upwind advection) delivers high accuracy,
-    strict spectral stability, and exact AMG parity on both spatial_order=2 and spatial_order=4.
+    Verify accuracy and AMG parity of operator-split upwinding at ``spatial_order=2`` and
+    ``spatial_order=4``.
     """
     p = generate_square_cloud(n=21, jitter=0.1, seed=42)
     a_r, b_r, nu, fr = 0.15, 0.1, 0.2, 0.4
@@ -572,3 +559,124 @@ def test_operator_split_upwind_order2_and_order4_with_amg() -> None:
 
     assert rmses[2] < 5e-3
     assert rmses[4] < rmses[2]
+
+
+def test_cpu_krylov_workspace_and_hybrid_gs_symmetry() -> None:
+    """
+    Verify ``CPUKrylovWorkspace`` CG/BiCGSTAB accuracy and hybrid block-parallel Gauss-Seidel
+    operator symmetry on an SPD matrix.
+    """
+    import scipy.sparse as sp
+
+    from mGFD.solvers._krylov import CPUKrylovWorkspace
+    from mGFD.solvers.amg import NativeAMG, _hybrid_gs_bwd_jit, _hybrid_gs_fwd_jit
+
+    # 1D-coupled 2D SPD 5-point discrete Laplacian (n = 225)
+    m = 15
+    d1 = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(m, m), format="csr")
+    eye_m = sp.eye(m, format="csr")
+    A = (sp.kron(eye_m, d1) + sp.kron(d1, eye_m)).tocsr()
+    n = A.shape[0]
+    rhs = np.sin(np.linspace(0.1, 3.0, n))
+    x_exact = np.linalg.solve(A.toarray(), rhs)
+
+    # Verify NativeAMG CPU dense-LU coarse solve + PCG convergence
+    amg = NativeAMG(A, max_coarse=60, device="cpu")
+    M_op = amg.aspreconditioner()
+    ws_cg = CPUKrylovWorkspace(A, precond_kind="amg", M_fn=M_op.matvec)
+    x_cg, info_cg, it_cg = ws_cg.solve_cg(rhs, None, tol=1e-11, max_iter=200)
+    assert info_cg == 0 and it_cg > 0
+    assert float(np.max(np.abs(x_cg - x_exact))) < 1e-9
+
+    ws_bcg = CPUKrylovWorkspace(A, precond_kind="jacobi", diag_inv=1.0 / A.diagonal())
+    x_bcg, info_bcg, _ = ws_bcg.solve_bicgstab(rhs, None, tol=1e-11, max_iter=500)
+    assert info_bcg == 0
+    assert float(np.max(np.abs(x_bcg - x_exact))) < 1e-9
+
+    # Verify forward + backward Hybrid Block-Parallel GS preserves exact operator symmetry on SPD A
+    ip = np.ascontiguousarray(A.indptr, dtype=np.int32)
+    ix = np.ascontiguousarray(A.indices, dtype=np.int32)
+    dt = np.ascontiguousarray(A.data, dtype=np.float64)
+    dinv = np.ascontiguousarray(1.0 / A.diagonal(), dtype=np.float64)
+
+    def _apply_sym_hybrid(vec: np.ndarray) -> np.ndarray:
+        """
+        Apply one forward and one backward hybrid Gauss-Seidel sweep.
+
+        Parameters
+        ----------
+        vec : ndarray of float, shape (n,)
+            Right-hand side vector.
+
+        Returns
+        -------
+        x2 : ndarray of float, shape (n,)
+            Result vector after symmetric hybrid smoothing.
+        """
+        x0 = np.zeros(n, dtype=np.float64)
+        x1 = np.zeros(n, dtype=np.float64)
+        x2 = np.zeros(n, dtype=np.float64)
+        _hybrid_gs_fwd_jit(ip, ix, dt, dinv, x0, x1, vec, 4)
+        _hybrid_gs_bwd_jit(ip, ix, dt, dinv, x1, x2, vec, 4)
+        return x2
+
+    rng = np.random.default_rng(7)
+    u = rng.standard_normal(n)
+    v = rng.standard_normal(n)
+    assert abs(float(np.dot(u, _apply_sym_hybrid(v)) - np.dot(_apply_sym_hybrid(u), v))) < 1e-12
+
+    # Verify BiCGSTAB breakdown returns finite best-residual iterate x_best (never a spike)
+    A_brk = sp.csr_matrix(
+        np.array(
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+    )
+    b_brk = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    x0_brk = np.array([0.0, 0.0, 0.0, 0.5], dtype=np.float64)
+    r0_brk = float(np.linalg.norm(b_brk - A_brk @ x0_brk))
+
+    def _id_matvec(v_in: np.ndarray) -> np.ndarray:
+        """
+        Return the input vector unchanged as an identity preconditioner.
+
+        Parameters
+        ----------
+        v_in : ndarray of float, shape (n,)
+            Input vector.
+
+        Returns
+        -------
+        v_out : ndarray of float, shape (n,)
+            Unmodified vector copy.
+        """
+        return v_in.copy()
+
+    ws_brk = CPUKrylovWorkspace(A_brk, precond_kind="amg", M_fn=_id_matvec)
+    x_brk, info_brk, _ = ws_brk.solve_bicgstab(b_brk, x0_brk, tol=1e-12, max_iter=10)
+    assert info_brk != 0 and np.all(np.isfinite(x_brk))
+    assert float(np.linalg.norm(b_brk - A_brk @ x_brk)) <= r0_brk + 1e-12
+
+    try:
+        import cupy as cp
+        import cupyx.scipy.sparse as cpsp
+
+        from mGFD.solvers._krylov import CUDAKrylovWorkspace
+
+        if cp.cuda.is_available():
+            ws_gbrk = CUDAKrylovWorkspace(
+                cpsp.csr_matrix(A_brk), precond_kind="amg", M_fn=lambda vec_g: vec_g, check_every=1
+            )
+            xg_brk, infog_brk, _ = ws_gbrk.solve_bicgstab(
+                cp.asarray(b_brk), cp.asarray(x0_brk), tol=1e-12, max_iter=10
+            )
+            xg_host = xg_brk.get()
+            assert infog_brk != 0 and np.all(np.isfinite(xg_host))
+            assert float(np.linalg.norm(b_brk - A_brk @ xg_host)) <= r0_brk + 1e-12
+    except ImportError:
+        pass

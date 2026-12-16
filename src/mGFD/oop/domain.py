@@ -1,16 +1,40 @@
-"""Physical domain abstraction pairing a point cloud with boundary conditions.
+"""
+mGFD.oop.domain - Physical Domain and Boundary Composition
 
-Public API
-----------
-Domain
-    Combines a ``Cloud`` with one or more ``Dirichlet`` / ``Neumann`` boundary
-    conditions and classifies boundary nodes for stationary and transient solves.
+Overview:
+    Combines a 2D ``Cloud`` with one or more ``Dirichlet`` or ``Neumann`` boundary
+    specifications, classifies boundary nodes for mixed-wall problems, and evaluates
+    composite boundary fields on stationary or transient domains.
 
-Credits
--------
-Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
-and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
+Public API:
+    CompositeBoundary           Wrapper combining multiple boundary rules with predicates.
+    Domain                      Pairs a ``Cloud`` with boundary conditions and node masks.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    August, 2026.
+Last Modification:
+    December, 2026.
 """
 
 import inspect
@@ -22,9 +46,19 @@ from mGFD.oop.boundary import BoundaryCondition, Dirichlet
 
 
 class CompositeBoundary(BoundaryCondition):
-    """Internal wrapper combining multiple boundary rules with spatial predicates."""
+    """
+    Internal wrapper combining multiple boundary rules with spatial predicates.
+
+    Parameters
+    ----------
+    conditions : list of BoundaryCondition
+        Ordered sequence of boundary conditions applied over matching subsets.
+    """
 
     def __init__(self, conditions: List[BoundaryCondition]) -> None:
+        """
+        Initialize the composite wrapper from an ordered list of boundary rules.
+        """
         self.conditions = conditions
         self.is_neumann = any(c.is_neumann for c in conditions)
         self.points: Optional[np.ndarray] = None
@@ -32,11 +66,26 @@ class CompositeBoundary(BoundaryCondition):
 
     @property
     def t_span(self) -> Tuple[float, float]:
-        """Physical time interval ``(t_start, t_end)``."""
+        """
+        Physical time interval ``(t_start, t_end)``.
+
+        Returns
+        -------
+        tuple of (float, float)
+            Start and end times ``(t_start, t_end)``.
+        """
         return self._t_span
 
     @t_span.setter
     def t_span(self, span: Tuple[float, float]) -> None:
+        """
+        Propagate the physical time interval to all constituent boundary conditions.
+
+        Parameters
+        ----------
+        span : tuple of (float, float)
+            Start and end time ``(t_start, t_end)``.
+        """
         self._t_span = span
         for cond in self.conditions:
             cond.t_span = span
@@ -50,7 +99,25 @@ class CompositeBoundary(BoundaryCondition):
         nx: Optional[np.ndarray] = None,
         ny: Optional[np.ndarray] = None,
     ) -> np.ndarray:
-        """Evaluate all constituent boundary conditions on ``(x, y)``."""
+        """
+        Evaluate all constituent boundary conditions on ``(x, y)``.
+
+        Parameters
+        ----------
+        x, y : ndarray of float, shape (m,) or (m, t)
+            Boundary coordinates.
+        t : float or ndarray of float, default=0.0
+            Physical evaluation time(s).
+        coef : any, optional
+            Optional equation parameters forwarded to callables.
+        nx, ny : ndarray of float, shape (m,) or (m, t), optional
+            Outward unit normal components (forwarded only for Neumann rules).
+
+        Returns
+        -------
+        values : ndarray of float, shape (m,) or (m, t)
+            Combined boundary values across all matching rules.
+        """
         res = np.zeros_like(x, dtype=np.float64)
         x_arr = np.asarray(x, dtype=np.float64)
         y_arr = np.asarray(y, dtype=np.float64)
@@ -69,7 +136,8 @@ class CompositeBoundary(BoundaryCondition):
 
 
 class Domain:
-    """Physical domain combining point cloud geometry with boundary conditions.
+    """
+    Physical domain combining point cloud geometry with boundary conditions.
 
     Parameters
     ----------
@@ -80,12 +148,15 @@ class Domain:
     """
 
     def __init__(self, cloud: Any, boundary: Any = None) -> None:
+        """
+        Initialize the domain by pairing a point cloud with boundary specifications.
+        """
+        # 1. Store cloud reference and initialize boundary attributes
         self.cloud = cloud
         self.boundary: BoundaryCondition
         self.boundaries: List[BoundaryCondition]
 
-        # Normalize input boundary specification into a list of BoundaryCondition objects
-        # (wrapping raw scalars/callables in Dirichlet and multiple rules in CompositeBoundary).
+        # 2. Normalize boundary specification into BoundaryCondition instances
         if boundary is None:
             self.boundaries = [Dirichlet(0.0)]
             self.boundary = self.boundaries[0]
@@ -107,6 +178,7 @@ class Domain:
             self.boundaries = [Dirichlet(boundary)]
             self.boundary = self.boundaries[0]
 
+        # 3. Bind point cloud coordinates to all boundary conditions
         if hasattr(self.cloud, "p") and self.cloud.p is not None:
             self.boundary.points = self.cloud.p
             for cond in self.boundaries:
@@ -114,16 +186,31 @@ class Domain:
 
     @property
     def has_neumann(self) -> bool:
-        """``True`` if at least one Neumann boundary condition is assigned."""
+        """
+        Indicate whether the domain contains any Neumann boundary condition.
+
+        Returns
+        -------
+        bool
+            ``True`` if at least one Neumann boundary condition is assigned.
+        """
         return any(c.is_neumann for c in self.boundaries)
 
     @property
     def points(self) -> Any:
-        """Underlying ``(m, 3)`` point cloud array ``[x, y, flag]``."""
+        """
+        Underlying point cloud coordinate and flag array.
+
+        Returns
+        -------
+        ndarray of float, shape (m, 3)
+            Point cloud array ``[x, y, flag]``.
+        """
         return self.cloud.p
 
     def classify_boundary_nodes(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Classify nodes and evaluate stationary Dirichlet and Neumann values.
+        """
+        Classify nodes and evaluate stationary Dirichlet and Neumann values.
 
         Returns
         -------
@@ -196,7 +283,8 @@ class Domain:
         T: np.ndarray,
         coef: Optional[Any] = None,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Classify nodes and evaluate space-time boundary matrices over ``T``.
+        """
+        Classify nodes and evaluate space-time boundary matrices over ``T``.
 
         Parameters
         ----------
@@ -302,4 +390,7 @@ class Domain:
         return bc_types, g_D_mat, g_N_mat
 
     def __repr__(self) -> str:
+        """
+        Return a string representation of the domain and its boundary rules.
+        """
         return f"Domain(cloud={self.cloud}, boundary={self.boundary})"

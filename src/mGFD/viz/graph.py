@@ -1,21 +1,20 @@
 """
-Graph - Visualization utilities for point-cloud solutions
+mGFD.viz.graph - Visualization Utilities for Point-Cloud Solutions
 
 Overview:
     Plotting and animation helpers to visualize approximate and reference solutions computed on a
     2D point cloud. Stationary plots show a single snapshot; transient plots show multiple time
     levels and can optionally generate an animation file.
 
-Notes:
-    - These functions assume p is an (m, 2) array with columns [x, y].
-    - When save=True, images are saved to disk; otherwise figures are displayed interactively.
-    - The animation writer defaults to ffmpeg. If ffmpeg is not available, a pillow-based fallback
-      writer is used (and the output may be saved as .gif depending on the filename).
+Data conventions:
+    Point clouds are passed as ``ndarray of float, shape (m, 2)`` or ``(m, 3)``.
+    When ``save=True``, images or animations are written to disk (using ``ffmpeg``
+    with a ``pillow`` GIF fallback); otherwise figures display interactively.
 
 Public API:
-    plot_stationary          3D scatter: approximation vs. optional theoretical solution.
-    plot_transient           3D scatter over time (interactive stepping or animation).
-    plot_transient_steps     Save snapshots at ~3 time levels.
+    plot_stationary          3D surface plot of a stationary nodal solution.
+    plot_transient           3D surface animation of a transient solution over time.
+    plot_transient_steps     Save static 3D snapshots at evenly spaced time levels.
 
 Credits:
     All the codes presented below were developed by:
@@ -38,11 +37,10 @@ Credits:
         Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
         https://doi.org/10.1016/j.camwa.2025.07.034
 
-
 Date:
     May, 2024.
 Last Modification:
-    August, 2026.
+    December, 2026.
 """
 
 import logging
@@ -68,24 +66,25 @@ def _setup_3d_axes(
     z_bounds: List[float],
     z_label: str,
 ) -> None:
-    """Helper function to standardize the formatting and limits of 3D axes in Matplotlib.
+    """
+    Standardize the formatting, bounds, and camera angle of 3D Matplotlib axes.
 
     Parameters
     ----------
-    ax : Any
-        The 3D axes object to format.
+    ax : any
+        3D Matplotlib axes object to format.
     angle_view : bool
-        If True, sets a perspective view; if False, sets a top-down view.
-    box_aspect : Tuple
+        If ``True``, set a perspective view; if ``False``, set a top-down view.
+    box_aspect : tuple of (float, float, float)
         Physical aspect ratio scaling for the axes box.
-    x_bounds : List
-        [x_min, x_max] physical bounds.
-    y_bounds : List
-        [y_min, y_max] physical bounds.
-    z_bounds : List
-        [z_min, z_max] physical bounds.
+    x_bounds : list of float
+        Two-element ``[x_min, x_max]`` physical bounds.
+    y_bounds : list of float
+        Two-element ``[y_min, y_max]`` physical bounds.
+    z_bounds : list of float
+        Two-element ``[z_min, z_max]`` physical bounds.
     z_label : str
-        Label for the Z-axis.
+        Label for the z-axis.
     """
     # 1. Appearance and labels
     ax.set_box_aspect(box_aspect)
@@ -125,21 +124,20 @@ def _render_surface(
     vmin: float,
     vmax: float,
 ) -> Any:
-    """Helper function to render a 3D surface plot using a valid Delaunay triangulation,
-
-    or fallback to a 3D scatter plot if the triangulation is unavailable.
+    """
+    Render a 3D surface plot using Delaunay triangles or a scatter fallback.
 
     Parameters
     ----------
-    ax : Any
-        The 3D axes object to draw on.
-    p : m x 2 ndarray
-        Point cloud [x, y] coordinates.
-    data : m ndarray
-        Z-values (e.g., solution amplitude or error) at each point.
-    triangles : ndarray
-        Valid Delaunay simplices (or None for fallback).
-    cmap : Any
+    ax : any
+        3D Matplotlib axes object to draw on.
+    p : ndarray of float, shape (m, 2) or (m, 3)
+        Point cloud coordinates ``[x, y]`` or ``[x, y, flag]``.
+    data : ndarray of float, shape (m,)
+        Scalar z-values (solution amplitude or error) at each node.
+    triangles : ndarray of int32, shape (n_triangles, 3), or None
+        Valid Delaunay simplices, or ``None`` for 3D scatter fallback.
+    cmap : any
         Matplotlib colormap.
     vmin : float
         Minimum value for color scaling.
@@ -148,10 +146,9 @@ def _render_surface(
 
     Returns
     -------
-    artist : Any
-        The created Matplotlib Poly3DCollection or PathCollection.
+    artist : any
+        Created Matplotlib ``Poly3DCollection`` or ``PathCollection``.
     """
-    # 1. Rendering
     if triangles is not None:
         return ax.plot_trisurf(
             p[:, 0],
@@ -177,7 +174,33 @@ def _prepare_plot_data(p: Union[np.ndarray, Any], u: Union[np.ndarray, Any], nom
     List[float],
     Optional[Union[np.ndarray, Any]],
 ]:
-    """Compute color limits, 3D axis bounds, and boundary-aware triangulation."""
+    """
+    Compute color limits, 3D axis bounds, and boundary-aware triangulation.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 2) or (m, 3)
+        Point cloud coordinates and optional boundary flags.
+    u : ndarray of float, shape (m,) or (m, t)
+        Stationary or transient nodal solution values.
+    nom : str
+        Optional path stem used to locate cached triangulations.
+
+    Returns
+    -------
+    min_val : float
+        Minimum value of ``u`` for color and z-axis scaling.
+    max_val : float
+        Maximum value of ``u`` (nudged by ``1e-6`` when constant).
+    box_aspect : tuple of (float, float, float)
+        3D axis aspect tuple ``(x_range, y_range, z_scale)``.
+    x_bounds : list of float
+        Two-element list ``[x_min, x_max]``.
+    y_bounds : list of float
+        Two-element list ``[y_min, y_max]``.
+    triangles : ndarray of int32, shape (n_triangles, 3), or None
+        Valid Delaunay simplices, or ``None`` if triangulation fails.
+    """
     # 1. Calculate extrema
     min_val, max_val = float(u.min()), float(u.max())
 
@@ -198,20 +221,21 @@ def _generate_static_views(
     show: bool = False,
     verbose: bool = True,
 ) -> None:
-    """Helper to generate both perspective and top views for a static snapshot.
+    """
+    Generate both perspective and top views for a static snapshot.
 
     Parameters
     ----------
-    render_func : Callable
+    render_func : callable
         Callback function to render the specific snapshot on a given axis.
     title : str
         Title for the figure.
-    save_path : str
-        Base filename for the saved output (None if interactive).
-    show : bool
-        If True, calls plt.show() after rendering.
-    verbose : bool
-        If True, prints confirmation of saved figures.
+    save_path : str, optional
+        Base filename for the saved output (``None`` if interactive).
+    show : bool, default=False
+        If ``True``, call ``plt.show()`` after rendering.
+    verbose : bool, default=True
+        If ``True``, log confirmation of saved figures.
     """
     # 1. View definition
     views = [(True, "Perspective", ""), (False, "Top View", "_top")]
@@ -247,7 +271,8 @@ def plot_stationary(
     title: str = "Solution",
     verbose: bool = True,
 ) -> None:
-    """Render perspective and top-down 3D surface plots of a stationary solution.
+    """
+    Render perspective and top-down 3D surface plots of a stationary solution.
 
     Parameters
     ----------
@@ -274,13 +299,14 @@ def plot_stationary(
 
     # 2. Helper function definition
     def draw_plot(fig_obj: Any, ax1: Any, angle_view: bool = True) -> None:
-        """Helper function to render a single stationary plot.
+        """
+        Render a single stationary plot view.
 
         Parameters
         ----------
-        fig_obj : Any
+        fig_obj : any
             Matplotlib figure object.
-        ax1 : Any
+        ax1 : any
             The 3D axes object to draw on.
         angle_view : bool
             If True, sets a perspective view; if False, sets a top-down view.
@@ -313,7 +339,8 @@ def plot_transient(
     verbose: bool = True,
     t_span: Tuple[float, float] = (0.0, 1.0),
 ) -> None:
-    """Render or export a 3D animation of a transient PDE solution.
+    """
+    Render or export a 3D animation of a transient PDE solution.
 
     Parameters
     ----------
@@ -345,13 +372,14 @@ def plot_transient(
 
     # 2. Helper function definition
     def draw_frame(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:
-        """Helper function to render a single animation frame.
+        """
+        Render a single animation frame.
 
         Parameters
         ----------
-        fig_obj : Any
+        fig_obj : any
             Matplotlib figure object.
-        ax1 : Any
+        ax1 : any
             The 3D axes object to draw on.
         k : int
             Current time step index.
@@ -389,7 +417,8 @@ def plot_transient(
         def save_animation(
             angle_view: bool, view_name: str, suffix: str, verbose: bool = verbose
         ) -> None:
-            """Helper function to initialize and save an animation for a specific view.
+            """
+            Initialize and save an animation for a specific camera view.
 
             Parameters
             ----------
@@ -407,8 +436,7 @@ def plot_transient(
 
             def update(frame: int) -> None:
                 """
-
-                Updates the scatter plot colors for a given animation frame.
+                Update the surface plot for a given animation frame.
 
                 Parameters
                 ----------
@@ -425,7 +453,8 @@ def plot_transient(
                 draw_frame(fig, ax, frame, angle_view=angle_view)
 
             # 2. Initialize FuncAnimation and resolve filename
-            ani = FuncAnimation(fig, update, frames=np.arange(0, t, step), blit=False)  # type: ignore[arg-type]
+            frames = np.arange(0, t, step)
+            ani = FuncAnimation(fig, update, frames=frames, blit=False)  # type: ignore[arg-type]
             out_nom = nom
 
             if suffix:
@@ -498,7 +527,8 @@ def plot_transient_steps(
     verbose: bool = True,
     t_span: Tuple[float, float] = (0.0, 1.0),
 ) -> None:
-    """Save static 3D surface snapshots at evenly spaced steps of a transient run.
+    """
+    Save static 3D surface snapshots at evenly spaced steps of a transient run.
 
     Parameters
     ----------
@@ -523,13 +553,14 @@ def plot_transient_steps(
 
     # 2. Helper function definition
     def draw_snapshot(fig_obj: Any, ax1: Any, k: int, angle_view: bool = True) -> None:
-        """Helper function to render a specific snapshot step.
+        """
+        Render a specific snapshot step.
 
         Parameters
         ----------
-        fig_obj : Any
+        fig_obj : any
             Matplotlib figure object.
-        ax1 : Any
+        ax1 : any
             The 3D axes object to draw on.
         k : int
             Current time step index.
@@ -554,13 +585,14 @@ def plot_transient_steps(
         nok = nom + "_" + str(format(T[k], ".2f"))
 
         def render_cb(fig: Any, ax: Any, angle_view: bool) -> None:
-            """Callback function to execute the snapshot rendering with the fixed time step k.
+            """
+            Execute snapshot rendering at the fixed time step index ``k``.
 
             Parameters
             ----------
-            fig : Any
+            fig : any
                 Matplotlib figure object.
-            ax : Any
+            ax : any
                 The 3D axes object to draw on.
             angle_view : bool
                 If True, sets a perspective view; if False, sets a top-down view.

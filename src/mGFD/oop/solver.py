@@ -1,16 +1,39 @@
-"""High-level PDE solver orchestrator for the mGFD object-oriented interface.
+"""
+mGFD.oop.solver - High-Level PDE Solver Orchestrator
 
-Public API
-----------
-Solver
-    Binds a ``Domain`` and a ``PDE``, dispatches stationary or transient
-    execution across CPU and CUDA backends, and supports meshless h-adaptivity.
+Overview:
+    Provides the ``Solver`` class that binds a ``Domain`` and a ``PDE``, dispatches
+    stationary and transient execution across unified CPU and CUDA backends, and drives
+    goal-oriented meshless h-adaptivity via Dörfler bulk marking.
 
-Credits
--------
-Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
-and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
+Public API:
+    Solver                      High-level CPU/CUDA PDE solver and adaptive refinement engine.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    August, 2026.
+Last Modification:
+    December, 2026.
 """
 
 import logging
@@ -43,7 +66,8 @@ logger = logging.getLogger(__name__)
 
 
 class Solver:
-    """High-level meshless PDE solver on CPU and CUDA GPU hardware.
+    """
+    High-level meshless PDE solver on CPU and CUDA GPU hardware.
 
     Parameters
     ----------
@@ -115,8 +139,10 @@ class Solver:
         time_scheme: str = "auto",
         wave_filter: bool = True,
     ) -> None:
-        # Validate discretization and linear solver options eagerly before solving;
-        # standalone AMG automatically sets preconditioner='amg' and O(h^4) expands nvec to 25.
+        """
+        Validate solver options and store the domain, PDE, and backend settings.
+        """
+        # 1. Parse and validate discretization and linear solver options
         order_val = _parse_spatial_order(spatial_order)
         lin_val = _parse_linear_solver(linear_solver)
         precond_val = _parse_preconditioner(preconditioner)
@@ -129,6 +155,7 @@ class Solver:
         if lin_val == "amg":
             precond_val = "amg"
 
+        # 2. Store domain, PDE, stepping, and solver configuration attributes
         self.domain = domain
         self.pde = pde
         self.device = device.lower()
@@ -149,7 +176,14 @@ class Solver:
         self.wave_filter = bool(wave_filter)
 
     def _build_solver_config(self) -> LinearSolverConfig:
-        """Package hardware and linear-algebra settings for backend routines."""
+        """
+        Package hardware and linear-algebra settings for backend routines.
+
+        Returns
+        -------
+        LinearSolverConfig
+            Configuration object forwarded to stationary and transient backends.
+        """
         return LinearSolverConfig(
             device=self.device,
             method=self.linear_solver,
@@ -167,7 +201,31 @@ class Solver:
         t_use: Optional[int] = None,
         coef_val: Optional[List[float]] = None,
     ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Any, Any]:
-        """Prepare boundary flags, outward normals, and Dirichlet/Neumann data."""
+        """
+        Prepare boundary flags, outward normals, and Dirichlet/Neumann data.
+
+        Parameters
+        ----------
+        bc_callable : BoundaryCondition
+            Domain boundary condition object.
+        t_span : tuple of (float, float), optional
+            Physical time interval for transient boundary evaluation.
+        t_use : int, optional
+            Number of discrete time levels for transient solves.
+        coef_val : list of float, optional
+            Equation parameters forwarded to transient boundary callables.
+
+        Returns
+        -------
+        bc_types : ndarray of int32, shape (m,), or None
+            Per-node boundary flags, or ``None`` for pure Dirichlet domains.
+        normals : ndarray of float, shape (m, 2), or None
+            Outward unit normal vectors on boundary nodes when available.
+        bc_data : BoundaryCondition or ndarray of float, shape (m,) or (m, t)
+            Dirichlet boundary callable or evaluated nodal values.
+        neumann_data : ndarray of float, shape (m,) or (m, t), or None
+            Evaluated Neumann flux values, or ``None`` for pure Dirichlet domains.
+        """
         if not self.domain.has_neumann:
             return None, self.domain.cloud.normals, bc_callable, None
 
@@ -194,7 +252,35 @@ class Solver:
         dt: Optional[float],
         order: int,
     ) -> Tuple[float, int, float, List[float]]:
-        """Compute discrete step size, step count, actual CFL, and float coefficients."""
+        """
+        Compute discrete step size, step count, actual CFL, and float coefficients.
+
+        Parameters
+        ----------
+        p : ndarray of float, shape (m, 3)
+            Point cloud coordinates and boundary flags.
+        op : ndarray of float
+            Differential operator coefficient vector.
+        vec : ndarray of int, shape (m, nvec), optional
+            Cached neighbor index matrix.
+        t_span : tuple of (float, float)
+            Physical time interval ``(t_start, t_end)``.
+        dt : float, optional
+            Explicit time step override, or ``None`` for CFL estimation.
+        order : {1, 2}
+            Temporal derivative order of the PDE.
+
+        Returns
+        -------
+        dt_use : float
+            Selected uniform discrete time step.
+        t_use : int
+            Number of discrete time levels.
+        actual_cfl : float
+            Effective CFL number associated with ``dt_use``.
+        coef_val : list of float
+            Float-converted PDE parameters forwarded to backend callables.
+        """
         t_len = t_span[1] - t_span[0]
         dt_est, t_est, actual_cfl = estimate_cfl_dt(
             p, op, cfl=self.cfl, order=order, vec=vec, t_end=t_len, implicit=self.implicit
@@ -216,7 +302,8 @@ class Solver:
         t_span: Tuple[float, float] = (0.0, 1.0),
         dt: Optional[float] = None,
     ) -> SolverResult:
-        """Solve the configured PDE over ``t_span`` (ignored for stationary PDEs).
+        """
+        Solve the configured PDE over ``t_span`` (ignored for stationary PDEs).
 
         Parameters
         ----------
@@ -235,6 +322,7 @@ class Solver:
         ValueError
             If the PDE operator is undefined or ``pde.order`` is not in ``{0, 1, 2}``.
         """
+        # 1. Validate operator, neighbor stars, and backend configuration
         start_time = time.perf_counter()
         p = self.domain.points
         bc_callable = self.domain.boundary
@@ -259,7 +347,7 @@ class Solver:
         solver_stats: Dict[str, Any] = {}
         cfg = self._build_solver_config()
 
-        # 1. Stationary elliptic PDEs (order=0: L u = f)
+        # 2. Stationary elliptic PDEs (order=0: L u = f)
         if self.pde.order == 0:
             f_src = self.pde.source if self.pde.source is not None else 0.0
             bc_types, normals, phi_val, neu_val = self._resolve_boundaries(bc_callable)
@@ -290,7 +378,7 @@ class Solver:
                 iterations=solver_stats.get("iterations"),
             )
 
-        # 2. First-order transient PDEs (order=1: u_t = L u + F)
+        # 3. First-order transient PDEs (order=1: u_t = L u + F)
         if self.pde.order == 1:
             dt_use, t_use, actual_cfl, coef_val = self._resolve_time_stepping(
                 p, op, vec, t_span, dt, order=1
@@ -336,7 +424,7 @@ class Solver:
                 t_span=t_span,
             )
 
-        # 3. Second-order hyperbolic wave PDEs (order=2: u_tt + eta u_t = L u + F)
+        # 4. Second-order hyperbolic wave PDEs (order=2: u_tt + eta u_t = L u + F)
         if self.pde.order == 2:
             damping_val = getattr(self.pde, "damping", None)
             if damping_val is None:
@@ -415,7 +503,8 @@ class Solver:
         max_nodes: Optional[int] = None,
         min_spacing_factor: float = 0.50,
     ) -> SolverResult:
-        """Run an iterative meshless h-adaptive loop (solve -> estimate -> mark -> refine).
+        """
+        Run an iterative meshless h-adaptive loop (solve -> estimate -> mark -> refine).
 
         Parameters
         ----------
@@ -448,6 +537,7 @@ class Solver:
         ValueError
             If ``max_levels < 0``, ``tol < 0``, or ``indicator`` is unknown.
         """
+        # 1. Validate adaptive parameters and initialize loop state
         if int(max_levels) < 0:
             raise ValueError(f"max_levels must be >= 0, received {max_levels}.")
         if float(tol) < 0.0:
@@ -459,7 +549,7 @@ class Solver:
         added_prev = 0
         result: Optional[SolverResult] = None
 
-        # Iterative solve -> estimate -> mark -> refine loop without global remeshing
+        # 2. Run iterative solve, estimate, mark, and refine loop without global remeshing
         for level in range(int(max_levels) + 1):
             result = self.solve(t_span=t_span, dt=dt)
             p_curr = self.domain.points
@@ -524,12 +614,16 @@ class Solver:
 
             self.domain = Domain(Cloud(p_refined), self.domain.boundaries)
 
+        # 3. Attach adaptive refinement history and total elapsed time
         assert result is not None
         result.adaptive_history = history
         result.compute_time = time.perf_counter() - total_start
         return result
 
     def __repr__(self) -> str:
+        """
+        Return a string representation of the configured PDE solver.
+        """
         return (
             f"Solver(domain={self.domain}, pde={self.pde}, device='{self.device}', "
             f"cfl={self.cfl}, spatial_order={self.spatial_order}, "

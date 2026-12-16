@@ -1,16 +1,39 @@
-"""Standardized return container for mGFD PDE solvers.
+"""
+mGFD.solvers.results - Standardized Solver Result Container
 
-Public API
-----------
-SolverResult
-    Dataclass holding the numerical solution, neighbor topology, convergence
-    metrics, and export/plotting helpers.
+Overview:
+    Provides the ``SolverResult`` dataclass returned by ``Solver.solve()`` and
+    ``Solver.solve_adaptive()``, holding solution arrays, neighbor matrices, convergence
+    telemetry, analytical error evaluation, multi-format export, and 3D plotting helpers.
 
-Credits
--------
-Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
-and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
+Public API:
+    SolverResult                Dataclass holding numerical solutions and export/plot helpers.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    September, 2026.
+Last Modification:
+    December, 2026.
 """
 
 from dataclasses import dataclass
@@ -21,17 +44,18 @@ import numpy as np
 
 @dataclass
 class SolverResult:
-    """Container returned by ``Solver.solve()`` and ``Solver.solve_adaptive()``.
+    """
+    Container returned by ``Solver.solve()`` and ``Solver.solve_adaptive()``.
 
     Supports tuple unpacking (``u_ap, vec = result``) alongside structured
     telemetry, multi-format export, and 3D plotting.
 
     Attributes
     ----------
-    solution : ndarray
-        Computed solution array with shape ``(m,)`` (stationary) or ``(m, t)`` (transient).
-    neighbors : ndarray of int
-        Spatial neighbor index matrix with shape ``(m, nvec)``.
+    solution : ndarray of float, shape (m,) or (m, t)
+        Computed solution array (stationary ``(m,)`` or transient ``(m, t)``).
+    neighbors : ndarray of int, shape (m, nvec)
+        Spatial neighbor index matrix.
     converged : bool, default=True
         ``True`` if every linear solve converged within tolerance.
     compute_time : float, default=0.0
@@ -42,12 +66,12 @@ class SolverResult:
         Effective Courant-Friedrichs-Lewy number.
     t_steps : int, optional
         Number of discrete time levels.
-    p : ndarray, optional
-        Point cloud coordinates ``(m, 3)`` associated with ``solution``.
+    p : ndarray of float, shape (m, 3), optional
+        Point cloud coordinates ``[x, y, flag]`` associated with ``solution``.
     adaptive_history : list of dict, optional
         Per-level refinement diagnostics populated by ``Solver.solve_adaptive()``.
     linear_solver : str, optional
-        Linear algebra solver used (``'spsolve'``, ``'cg'``, ``'bicgstab'``, ``'gmres'``, ``'amg'``).
+        Linear solver used (``'spsolve'``, ``'cg'``, ``'bicgstab'``, ``'gmres'``, ``'amg'``).
     preconditioner : str, optional
         Preconditioner used (``'none'``, ``'jacobi'``, ``'ilu'``, ``'amg'``).
     iterations : int, optional
@@ -71,7 +95,15 @@ class SolverResult:
     t_span: Optional[Tuple[float, float]] = None
 
     def __iter__(self) -> Iterator[np.ndarray]:
-        """Yield ``(solution, neighbors)`` for tuple unpacking."""
+        """
+        Yield ``(solution, neighbors)`` for tuple unpacking.
+
+        Yields
+        ------
+        array : ndarray
+            First ``self.solution`` (``ndarray of float, shape (m,) or (m, t)``),
+            then ``self.neighbors`` (``ndarray of int, shape (m, nvec)``).
+        """
         yield self.solution
         yield self.neighbors
 
@@ -82,15 +114,16 @@ class SolverResult:
         t_span: Optional[Tuple[float, float]] = None,
         final_only: bool = True,
     ) -> Dict[str, float]:
-        """Compute standard error metrics against an exact analytical solution.
+        """
+        Compute standard error metrics against an exact analytical solution.
 
         Parameters
         ----------
-        u_exact : callable or array_like
+        u_exact : callable or ndarray of float, shape (m,) or (m, t)
             Exact solution specified as a nodal array matching ``solution``,
             a stationary callable ``u_exact(x, y)``, or a transient callable
             ``u_exact(x, y, t)``.
-        p : ndarray, optional
+        p : ndarray of float, shape (m, 3), optional
             Point cloud coordinates override if not already attached to this result.
         t_span : tuple of (float, float), optional
             Time interval override for transient callables. Defaults to
@@ -102,9 +135,10 @@ class SolverResult:
 
         Returns
         -------
-        dict of str to float
+        metrics : dict of str to float
             Dictionary containing ``'rmse'``, ``'max_abs'``, and ``'rel_l2'``.
         """
+        # 1. Evaluate or align the reference solution array against the computed solution.
         sol = np.squeeze(np.asarray(self.solution, dtype=np.float64))
         pts = p if p is not None else self.p
         num: np.ndarray
@@ -113,7 +147,8 @@ class SolverResult:
         if callable(u_exact):
             if pts is None:
                 raise ValueError(
-                    "Point cloud array 'p' must be provided or attached to SolverResult to evaluate a callable u_exact."
+                    "Point cloud array 'p' must be provided or attached to SolverResult "
+                    "to evaluate a callable u_exact."
                 )
             x = pts[:, 0]
             y = pts[:, 1]
@@ -146,6 +181,7 @@ class SolverResult:
                 num = sol
                 ref = ref_arr
 
+        # 2. Compute RMSE, maximum absolute error, and relative L2 error norms.
         diff = num - ref
         rmse = float(np.sqrt(np.mean(diff**2)))
         max_abs = float(np.max(np.abs(diff)))
@@ -154,18 +190,19 @@ class SolverResult:
         return {"rmse": rmse, "max_abs": max_abs, "rel_l2": rel_l2}
 
     def export_vtk(self, filepath: str, p: Optional[np.ndarray] = None) -> bool:
-        """Export the numerical solution to VTK format for ParaView.
+        """
+        Export the numerical solution to VTK format for ParaView.
 
         Parameters
         ----------
         filepath : str
             Target output path (for example ``'result.vtp'`` or ``'result.vtu'``).
-        p : ndarray, optional
+        p : ndarray of float, shape (m, 3), optional
             Point cloud coordinates override if not already attached to this result.
 
         Returns
         -------
-        bool
+        ok : bool
             ``True`` when VTK export succeeds.
         """
         from mGFD.io.export_vtk import export_vtk as vtk_export
@@ -183,7 +220,8 @@ class SolverResult:
         p: Optional[np.ndarray] = None,
         verbose: bool = False,
     ) -> str:
-        """Save coordinates and solution to disk based on the file extension.
+        """
+        Save coordinates and solution to disk based on the file extension.
 
         Supports ``.npy``, ``.npz``, ``.csv``, ``.vtp``, ``.vtu``, ``.vtk``,
         ``.pvd``, ``.parquet``, and ``.nc``.
@@ -192,14 +230,14 @@ class SolverResult:
         ----------
         filepath : str
             Target output filename.
-        p : ndarray, optional
+        p : ndarray of float, shape (m, 3), optional
             Point cloud coordinates override.
         verbose : bool, default=False
             Log the saved file path when ``True``.
 
         Returns
         -------
-        str
+        saved_path : str
             Path written to disk.
         """
         from mGFD.io.io import save_solution
@@ -212,16 +250,17 @@ class SolverResult:
         return save_solution(pts, self.solution, filepath, verbose=verbose)
 
     def to_dataframe(self, p: Optional[np.ndarray] = None) -> Any:
-        """Convert coordinates and solution fields into a ``pandas.DataFrame``.
+        """
+        Convert coordinates and solution fields into a ``pandas.DataFrame``.
 
         Parameters
         ----------
-        p : ndarray, optional
+        p : ndarray of float, shape (m, 3), optional
             Point cloud coordinates override.
 
         Returns
         -------
-        pandas.DataFrame
+        df : pandas.DataFrame
             Tabular view containing ``x``, ``y``, ``flag``, and solution columns.
         """
         from mGFD.utils.adapters import solution_to_dataframe
@@ -229,21 +268,23 @@ class SolverResult:
         pts = p if p is not None else self.p
         if pts is None:
             raise ValueError(
-                "Point cloud array 'p' must be provided or attached to SolverResult for DataFrame export."
+                "Point cloud array 'p' must be provided or attached to SolverResult "
+                "for DataFrame export."
             )
         return solution_to_dataframe(pts, self.solution)
 
     def to_xarray(self, p: Optional[np.ndarray] = None) -> Any:
-        """Convert coordinates and solution fields into an ``xarray.Dataset``.
+        """
+        Convert coordinates and solution fields into an ``xarray.Dataset``.
 
         Parameters
         ----------
-        p : ndarray, optional
+        p : ndarray of float, shape (m, 3), optional
             Point cloud coordinates override.
 
         Returns
         -------
-        xarray.Dataset
+        dataset : xarray.Dataset
             Labeled dataset over node (and optional time) coordinates.
         """
         from mGFD.utils.adapters import solution_to_xarray
@@ -251,7 +292,8 @@ class SolverResult:
         pts = p if p is not None else self.p
         if pts is None:
             raise ValueError(
-                "Point cloud array 'p' must be provided or attached to SolverResult for xarray export."
+                "Point cloud array 'p' must be provided or attached to SolverResult "
+                "for xarray export."
             )
         return solution_to_xarray(pts, self.solution)
 
@@ -264,11 +306,12 @@ class SolverResult:
         title: str = "mGFD Solution",
         t_span: Optional[Tuple[float, float]] = None,
     ) -> None:
-        """Render a 3D surface plot (stationary) or animation (transient).
+        """
+        Render a 3D surface plot (stationary) or animation (transient).
 
         Parameters
         ----------
-        p : ndarray, optional
+        p : ndarray of float, shape (m, 3), optional
             Point cloud coordinates override.
         save : bool, default=False
             Save PNG snapshots or MP4/GIF animations to disk.

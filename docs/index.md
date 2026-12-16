@@ -136,7 +136,7 @@ print(result.error(u_exact))                                         # (5)!
 5. Compares the numerical field against `u_exact` and returns `rmse`, `max_abs`, and `rel_l2` (RMSE `4.33e-05` on just 961 nodes, 44x sharper than second order).
 
 ??? note "Under the hood: why no mesh or tuning parameters are needed"
-    Instead of triangulating the domain, `mGFD` picks a small star of nearby points around each node and fits a local Taylor polynomial directly through a dimensionless Moore-Penrose SVD pseudoinverse. There are no user-tuned shape parameters to calibrate, and the same formulation handles second-order stencils, fourth-order stencils, mixed Neumann boundaries via ghost-node elimination, automatic `BDF4` parabolic integration, and third-order resolvent wave filtering. See [Mathematical Model](guide/mathematical-model.md) for the full derivation.
+    `mGFD` builds no triangulation: around each node it picks a small star of nearby points and fits a local Taylor polynomial directly through a dimensionless Moore-Penrose SVD pseudoinverse. There are no user-tuned shape parameters to calibrate, and the same formulation handles second-order stencils, fourth-order stencils, mixed Neumann boundaries via ghost-node elimination, automatic `BDF4` parabolic integration, and third-order resolvent wave filtering. See [Mathematical Model](guide/mathematical-model.md) for the full derivation.
 
 ## Institutional support
 

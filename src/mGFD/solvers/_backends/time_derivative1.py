@@ -1,5 +1,5 @@
 """
-TimeDerivative1 Backend - Unified CPU/CUDA Solver for Parabolic PDEs
+mGFD.solvers._backends.time_derivative1 - Unified CPU/CUDA Backend for First-Order Transient PDEs
 
 Overview:
     Unified CPU and CUDA execution routine for first-order transient PDEs (u_t = L u + F) using
@@ -15,6 +15,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -65,7 +66,21 @@ _BDF_COEFFS: Dict[int, Tuple[float, Tuple[float, ...]]] = {
 
 
 def _lagrange_basis(t_nodes: np.ndarray, t_eval: np.ndarray) -> np.ndarray:
-    """Build Lagrange polynomial interpolation matrix from ``t_nodes`` onto ``t_eval``."""
+    """
+    Build the Lagrange polynomial interpolation matrix from ``t_nodes`` onto ``t_eval``.
+
+    Parameters
+    ----------
+    t_nodes : ndarray of float, shape (n,)
+        Interpolation node abscissas.
+    t_eval : ndarray of float, shape (k,)
+        Target evaluation abscissas.
+
+    Returns
+    -------
+    W : ndarray of float, shape (k, n)
+        Lagrange basis weight matrix evaluated at ``t_eval``.
+    """
     n = len(t_nodes)
     W = np.ones((len(t_eval), n), dtype=np.float64)
     for j in range(n):
@@ -76,7 +91,26 @@ def _lagrange_basis(t_nodes: np.ndarray, t_eval: np.ndarray) -> np.ndarray:
 
 
 def _resolve_time_scheme(time_scheme: str, spatial_order: int, lam: float, t: int) -> str:
-    """Validate and resolve the active implicit scheme ('theta', 'bdf2', 'bdf3', or 'bdf4')."""
+    """
+    Validate and resolve the active implicit time-integration scheme.
+
+    Parameters
+    ----------
+    time_scheme : str
+        Requested scheme identifier (``'auto'``, ``'theta'``, ``'bdf2'``, ``'bdf3'``,
+        or ``'bdf4'``).
+    spatial_order : {2, 4}
+        Spatial Taylor reconstruction order.
+    lam : float
+        Theta parameter in ``[0, 1]`` for the implicit theta-method.
+    t : int
+        Number of discrete time levels.
+
+    Returns
+    -------
+    scheme : {'theta', 'bdf2', 'bdf3', 'bdf4'}
+        Resolved implicit time-stepping scheme.
+    """
     scheme = time_scheme.strip().lower()
     if scheme not in SUPPORTED_TIME_SCHEMES:
         raise ValueError(
@@ -116,10 +150,64 @@ def solve_time_derivative1(
     stats: Optional[Dict[str, Any]] = None,
     time_scheme: str = "auto",
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
-    """Integrate ``u_t = L u + F`` over ``t_span`` on CPU or CUDA.
+    """
+    Integrate ``u_t = L u + F`` over ``t_span`` on CPU or CUDA.
 
     Supports explicit Euler, the implicit theta-method (Crank-Nicolson / Backward
     Euler), and high-order implicit Backward Differentiation Formulas (BDF2/3/4).
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    t : int
+        Number of discrete time levels.
+    coef : list of float
+        Physical PDE coefficients forwarded to legacy 4-argument callables.
+    operator : ndarray of float, shape (5,), (6,), (14,), or (15,)
+        Differential operator coefficient vector.
+    upwind : bool
+        Enable operator-split upwind stencils for advective terms.
+    vec : ndarray of int, shape (m, nvec), optional
+        Precomputed neighbor matrix.
+    nvec : int
+        Target number of neighbors per node.
+    implicit : bool
+        Use implicit time integration when ``True`` or explicit Euler when ``False``.
+    lam : float
+        Theta parameter in ``[0, 1]`` for the implicit theta-method.
+    cfg : LinearSolverConfig
+        Linear solver, preconditioner, device, and tolerance settings.
+    ic : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Initial condition ``u(x, y, t_0)``.
+    bc : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Dirichlet boundary specification.
+    source : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Volumetric source term ``F(x, y, t)``.
+    t_span : tuple of float, default=(0.0, 1.0)
+        Physical time interval ``(t_start, t_end)``.
+    bc_types : ndarray of int, shape (m,), optional
+        Per-node boundary classification.
+    normals : ndarray of float, shape (m, 2), optional
+        Outward unit normal vectors for Neumann nodes.
+    neumann_val : callable, float, or ndarray of float, shape (m,) or (m, t), optional
+        Prescribed Neumann normal flux values.
+    spatial_order : {2, 4}, default=2
+        Spatial Taylor reconstruction order.
+    stats : dict, optional
+        Mutable dictionary populated with solver telemetry.
+    time_scheme : str, default="auto"
+        Implicit time integration scheme (``'auto'``, ``'theta'``, ``'bdf2'``, ``'bdf3'``,
+        or ``'bdf4'``).
+
+    Returns
+    -------
+    u_ap : ndarray of float, shape (m, t)
+        Space-time solution array.
+    vec : ndarray of int, shape (m, nvec)
+        Neighbor matrix used during assembly.
+    converged : bool
+        ``True`` if every time step converged within tolerance.
     """
     is_cuda = cfg.device == "cuda"
     cp = cp_csr_matrix = None
@@ -238,8 +326,8 @@ def solve_time_derivative1(
         Id_fb = diags(is_fb.astype(float))
 
         if active_scheme == "theta":
-            # Implicit theta-method: (I - theta dt K) u^{k} = (I + (1 - theta) dt K) u^{k-1} + dt F_eff
-            # with identity rows on Dirichlet boundaries and algebraic flux rows on any fallback nodes.
+            # Implicit theta-method: (I - theta dt K) u^k = (I + (1 - theta) dt K) u^{k-1}
+            # + dt F_eff, with Dirichlet identity rows and algebraic flux rows on fallback nodes.
             A = (Id_pde @ (eye(m) - lam * K) + Id_diri + Id_fb @ K_spatial).tocsr()
             B_dev = to_csr(Id_pde @ (eye(m) + (1.0 - lam) * K))
             step_solve = make_step_solver(A, cfg)
@@ -325,6 +413,7 @@ def solve_time_derivative1(
                 all_converged = all_converged and step_ok
                 total_iters += n_it
 
+    # 5. Record solver telemetry and copy GPU solution back to host memory
     if stats is not None:
         stats["iterations"] = int(total_iters)
 

@@ -71,7 +71,7 @@ result.plot(save=True, filename="Poisson_Approximation")
 1. Uses the built-in `NativeAMG` multigrid solver, which scales cleanly to tens of thousands of nodes.
 2. Switch to `device="cuda"` on an NVIDIA GPU with CuPy installed; no other line changes.
 
-On this 1,694-node Lake Pátzcuaro cloud, `NativeAMG` converges in 14 iterations with `RMSE = 1.28e-07`.
+On this 1,694-node Lake Pátzcuaro cloud, `NativeAMG` converges in 15 iterations with `RMSE = 1.28e-07`.
 
 ## 3. Transient heat and wave simulations
 

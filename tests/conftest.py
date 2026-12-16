@@ -1,5 +1,5 @@
 """
-Pytest Configuration and Shared Test Helpers - mGFD Test Suite
+tests.conftest - Pytest Configuration and Shared Test Helpers
 
 Overview:
     Centralizes reusable synthetic point cloud generators, optional CUDA detection,
@@ -18,6 +18,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -53,16 +54,21 @@ NESS_CLOUD_PATH = Path(__file__).parent / "fixtures" / "Ness_scale1_cloud.csv"
 
 def generate_square_cloud(n: int = 11, jitter: float = 0.0, seed: int = 42) -> np.ndarray:
     """
-    generate_square_cloud
-    Build a unit square point cloud [x, y, flag] with optional deterministic interior perturbation.
+    Build a unit square point cloud with optional deterministic interior perturbation.
 
-    Input:
-        n               int             Number of nodes per side of the square.
-        jitter          float           Maximum interior jitter amplitude in units of spacing h.
-        seed            int             Deterministic RNG seed when jitter > 0.
+    Parameters
+    ----------
+    n : int, optional
+        Number of nodes per side of the square. Default is ``11``.
+    jitter : float, optional
+        Maximum interior jitter amplitude in units of spacing ``h``. Default is ``0.0``.
+    seed : int, optional
+        Deterministic RNG seed used when ``jitter > 0``. Default is ``42``.
 
-    Output:
-        p       m x 3   ndarray         Point cloud array [x, y, flag].
+    Returns
+    -------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
     """
     x = np.linspace(0.0, 1.0, n)
     y = np.linspace(0.0, 1.0, n)
@@ -84,15 +90,19 @@ def generate_square_cloud(n: int = 11, jitter: float = 0.0, seed: int = 42) -> n
 
 def generate_disk_cloud(n_rad: int = 10, n_ang: int = 32) -> np.ndarray:
     """
-    generate_disk_cloud
-    Build a circular unit disk point cloud [x, y, flag] with outer boundary at r = 1.
+    Build a circular unit disk point cloud with outer boundary at ``r = 1``.
 
-    Input:
-        n_rad           int             Number of concentric radial rings.
-        n_ang           int             Number of angular nodes on the outer perimeter.
+    Parameters
+    ----------
+    n_rad : int, optional
+        Number of concentric radial rings. Default is ``10``.
+    n_ang : int, optional
+        Number of angular nodes on the outer perimeter. Default is ``32``.
 
-    Output:
-        p       m x 3   ndarray         Point cloud array [x, y, flag].
+    Returns
+    -------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
     """
     points = [[0.0, 0.0, 0.0]]
     r_vals = np.linspace(0.15, 1.0, n_rad)

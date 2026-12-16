@@ -2,6 +2,14 @@
 
 Cambios recientes en la API y los métodos numéricos de `mGFD`. El registro completo vive en [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), y las comparativas experimentales entre versiones se consultan en el [Historial de `mGFD-research`](https://gstinoco.github.io/mGFD-research/es/results/version-history/).
 
+## v0.13.3 (2026-12-15)
+
+- Se agregaron espacios de trabajo Krylov preasignados en CPU y CUDA (`mGFD.solvers._krylov`) con multiplicación matriz-vector CSR paralela en Numba para matrices grandes (`nnz >= 250,000`), `csr_matvec` de SciPy sin asignaciones en matrices medianas, reducciones vectoriales SIMD sin contención con OpenBLAS y bloques Jacobi-BiCGSTAB en CUDA Graph para el filtro de velocidad en GPU.
+- Se actualizó `NativeAMG` (`mGFD.solvers.amg`) con factorización LU densa en Numba para el nivel más grueso en CPU, Gauss-Seidel simétrico paralelo por bloques en nubes grandes (`nnz >= 450,000` con verificación de localidad) y ciclo V multinivel en CUDA Graph mediante kernels nativos en CUDA C (`cp.RawModule`).
+- Se aceleraron `estimate_cloud_normals` y `apply_ghost_neumann` (`mGFD.spatial.normals`, `mGFD.spatial.ghost`) mediante consultas por lote en `cKDTree`, armado paralelo de filas fantasma en Numba y reemplazo directo en arreglos CSR sin pasar por `K.tolil()`.
+- Se aceleró `mGFD.cloud_generator` en todo su flujo: muestreo Poisson-disk 2D de Bridson en Numba (22x a 183x más rápido en nubes naturales), aplanado de Voronoi en una sola asignación con radio seguro en la relajación de Lloyd, clasificación exacta punto-a-segmento en Numba paralelo, exportación CSV por bloques y capas de puntos rasterizadas dentro de figuras SVG de más de 10,000 nodos.
+- Todos los cambios mantienen compatibilidad total con la API y conservan la precisión numérica de `v0.13.2` en las 5,770 corridas de validación de `mGFD-research` (2.10x más rápido en total y 3.12x en CUDA).
+
 ## v0.13.2 (2026-12-14)
 
 - Se agregó el filtro resolvente real de tercer orden en velocidad (`wave_filter=True`) para ondas implícitas (`order=2`), que estabiliza simulaciones de segundo y cuarto orden en nubes irregulares. Los valores predeterminados en `Solver` para `order=2` son ahora `symmetric=False`, `wave_filter=True` y `lam=0.25` (y `symmetric=True` sigue disponible de forma opcional en segundo orden).

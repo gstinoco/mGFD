@@ -1,22 +1,20 @@
 """
-ExportVTK - VTK export utilities for mGFD
+mGFD.io.export_vtk - VTK Export Utilities
 
 Overview:
-    This module provides functions to export point cloud simulation results into VTK formats (.vtp, .pvd)
-    for high-performance, interactive 3D visualization in ParaView.
-    It replaces the slow and disk-heavy CSV saving method.
+    Exports 2D point cloud simulation results to VTK formats (``.vtp``, ``.pvd``) for
+    3D visualization in ParaView, replacing slower disk-heavy CSV output.
 
 Data conventions:
-    p       (m, 3) ndarray
-            Point cloud with columns [x, y, flag]. flag = 0 for interior; flag = 1/2 for boundary.
-    u_ap    (m,) or (m, t) ndarray
-            Approximate numerical solution.
-    u_ap    (m,) or (m, t) ndarray
+    p       ndarray of float, shape (m, 3)
+            Point cloud ``[x, y, flag]`` (``0`` interior, ``1`` or ``2`` boundary).
+    u_ap    ndarray of float, shape (m,) or (m, t)
             Approximate numerical solution.
 
 Public API:
-    export_stationary_vtk     Export a single-step (stationary) result to a .vtp file.
-    export_transient_vtk      Export a multi-step (transient) result to a .pvd series of .vtp files.
+    export_stationary_vtk       Export a single-step (stationary) result to a ``.vtp`` file.
+    export_transient_vtk        Export a multi-step (transient) result to a ``.pvd`` series.
+    export_vtk                  Dispatch stationary or transient VTK export by solution shape.
 
 Credits:
     All the codes presented below were developed by:
@@ -39,11 +37,10 @@ Credits:
         Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
         https://doi.org/10.1016/j.camwa.2025.07.034
 
-
 Date:
     August, 2026.
 Last Modification:
-    August, 2026.
+    December, 2026.
 """
 
 import logging
@@ -59,19 +56,20 @@ logger = logging.getLogger(__name__)
 
 
 def _create_polydata(p: np.ndarray, cloud_path: Optional[str] = None) -> pv.PolyData:
-    """Helper function to construct a PyVista PolyData surface from point coordinates and triangles.
+    """
+    Construct a PyVista ``PolyData`` surface from point coordinates and triangles.
 
     Parameters
     ----------
-    p : m x 3 ndarray
+    p : ndarray of float, shape (m, 3)
         Point cloud coordinates and boundary flags.
-    cloud_path : str
-        (Optional) Path to external triangulation source.
+    cloud_path : str, optional
+        Path to external triangulation source.
 
     Returns
     -------
     poly : pv.PolyData
-        The constructed PyVista PolyData with bound point data.
+        Constructed PyVista ``PolyData`` with attached point data.
     """
     # 1. 3D point creation
     points = np.column_stack([p[:, 0], p[:, 1], np.zeros(p.shape[0])])
@@ -101,7 +99,8 @@ def export_stationary_vtk(
     cloud_path: Optional[str] = None,
     verbose: bool = True,
 ) -> None:
-    """Export a stationary PDE solution to a ParaView ``.vtp`` file.
+    """
+    Export a stationary PDE solution to a ParaView ``.vtp`` file.
 
     Parameters
     ----------
@@ -145,7 +144,8 @@ def export_transient_vtk(
     cloud_path: Optional[str] = None,
     verbose: bool = True,
 ) -> None:
-    """Export a transient PDE solution as a ParaView ``.pvd`` + ``.vtp`` time series.
+    """
+    Export a transient PDE solution as a ParaView ``.pvd`` + ``.vtp`` time series.
 
     Parameters
     ----------
@@ -159,7 +159,7 @@ def export_transient_vtk(
         Base filename for the ``.pvd`` manifest and ``.vtp`` frames.
     t : int, optional
         Number of discrete time steps (inferred from ``u_ap`` when ``None``).
-    T : ndarray of float, optional
+    T : ndarray of float, shape (t,), optional
         Explicit physical time vector.
     t_span : tuple of (float, float), default=(0.0, 1.0)
         Physical time interval used when ``T`` is ``None``.
@@ -217,13 +217,14 @@ def export_transient_vtk(
 
 
 def export_vtk(p: np.ndarray, u_ap: np.ndarray, filepath: str, verbose: bool = True) -> bool:
-    """Export a stationary (``.vtp``) or transient (``.pvd``) solution to VTK.
+    """
+    Export a stationary (``.vtp``) or transient (``.pvd``) solution to VTK.
 
     Parameters
     ----------
     p : ndarray of float, shape (m, 3)
         Point cloud array ``[x, y, flag]``.
-    u_ap : ndarray of float
+    u_ap : ndarray of float, shape (m,) or (m, t)
         Stationary ``(m,)`` or transient ``(m, t)`` solution array.
     filepath : str
         Target VTK output path.

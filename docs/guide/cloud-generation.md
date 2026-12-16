@@ -94,7 +94,7 @@ points = np.column_stack([x_coords, y_coords, flags])
 cloud = Cloud.from_array(points)
 ```
 
-??? note "Under the hood: boundary preservation and automatic spacing guards"
-    When `preserve_boundary=True`, `mGFD` retains the exact input boundary vertices in cyclic order, removes duplicate closing vertices, and warns if the interior-to-boundary spacing ratio exceeds `3.0`. When `cloud_size=None`, `calculate_cloud_size()` estimates a default spacing from boundary segment lengths while enforcing a safe lower bound $h_{\text{safe\_min}} = \max(\Delta x, \Delta y) / 250.0$, preventing ultra-dense GIS or CAD contours from causing out-of-memory node explosions.
+??? note "Under the hood: Bridson sampling, boundary preservation, and spacing guards"
+    Natural clouds sample interior nodes directly over the domain bounding rectangle with a Numba-compiled 2D Bridson Poisson-disk grid, relax them with 5 Voronoi-based Lloyd steps using safe-radius boundary guards, and classify boundary vs interior nodes with parallel Numba exact point-to-segment distance checks. When `preserve_boundary=True`, `mGFD` retains the exact input boundary vertices in cyclic order, removes duplicate closing vertices, and warns if the interior-to-boundary spacing ratio exceeds `3.0`. When `cloud_size=None`, `calculate_cloud_size()` estimates a default spacing from boundary segment lengths while enforcing a safe lower bound $h_{\text{safe\_min}} = \max(\Delta x, \Delta y) / 250.0$, preventing ultra-dense GIS or CAD contours from causing out-of-memory node explosions.
 
 Next step: assign boundary physics to your cloud in [Boundary Conditions](boundary-conditions.md).

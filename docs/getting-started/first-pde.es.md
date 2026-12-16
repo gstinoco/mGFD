@@ -55,6 +55,8 @@ Sobre los mismos 961 puntos, el RMSE cae `44x` (de `1.91e-03` a `4.33e-05`). Com
 En problemas reales pocas veces tienes un cuadrado con valores fijos en todos sus lados. Aquí resolvemos sobre un disco circular desestructurado (`Cloud.disk`) donde la mitad derecha tiene valor fijo (`Dirichlet`) y la mitad izquierda está aislada (`Neumann`, flujo normal cero $\partial u / \partial \hat{n} = 0$):
 
 ```python
+from mGFD import Neumann
+
 disk = Cloud.disk(n_radial=14, radius=1.0, jitter=0.15, seed=7)      # (1)!
 
 mixed_domain = Domain(

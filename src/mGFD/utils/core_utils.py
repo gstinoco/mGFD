@@ -1,9 +1,9 @@
 """
-Utils - General utility functions for mGFD
+mGFD.utils.core_utils - Geometry and Triangulation Utilities
 
 Overview:
-    This module provides generic helper functions for point cloud processing,
-    geometry analysis, and general utilities used across the mGFD codebase.
+    Provides helper functions for polygon area computation, boundary-aware Delaunay
+    triangulation, and physical bounding-box aspect calculation across mGFD.
 
 Public API:
     poly_area                   Compute polygon area by the shoelace formula.
@@ -34,7 +34,7 @@ Credits:
 Date:
     August, 2026.
 Last Modification:
-    August, 2026.
+    December, 2026.
 """
 
 import os
@@ -47,11 +47,12 @@ from shapely.geometry import Polygon
 
 
 def poly_area(x: Union[np.ndarray, Any], y: Union[np.ndarray, Any]) -> float:
-    """Compute the area of a polygon with ordered vertices ``(x, y)`` via shoelace.
+    """
+    Compute the area of a polygon with ordered vertices ``(x, y)`` via shoelace.
 
     Parameters
     ----------
-    x, y : array_like
+    x, y : array_like of float, shape (n,)
         Ordered vertex coordinates of the polygon.
 
     Returns
@@ -67,24 +68,27 @@ def poly_area(x: Union[np.ndarray, Any], y: Union[np.ndarray, Any]) -> float:
 def _extract_boundary_loops(
     xy_bnd: np.ndarray, min_loop: int = 10
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Partition unordered boundary coordinates into closed 2-regular loops (outer perimeter and interior
+    """
+    Partition unordered boundary coordinates into closed 2-regular loops.
 
-    islands) using shortest-edge Delaunay chaining, and identify which loops are nested interior islands.
+    Chains boundary nodes with shortest-edge Delaunay edges to separate the outer
+    perimeter from nested interior islands, and flags which loops are islands.
 
     Parameters
     ----------
-    xy_bnd : (nb, 2) ndarray
+    xy_bnd : ndarray of float, shape (nb, 2)
         2D coordinates of boundary nodes.
-    min_loop : int
+    min_loop : int, default=10
         Minimum vertices before closing a loop in Pass 1.
 
     Returns
     -------
-    labels : (nb,) ndarray
+    labels : ndarray of int32, shape (nb,)
         Component index per boundary node.
-    is_island : (n_comp,) ndarray
+    is_island : ndarray of bool, shape (n_comp,)
         Boolean mask flagging interior island components.
     """
+    # 1. Build sorted Delaunay candidate edges and initialize union-find state
     n = len(xy_bnd)
     if n < 3:
         return np.zeros(n, dtype=np.int32), np.zeros(1, dtype=bool)
@@ -98,7 +102,8 @@ def _extract_boundary_loops(
         return np.zeros(n, dtype=np.int32), np.zeros(1, dtype=bool)
 
     lens = np.hypot(
-        xy_bnd[raw[:, 0], 0] - xy_bnd[raw[:, 1], 0], xy_bnd[raw[:, 0], 1] - xy_bnd[raw[:, 1], 1]
+        xy_bnd[raw[:, 0], 0] - xy_bnd[raw[:, 1], 0],
+        xy_bnd[raw[:, 0], 1] - xy_bnd[raw[:, 1], 1],
     )
     raw = raw[np.argsort(lens)]
     deg = np.zeros(n, dtype=np.int32)
@@ -107,12 +112,35 @@ def _extract_boundary_loops(
     adj: Dict[int, List[int]] = defaultdict(list)
 
     def _find(a: int) -> int:
+        """
+        Return the union-find root representative of boundary vertex ``a``.
+
+        Parameters
+        ----------
+        a : int
+            Boundary vertex index.
+
+        Returns
+        -------
+        int
+            Root representative index of the component containing ``a``.
+        """
         while parent[a] != a:
             parent[a] = parent[parent[a]]
             a = int(parent[a])
         return a
 
     def _add(u: int, v: int, ru: int, rv: int) -> None:
+        """
+        Insert boundary edge ``(u, v)`` and merge their union-find components.
+
+        Parameters
+        ----------
+        u, v : int
+            Endpoint vertex indices of the boundary edge.
+        ru, rv : int
+            Current union-find root indices for ``u`` and ``v``.
+        """
         deg[u] += 1
         deg[v] += 1
         adj[u].append(v)
@@ -123,7 +151,7 @@ def _extract_boundary_loops(
             parent[rv] = ru
             comp_sz[ru] += comp_sz[rv]
 
-    # Pass 1: grow boundary chains and close genuine loops (>= min_loop vertices)
+    # 2. Chain boundary edges in two passes to close outer loops and smaller islands
     for row_e in raw:
         u, v = int(row_e[0]), int(row_e[1])
         if deg[u] >= 2 or deg[v] >= 2:
@@ -133,7 +161,6 @@ def _extract_boundary_loops(
             continue
         _add(u, v, ru, rv)
 
-    # Pass 2: close any smaller genuine closed islands (>= 3 vertices) without merging distinct rings
     for row_e in raw:
         u, v = int(row_e[0]), int(row_e[1])
         if deg[u] >= 2 or deg[v] >= 2:
@@ -142,7 +169,7 @@ def _extract_boundary_loops(
         if ru == rv and comp_sz[ru] >= 3:
             _add(u, v, ru, rv)
 
-    # Trace ordered polygon per connected component
+    # 3. Trace ordered polygon rings per connected component
     visited = np.zeros(n, dtype=bool)
     labels = np.full(n, -1, dtype=np.int32)
     comp_polys: List[Any] = []
@@ -182,7 +209,7 @@ def _extract_boundary_loops(
         comp_polys.append(poly)
         cid += 1
 
-    # Flag genuine interior islands: closed loops strictly contained inside a larger loop polygon
+    # 4. Identify interior islands contained inside a larger loop polygon
     is_island = np.zeros(cid, dtype=bool)
     for i, pi in enumerate(comp_polys):
         if pi is None:
@@ -199,7 +226,8 @@ def _extract_boundary_loops(
 def get_valid_triangulation(
     p: Union[np.ndarray, Any], nom: Optional[str] = None
 ) -> Optional[Union[np.ndarray, Any]]:
-    """Build a boundary-aware Delaunay triangulation preserving holes and islands.
+    """
+    Build a boundary-aware Delaunay triangulation preserving holes and islands.
 
     Filters out exterior triangles spanning concave bays or interior islands,
     and optionally caches the simplex table to ``*_triangulation.csv``.
@@ -281,7 +309,7 @@ def get_valid_triangulation(
     xy = p_arr[:, :2]
     global_triangles_arr = np.empty((0, 3), dtype=np.int32)
 
-    # 5. Boundary-aware Delaunay triangulation (preserves arbitrary holes, islands, and concave bays)
+    # 5. Boundary-aware Delaunay triangulation preserving holes, islands, and bays
     try:
         tri = Delaunay(xy)
         simplices = tri.simplices
@@ -305,11 +333,11 @@ def get_valid_triangulation(
             v_hloc = tree.query(xy, k=k_loc)[0][:, -1]
             tri_h = np.max(np.where(int_mask[simplices], v_hloc[simplices], 0.0), axis=1)
 
-            # Triangles touching >=1 interior node never span across islands or exterior concave bays
+            # Triangles touching >=1 interior node avoid spanning islands or exterior bays
             has_int = int_mask[simplices].any(axis=1)
             valid_mask = has_int & (max_e < np.maximum(2.5 * h_int, 2.2 * tri_h))
 
-            # Recover narrow water channels between distinct boundary loops (e.g. closely spaced islands)
+            # Recover narrow water channels between distinct boundary loops
             bnd_idx = np.where(~int_mask)[0]
             b_labels, is_isl = _extract_boundary_loops(xy[bnd_idx])
             if np.any(is_isl):
@@ -326,7 +354,7 @@ def get_valid_triangulation(
                     touches_island[m_k] |= is_isl[ck[m_k]]
                 valid_mask |= diff_comp & touches_island & (max_e < 2.5 * h_int)
 
-            # Recover strictly convex outer corner cells (2 convex-hull edges, 1 edge bordering water)
+            # Recover convex outer corner cells (2 hull edges, 1 edge bordering interior)
             nb = tri.neighbors
             n_hull_edges = (nb == -1).sum(axis=1)
             adj_valid = np.zeros(len(simplices), dtype=bool)
@@ -360,7 +388,8 @@ def get_valid_triangulation(
 def get_aspect_and_bounds(
     p: Union[np.ndarray, Any],
 ) -> Tuple[Tuple[float, float, float], List[float], List[float]]:
-    """Compute physical aspect proportions and XY bounding box of a point cloud.
+    """
+    Compute physical aspect proportions and XY bounding box of a point cloud.
 
     Parameters
     ----------
@@ -376,7 +405,7 @@ def get_aspect_and_bounds(
     y_bounds : list of float
         Two-element list ``[y_min, y_max]``.
     """
-    # 1. Variable initialization
+    # Compute XY coordinate spans and proportional 3D axis aspect ratios
     x_min, x_max = p[:, 0].min(), p[:, 0].max()
     y_min, y_max = p[:, 1].min(), p[:, 1].max()
     x_range, y_range = x_max - x_min, y_max - y_min

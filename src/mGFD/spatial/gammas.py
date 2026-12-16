@@ -1,10 +1,11 @@
 """
-Gammas - Unified Facade for mGFD Stencils & Assembly
+mGFD.spatial.gammas - Unified Facade for mGFD Stencils and Assembly
 
 Overview:
     Re-exports the modular spatial discretization primitives split across:
-      - `mGFD.spatial.stencils`: compiled Numba JIT O(h^2)/O(h^3)/O(h^4) Taylor and Neumann solvers
+      - `mGFD.spatial.stencils`: Numba JIT O(h^2)/O(h^3)/O(h^4) Taylor and Neumann solvers
       - `mGFD.spatial.assembly`: sparse, dense, matrix-free, and operator-split upwind assembly
+      - `mGFD.spatial.ghost`: algebraic ghost-node elimination for Neumann boundaries
 
 Public API:
     SUPPORTED_SPATIAL_ORDERS    Tuple of supported Taylor reconstruction spatial orders (2, 4).
@@ -14,6 +15,8 @@ Public API:
     compute_K_matvec            Build a matrix-free callable K @ x operator.
     compute_sparse_matrix       Assemble sparse CSR stencil matrix with optional symmetrization.
     assemble_operator_matrix    Assemble sparse operator with operator-split upwind for mixed PDEs.
+    apply_ghost_neumann         Replace Neumann boundary rows with ghost-eliminated PDE rows.
+    supports_ghost_neumann      Check whether an operator supports ghost-node Neumann rows.
 
 Credits:
     All the codes presented below were developed by:

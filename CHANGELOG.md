@@ -5,6 +5,25 @@ All notable changes to the `mGFD` core Python library are documented in this fil
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.3] - 2026-12-15
+
+### Changed
+- Pre-allocated CPU and CUDA Krylov workspaces (`mGFD.solvers._krylov`, `mGFD.solvers.linear_solvers`, `mGFD.solvers._backends`):
+  - Added reusable `CPUKrylovWorkspace` and `CUDAKrylovWorkspace` for PCG and BiCGSTAB to remove per-step vector allocations, Python loop overhead, and repeated host-device `.item()` synchronization stalls.
+  - Added 4-way unrolled parallel Numba CSR SpMV (`nnz >= 250,000`), zero-allocation C++ SciPy `csr_matvec` for medium matrices (`30,000 <= nnz < 250,000`), serial SIMD fused vector reductions (`nrm2_cpu`), and serial-SpMV guards whenever paired with `SuperLU` or `spilu` to prevent OpenMP-vs-OpenBLAS thread-pool contention.
+  - Captured multi-iteration Jacobi-BiCGSTAB blocks into native CUDA C `RawModule` CUDA Graphs on GPU to speed up transient wave velocity filtering (`F_3`), and routed CPU wave filtering (`m >= 15,000`) through Jacobi-BiCGSTAB without a second `SuperLU` factorization.
+- Faster `NativeAMG` on CPU and CUDA (`mGFD.solvers.amg`):
+  - Replaced CPU coarsest-level `SuperLU` solves (`n_c <= 400`) with a pure-Numba partial-pivoting dense LU solver (`_dense_lu_factor_jit` / `_dense_lu_solve_jit`), avoiding OpenBLAS thread wakeups during V-cycles.
+  - Added deterministic Hybrid Block-Parallel Symmetric Gauss-Seidel on large CPU levels (`nnz >= 450,000` with `>= 80%` intra-block locality), keeping exact symmetry for PCG and falling back to serial Gauss-Seidel on arbitrarily ordered clouds.
+  - Captured the complete multilevel GPU V-cycle into a single CUDA Graph built from native CUDA C kernels (`mgfd_jacobi_first`, `mgfd_jacobi_sweep`, `mgfd_csr_res`, `mgfd_csr_spmv`, `mgfd_csr_add_spmv`, `mgfd_dense_mv`), cutting per-V-cycle GPU launch latency by over 4x.
+- Batched boundary geometry and CSR row splicing (`mGFD.spatial.normals`, `mGFD.spatial.ghost`):
+  - Replaced per-node Python loops in `estimate_cloud_normals` with batched `cKDTree` queries and closed-form 2×2 Numba eigendecomposition.
+  - Compiled ghost-node elimination (`_assemble_ghost_rows_jit`), interior Lebesgue guards (`_guard_interior_rows_jit`), and direct O(nnz) CSR row splicing (`_splice_csr_rows_jit`) in Numba, removing `K.tolil()` / `K_lil.tocsr()` sparse conversions.
+- Faster point cloud generation (`mGFD.cloud_generator`):
+  - Replaced SciPy's pure-Python `PoissonDisk` engine in `sampling.py` with a Numba-compiled 2D Bridson (2007) spatial-grid sampler operating directly on the domain bounding rectangle, speeding up natural cloud generation by 22x to 183x across irregular lake contours while keeping identical boundary nodes and isotropic spacing.
+  - Accelerated `lloyd_relaxation` via single-allocation `vor.regions` flattening (`np.fromiter` + `itertools.chain.from_iterable`) and certified safe-radius boundary guards that skip redundant ray-casting for deep interior nodes.
+  - Replaced Shapely `Point` distance loops in `classification.py` with parallel Numba exact point-to-segment distance checks (matching `regular` node labels identically), skipped unused 500×500 pairwise subsamples in `calculate_dynamic_boundary_refinement` when `cloud_size` is provided, replaced `csv.DictWriter`/`DictReader` in `io.py` with buffered chunk writes and binary line-count verification, used `np.vstack` block assembly in `generator.py`, and rasterized dense scatter layers (`N > 10,000`) inside SVG outputs in `visualization.py`.
+
 ## [0.13.2] - 2026-12-14
 
 ### Added
@@ -207,6 +226,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mGFD.solvers.results` module defining the `SolverResult` dataclass.
 - `mGFD.utils.adapters` for native Pandas DataFrames and Xarray DataArrays support.
 
+[0.13.3]: https://github.com/gstinoco/mGFD/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/gstinoco/mGFD/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/gstinoco/mGFD/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/gstinoco/mGFD/releases/tag/v0.13.0

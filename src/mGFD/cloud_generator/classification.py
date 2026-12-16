@@ -35,13 +35,14 @@ Last Modification:
     December, 2026.
 """
 
-from typing import Any, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
-import shapely
-from shapely.geometry import LineString, Polygon
 
-from mGFD.cloud_generator.geometry import calculate_dynamic_boundary_refinement
+from mGFD.cloud_generator.geometry import (
+    _points_within_contour_tol_jit,
+    calculate_dynamic_boundary_refinement,
+)
 
 
 def classify_nodes(
@@ -51,98 +52,73 @@ def classify_nodes(
     cloud_size: Optional[float] = None,
     inside_regions: bool = False,
 ) -> List[str]:
-    """Classify generated nodes as 'boundary' or 'interior' via vectorized Shapely distances
+    """
+    Classify generated nodes as 'boundary' or 'interior'.
 
-    to the domain bounding box and input region contours.
+    Computes distances from each node to the domain bounding box and input region contours.
 
     Parameters
     ----------
-    points : m x 2 ndarray
+    points : ndarray of float, shape (m, 2)
         Node coordinates.
-    regions_list : List[int]
+    regions_list : list of int
         Region ID per node.
-    original_regions_contours : Optional[List]
+    original_regions_contours : list of list of tuple of float, optional
         Original boundary contours per region.
-    cloud_size : Optional[float]
+    cloud_size : float, optional
         Target cloud spacing.
-    inside_regions : bool
+    inside_regions : bool, default=False
         Scope contour matching per region ID.
 
     Returns
     -------
-    classifications : List[str]
-        'boundary' or 'interior' per node.
+    classifications : list of str
+        ``'boundary'`` or ``'interior'`` label per node.
     """
-    # 1. Estimate proximity tolerance and convert input contours into Shapely boundaries
-    points_array = np.array(points, dtype=float)
-    regions_array = np.array(regions_list)
+    # 1. Estimate proximity tolerance and extract closed contour polylines
+    points_array = np.ascontiguousarray(points, dtype=np.float64)
+    if len(points_array) == 0:
+        return []
+    regions_array = np.asarray(regions_list)
     boundary_tolerance = calculate_dynamic_boundary_refinement(points_array, cloud_size)
 
-    global_min_x, global_max_x = np.min(points_array[:, 0]), np.max(points_array[:, 0])
-    global_min_y, global_max_y = np.min(points_array[:, 1]), np.max(points_array[:, 1])
+    global_min_x = float(np.min(points_array[:, 0]))
+    global_max_x = float(np.max(points_array[:, 0]))
+    global_min_y = float(np.min(points_array[:, 1]))
+    global_max_y = float(np.max(points_array[:, 1]))
 
-    shapely_contours: List[Any] = []
+    # Exact distance to the outer axis-aligned bounding box rectangle
+    px = points_array[:, 0]
+    py = points_array[:, 1]
+    bbox_dist = np.minimum(
+        np.minimum(np.abs(px - global_min_x), np.abs(global_max_x - px)),
+        np.minimum(np.abs(py - global_min_y), np.abs(global_max_y - py)),
+    )
+    is_boundary_mask = bbox_dist <= boundary_tolerance
+
+    # 2. Parallel Numba exact point-to-segment distance check for each region contour
     if original_regions_contours:
-        for contour_points in original_regions_contours:
-            if contour_points and len(contour_points) >= 3:
-                try:
-                    valid_coords = [(cp[0], cp[1]) for cp in contour_points if len(cp) >= 2]
-                    if len(valid_coords) >= 3:
-                        if valid_coords[0] != valid_coords[-1]:
-                            valid_coords.append(valid_coords[0])
+        for idx, contour_points in enumerate(original_regions_contours):
+            if not contour_points or len(contour_points) < 3:
+                continue
+            valid_coords = [(float(cp[0]), float(cp[1])) for cp in contour_points if len(cp) >= 2]
+            if len(valid_coords) < 3:
+                continue
+            if valid_coords[0] != valid_coords[-1]:
+                valid_coords.append(valid_coords[0])
 
-                        geom: Any = None
-                        if len(valid_coords) >= 4:
-                            try:
-                                polygon = Polygon(valid_coords)
-                                geom = (
-                                    polygon.boundary
-                                    if polygon.is_valid
-                                    else LineString(valid_coords)
-                                )
-                            except Exception:
-                                geom = LineString(valid_coords)
-                        else:
-                            geom = LineString(valid_coords)
-
-                        shapely_contours.append(geom)
-                    else:
-                        shapely_contours.append(None)
-                except Exception:
-                    shapely_contours.append(None)
+            c_arr = np.ascontiguousarray(valid_coords, dtype=np.float64)
+            c_minx = float(np.min(c_arr[:, 0]))
+            c_maxx = float(np.max(c_arr[:, 0]))
+            c_miny = float(np.min(c_arr[:, 1]))
+            c_maxy = float(np.max(c_arr[:, 1]))
+            near_contour = _points_within_contour_tol_jit(
+                points_array, c_arr, boundary_tolerance, c_minx, c_maxx, c_miny, c_maxy
+            )
+            if inside_regions:
+                target_region = 1 if idx == 0 else idx + 1
+                is_boundary_mask |= (regions_array == target_region) & near_contour
             else:
-                shapely_contours.append(None)
-
-    domain_boundary: Optional[LineString] = None
-    try:
-        domain_boundary = LineString(
-            [
-                (global_min_x, global_min_y),
-                (global_max_x, global_min_y),
-                (global_max_x, global_max_y),
-                (global_min_x, global_max_y),
-                (global_min_x, global_min_y),
-            ]
-        )
-    except Exception:
-        domain_boundary = None
-
-    # 2. Vectorized distance check against the outer bounding box and each region contour
-    points_geoms = shapely.points(points_array[:, 0], points_array[:, 1])
-    if domain_boundary is not None:
-        is_boundary_mask = shapely.distance(points_geoms, domain_boundary) <= boundary_tolerance
-    else:
-        is_boundary_mask = np.zeros(len(points_array), dtype=bool)
-
-    for idx, contour in enumerate(shapely_contours):
-        if contour is None:
-            continue
-
-        dists = shapely.distance(points_geoms, contour)
-        if inside_regions:
-            target_region = 1 if idx == 0 else idx + 1
-            is_boundary_mask |= (regions_array == target_region) & (dists <= boundary_tolerance)
-        else:
-            is_boundary_mask |= dists <= boundary_tolerance
+                is_boundary_mask |= near_contour
 
     return np.where(is_boundary_mask, "boundary", "interior").tolist()

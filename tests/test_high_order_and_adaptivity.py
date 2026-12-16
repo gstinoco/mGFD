@@ -1,24 +1,23 @@
 """
-Test High Order and Adaptivity - Unit tests for O(h^4) Taylor stencils and meshless h-adaptivity
+tests.test_high_order_and_adaptivity - Unit Tests for High-Order Stencils and Adaptivity
 
 Overview:
     Validates 4th-order (14-term) spatial Taylor reconstruction stencils (row-scaled SVD),
-    explicit 4th-order operators (Biharmonic), convergence rates, graceful low-neighbor
-    fallback, CPU/CUDA backend parity, meshless gradient/error indicators, strict interior
-    containment on non-convex domains with holes, and end-to-end `Solver.solve_adaptive()`.
+    explicit 4th-order operators (Biharmonic), convergence rates, low-neighbor fallback,
+    CPU/CUDA backend parity, meshless gradient and error indicators, interior containment on
+    non-convex domains with holes, and end-to-end ``Solver.solve_adaptive()``.
 
 Public API:
-    test_spatial_order_validation                   Validates spatial_order bounds and Solver auto-nvec.
-    test_quartic_polynomial_exactness               Validates quartic exactness across dense, sparse, and matvec.
-    test_biharmonic_fourth_order_operator           Validates explicit 14- and 15-term 4th-order PDEs.
-    test_fourth_order_convergence_rate              Validates O(h^4) empirical convergence rate.
-    test_fourth_order_graceful_fallback_small_nvec  Validates automatic fallback when nvec < 15.
-    test_fourth_order_end_to_end_pdes               Validates O(h^4) on mixed Neumann, Heat, AdvDif, Wave.
-    test_fourth_order_cuda_parity                   Validates CPU/CUDA numerical parity at O(h^4).
-    test_compute_gradient_accuracy                  Validates GFD gradient recovery (1D and 2D fields).
-    test_compute_error_indicator_all_methods        Validates gradient, curvature, residual, combined modes.
-    test_refine_cloud_nonconvex_and_controls        Validates zero exterior leakage on an annulus with hole.
-    test_solve_adaptive_gaussian_peak_and_mixed_bc  Validates end-to-end Solver.solve_adaptive() workflows.
+    test_spatial_order_validation                   Validate spatial_order bounds, auto-nvec defaults, and fallback.
+    test_quartic_polynomial_exactness               Validate quartic exactness across dense, sparse, and matvec.
+    test_biharmonic_fourth_order_operator           Validate explicit 14- and 15-term 4th-order PDEs.
+    test_fourth_order_convergence_rate              Validate O(h^4) empirical convergence rate.
+    test_fourth_order_end_to_end_pdes               Validate O(h^4) on mixed Neumann, Heat, AdvDif, and Wave.
+    test_fourth_order_cuda_parity                   Validate CPU/CUDA numerical parity at O(h^4).
+    test_compute_gradient_accuracy                  Validate GFD gradient recovery on 1D and 2D fields.
+    test_compute_error_indicator_all_methods        Validate gradient, curvature, residual, and combined modes.
+    test_refine_cloud_nonconvex_and_controls        Validate zero exterior leakage on an annulus with hole.
+    test_solve_adaptive_gaussian_peak_and_mixed_bc  Validate end-to-end Solver.solve_adaptive() workflows.
 
 Credits:
     All the codes presented below were developed by:
@@ -27,9 +26,10 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
-        Secretary of Science, Humanities, Technology and Innovation, SECIHTI (Secretaria de Ciencia, Humanidades, Tecnología e Innovación). México.
-        Coordination of Scientific Research, CIC-UMSNH (Coordinación de la Investigación Científica de la Universidad Michoacana de San Nicolás de Hidalgo, CIC-UMSNH). México.
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
         Aula CIMNE-Morelia. México.
         SIIIA MATH: Soluciones de Ingeniería. México.
 
@@ -66,9 +66,10 @@ from mGFD.spatial.neighbors import compute_neighbors
 
 def test_spatial_order_validation() -> None:
     """
-    test_spatial_order_validation
-    Verify supported spatial orders, fail-fast ValueError on invalid inputs, and auto-nvec defaults.
+    Verify supported spatial orders, ``ValueError`` guards on invalid inputs, auto-nvec defaults,
+    and graceful 2nd-order fallback when fewer than 15 neighbors are available.
     """
+    # 1. Validate supported order tuple and ValueError guards across operator builders
     assert SUPPORTED_SPATIAL_ORDERS == (2, 4)
     p = generate_perturbed_square_cloud(n=9, jitter=0.1, seed=1)
     vec = compute_neighbors(p, 25, min_neighbors=20)
@@ -84,6 +85,7 @@ def test_spatial_order_validation() -> None:
         with pytest.raises(ValueError, match="spatial_order"):
             compute_K_matvec(p, vec, L, spatial_order=bad_order)  # type: ignore[arg-type]
 
+    # 2. Verify Solver auto-nvec defaults and invalid spatial_order guard
     domain = Cloud(p).set_boundary(Dirichlet(0.0))
     pde = PDE(operator=[0.0, 0.0, 2.0, 0.0, 2.0, 0.0], source=0.0, order=0)
 
@@ -99,11 +101,21 @@ def test_spatial_order_validation() -> None:
     with pytest.raises(ValueError, match="Unsupported spatial_order"):
         Solver(domain, pde, spatial_order=3, verbose=False)
 
+    # 3. Verify graceful fallback to 2nd-order stencils when nvec < 15
+    p_fb = generate_perturbed_square_cloud(n=13, jitter=0.15, seed=19)
+    vec_fb = compute_neighbors(p_fb, 10, min_neighbors=9)
+    inner_fb = p_fb[:, 2] == 0.0
+    K_sp = compute_sparse_matrix(p_fb, vec_fb, L, spatial_order=4)
+    K_dn = DenseCloud(p_fb, vec_fb, L, spatial_order=4)
+    u_q = p_fb[:, 0] ** 2 + 2.0 * p_fb[:, 1] ** 2 - 0.5 * p_fb[:, 0] * p_fb[:, 1]
+    assert np.all(np.isfinite(K_sp.data)) and np.all(np.isfinite(K_dn))
+    assert float(np.max(np.abs((K_sp @ u_q)[inner_fb] - 6.0))) < 1e-5
+    assert float(np.max(np.abs((K_dn @ u_q)[inner_fb] - 6.0))) < 1e-10
+
 
 def test_quartic_polynomial_exactness() -> None:
     """
-    test_quartic_polynomial_exactness
-    Verify exact reproduction of an arbitrary 2D quartic polynomial across dense, sparse, and matvec
+    Verify exact reproduction of a 2D quartic polynomial across dense, sparse, and matvec
     4th-order operators.
     """
     p = generate_perturbed_square_cloud(n=15, jitter=0.18, seed=7)
@@ -137,8 +149,7 @@ def test_quartic_polynomial_exactness() -> None:
 
 def test_biharmonic_fourth_order_operator() -> None:
     """
-    test_biharmonic_fourth_order_operator
-    Validate direct 14-term and 15-term (with reaction) Biharmonic operator assembly (nabla^4 u + c u).
+    Validate direct 14-term and 15-term (with reaction) Biharmonic operator assembly.
     """
     p = generate_perturbed_square_cloud(n=15, jitter=0.15, seed=11)
     vec = compute_neighbors(p, 25, min_neighbors=20)
@@ -167,9 +178,8 @@ def test_biharmonic_fourth_order_operator() -> None:
 
 def test_fourth_order_convergence_rate() -> None:
     """
-    test_fourth_order_convergence_rate
-    Verify empirical convergence order exceeds 3.5 on perturbed irregular clouds for Poisson equation
-    and achieves dramatic accuracy improvements over 2nd-order stencils.
+    Verify empirical convergence order above 3.5 on perturbed clouds for Poisson and lower error
+    than 2nd-order stencils.
     """
     u_ex = lambda x, y: np.sin(np.pi * x) * np.cos(np.pi * y)
     f_src = lambda x, y: -2.0 * (np.pi**2) * np.sin(np.pi * x) * np.cos(np.pi * y)
@@ -195,32 +205,10 @@ def test_fourth_order_convergence_rate() -> None:
     ), f"Expected >20x gain at finest cloud: O2={e2s[-1]:.2e}, O4={e4s[-1]:.2e}"
 
 
-def test_fourth_order_graceful_fallback_small_nvec() -> None:
-    """
-    test_fourth_order_graceful_fallback_small_nvec
-    Verify that requesting spatial_order=4 with insufficient neighbors (nvec < 15) gracefully falls
-    back to 2nd-order stencils without numerical instability and still reproduces quadratic fields.
-    """
-    p = generate_perturbed_square_cloud(n=13, jitter=0.15, seed=19)
-    vec = compute_neighbors(p, 10, min_neighbors=9)
-    inner = p[:, 2] == 0.0
-    L = np.array([0.0, 0.0, 2.0, 0.0, 2.0], dtype=np.float64)
-
-    K_sp = compute_sparse_matrix(p, vec, L, spatial_order=4)
-    K_dn = DenseCloud(p, vec, L, spatial_order=4)
-
-    u_q = p[:, 0] ** 2 + 2.0 * p[:, 1] ** 2 - 0.5 * p[:, 0] * p[:, 1]
-    assert np.all(np.isfinite(K_sp.data))
-    assert np.all(np.isfinite(K_dn))
-    assert float(np.max(np.abs((K_sp @ u_q)[inner] - 6.0))) < 1e-5
-    assert float(np.max(np.abs((K_dn @ u_q)[inner] - 6.0))) < 1e-10
-
-
 def test_fourth_order_end_to_end_pdes() -> None:
     """
-    test_fourth_order_end_to_end_pdes
-    Validate spatial_order=4 end-to-end through Solver across Mixed Dirichlet-Neumann Poisson,
-    parabolic Heat, Advection-Diffusion, and hyperbolic Wave (symmetric and asymmetric).
+    Validate ``spatial_order=4`` through ``Solver`` on mixed Dirichlet-Neumann Poisson, Heat,
+    Advection-Diffusion, and Wave PDEs.
     """
     p = generate_perturbed_square_cloud(n=15, jitter=0.12, seed=23)
 
@@ -296,8 +284,7 @@ def test_fourth_order_end_to_end_pdes() -> None:
 @pytest.mark.skipif(not HAS_CUPY, reason="CuPy / CUDA environment not available.")
 def test_fourth_order_cuda_parity() -> None:
     """
-    test_fourth_order_cuda_parity
-    Validate exact numerical parity between CPU and CUDA backends for spatial_order=4 on Poisson,
+    Validate numerical parity between CPU and CUDA backends for ``spatial_order=4`` on Poisson,
     Heat, and Wave PDEs.
     """
     p = generate_perturbed_square_cloud(n=13, jitter=0.12, seed=31)
@@ -370,9 +357,8 @@ def test_fourth_order_cuda_parity() -> None:
 
 def test_compute_gradient_accuracy() -> None:
     """
-    test_compute_gradient_accuracy
-    Verify discrete gradient recovery (u_x, u_y) on 1D stationary and 2D transient polynomial fields
-    for both 2nd-order and 4th-order stencils.
+    Verify discrete gradient recovery on 1D stationary and 2D transient polynomial fields for
+    2nd-order and 4th-order stencils.
     """
     p = generate_perturbed_square_cloud(n=15, jitter=0.15, seed=41)
     inner = p[:, 2] == 0.0
@@ -405,9 +391,8 @@ def test_compute_gradient_accuracy() -> None:
 
 def test_compute_error_indicator_all_methods() -> None:
     """
-    test_compute_error_indicator_all_methods
-    Validate all four error indicator methods ('gradient', 'curvature', 'residual', 'combined') on
-    stationary (O(h^2) and O(h^4)) and transient solutions, plus invalid input guards.
+    Validate gradient, curvature, residual, and combined error indicators on stationary and
+    transient solutions along with invalid input guards.
     """
     assert SUPPORTED_ERROR_INDICATORS == ("gradient", "curvature", "residual", "combined")
     p = generate_perturbed_square_cloud(n=15, jitter=0.10, seed=53)
@@ -461,10 +446,8 @@ def test_compute_error_indicator_all_methods() -> None:
 
 def test_refine_cloud_nonconvex_and_controls() -> None:
     """
-    test_refine_cloud_nonconvex_and_controls
-    Verify zero exterior node leakage on a non-convex annulus with an inner circular hole, exact
-    preservation of original nodes/boundaries, minimum spacing enforcement, Dörfler marking, and
-    budget caps.
+    Verify zero exterior leakage on an annulus with an inner hole, preservation of existing nodes,
+    minimum spacing enforcement, Dörfler marking, and node budget caps.
     """
     r_in, r_out = 0.35, 1.0
     ang_out = np.linspace(0.0, 2.0 * np.pi, 60, endpoint=False)
@@ -514,11 +497,8 @@ def test_refine_cloud_nonconvex_and_controls() -> None:
 
 def test_solve_adaptive_gaussian_peak_and_mixed_bc() -> None:
     """
-    test_solve_adaptive_gaussian_peak_and_mixed_bc
-    Validate end-to-end `Solver.solve_adaptive()` on:
-      1. Localized steep Gaussian peak Poisson (both spatial_order=2 and spatial_order=4).
-      2. Mixed Dirichlet-Neumann Poisson verifying boundary preservation across adaptive levels.
-      3. Transient Heat equation with node budget enforcement.
+    Validate ``Solver.solve_adaptive()`` on a localized Gaussian peak Poisson problem, mixed
+    Dirichlet-Neumann Poisson, and transient Heat with a node budget cap.
     """
     p0 = generate_perturbed_square_cloud(n=15, jitter=0.15, seed=0)
     cx, cy = 0.35, 0.65

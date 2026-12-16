@@ -94,7 +94,7 @@ points = np.column_stack([x_coords, y_coords, flags])
 cloud = Cloud.from_array(points)
 ```
 
-??? note "Detalle técnico: preservación de frontera y límite de seguridad de espaciamiento"
-    Con `preserve_boundary=True`, `mGFD` mantiene los vértices exactos de la frontera en orden cíclico, elimina vértices duplicados al cierre y avisa si la razón entre espaciamiento interior y de borde supera `3.0`. Cuando `cloud_size=None`, `calculate_cloud_size()` estima el espaciamiento desde los segmentos del borde pero impone una cota inferior de seguridad $h_{\text{safe\_min}} = \max(\Delta x, \Delta y) / 250.0$, de modo que contornos CAD o GIS muy densos nunca provoquen desbordamientos de memoria.
+??? note "Detalle técnico: muestreo de Bridson, preservación de frontera y cota de espaciamiento"
+    Las nubes naturales generan los nodos interiores sobre el rectángulo exacto del dominio con el muestreador Poisson-disk 2D de Bridson compilado con Numba, aplican 5 pasos de relajación de Lloyd sobre Voronoi con verificación de radio seguro y clasifican frontera e interior mediante distancia exacta punto-a-segmento en Numba paralelo. Con `preserve_boundary=True`, `mGFD` mantiene los vértices exactos de la frontera en orden cíclico, elimina vértices duplicados al cierre y avisa si la razón entre espaciamiento interior y de borde supera `3.0`. Cuando `cloud_size=None`, `calculate_cloud_size()` estima el espaciamiento desde los segmentos del borde pero impone una cota inferior de seguridad $h_{\text{safe\_min}} = \max(\Delta x, \Delta y) / 250.0$, de modo que contornos CAD o GIS muy densos nunca provoquen desbordamientos de memoria.
 
 Siguiente paso: define las reglas en los bordes de tu dominio en [Condiciones de frontera](boundary-conditions.md).

@@ -2,6 +2,14 @@
 
 Summary of API and numerical changes in recent `mGFD` releases. The complete repository changelog lives in [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), and cross-version numerical benchmark comparisons live in the [`mGFD-research` Version History](https://gstinoco.github.io/mGFD-research/results/version-history/).
 
+## v0.13.3 (2026-12-15)
+
+- Added pre-allocated CPU and CUDA Krylov workspaces (`mGFD.solvers._krylov`) with parallel Numba CSR SpMV on large matrices (`nnz >= 250,000`), zero-allocation C++ SciPy `csr_matvec` on medium matrices, serial SIMD vector reductions without OpenBLAS thread contention, and CUDA Graph Jacobi-BiCGSTAB blocks for the GPU wave velocity filter.
+- Upgraded `NativeAMG` (`mGFD.solvers.amg`) with a pure-Numba dense LU coarsest solver on CPU, locality-checked Hybrid Block-Parallel Symmetric Gauss-Seidel on large clouds (`nnz >= 450,000`), and a full multilevel CUDA Graph V-cycle written in native CUDA C kernels (`cp.RawModule`).
+- Accelerated `estimate_cloud_normals` and `apply_ghost_neumann` (`mGFD.spatial.normals`, `mGFD.spatial.ghost`) via batched KD-tree queries, parallel Numba ghost assembly, and direct CSR row splicing without `K.tolil()`.
+- Accelerated `mGFD.cloud_generator` across every stage: Numba-compiled 2D Bridson Poisson-disk sampling (22x to 183x faster natural clouds), single-allocation Voronoi flattening and safe-radius Lloyd relaxation, parallel Numba exact point-to-segment classification, chunked CSV export, and rasterized scatter layers inside SVG previews above 10,000 nodes.
+- All changes preserve full API compatibility and match `v0.13.2` numerical accuracy across all 5,770 multi-lake validation runs in `mGFD-research` (2.10x faster overall, 3.12x faster on CUDA).
+
 ## v0.13.2 (2026-12-14)
 
 - Added the third-order real resolvent velocity filter (`wave_filter=True`) for implicit hyperbolic waves (`order=2`), stabilizing both `spatial_order=2` and `spatial_order=4` simulations on irregular clouds. Default `Solver` settings for `order=2` are now `symmetric=False`, `wave_filter=True`, and `lam=0.25` (with optional `symmetric=True` preserved at second order).

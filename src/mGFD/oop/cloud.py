@@ -1,18 +1,39 @@
-"""Point cloud abstraction for the mGFD object-oriented interface.
+"""
+mGFD.oop.cloud - 2D Unstructured Point Cloud Abstraction
 
-Public API
-----------
-Cloud
-    Encapsulates 2D node coordinates, boundary flags, outward normals, and
-    spatial neighbor stencils.
+Overview:
+    Encapsulates 2D point cloud coordinates, boundary flags, outward normal estimation,
+    built-in geometric constructors (unit square, circular disk, natural/regular contour
+    generators), multi-format loading, and spatial neighbor star computation.
 
-Credits
--------
-Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
-and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
-Based on Tinoco-Guerrero et al., Computers & Mathematics with Applications
-195 (2025) 396-418, https://doi.org/10.1016/j.camwa.2025.07.034.
+Public API:
+    Cloud                       2D node coordinates, boundary flags, normals, and neighbors.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    August, 2026.
+Last Modification:
+    December, 2026.
 """
 
 from typing import TYPE_CHECKING, Any, Optional, Tuple
@@ -32,7 +53,8 @@ if TYPE_CHECKING:
 
 
 class Cloud:
-    """2D unstructured point cloud with coordinates, boundary flags, and neighbors.
+    """
+    2D unstructured point cloud with coordinates, boundary flags, and neighbors.
 
     Parameters
     ----------
@@ -50,6 +72,9 @@ class Cloud:
     """
 
     def __init__(self, points: Any, neighbors: Optional[np.ndarray] = None) -> None:
+        """
+        Validate and normalize the input point cloud into an ``(m, 3)`` array.
+        """
         from mGFD.exceptions import CloudShapeError
 
         # Unwrap optional containers (DataFrame, DataArray, Python sequences) into a
@@ -71,7 +96,8 @@ class Cloud:
         key: Optional[str] = None,
         verbose: bool = False,
     ) -> "Cloud":
-        """Load a point cloud from any supported file format.
+        """
+        Load a point cloud from any supported file format.
 
         Dispatches automatically by file extension across CSV, TXT, DAT, NPY,
         NPZ, VTK/VTP/VTU/PLY/STL/OBJ, JSON/GeoJSON, Parquet, Excel, and NetCDF.
@@ -94,7 +120,8 @@ class Cloud:
 
     @classmethod
     def from_csv(cls, filepath: str) -> "Cloud":
-        """Load a point cloud from a CSV file with columns ``[x, y, flag]``.
+        """
+        Load a point cloud from a CSV file with columns ``[x, y, flag]``.
 
         Parameters
         ----------
@@ -110,7 +137,8 @@ class Cloud:
 
     @classmethod
     def from_array(cls, array: Any) -> "Cloud":
-        """Instantiate a cloud from a NumPy array, DataFrame, or DataArray.
+        """
+        Instantiate a cloud from a NumPy array, DataFrame, or DataArray.
 
         Parameters
         ----------
@@ -133,7 +161,8 @@ class Cloud:
         jitter: float = 0.0,
         seed: Optional[int] = None,
     ) -> "Cloud":
-        """Create a rectangular point cloud without external contour files.
+        """
+        Create a rectangular point cloud without external contour files.
 
         Parameters
         ----------
@@ -155,6 +184,7 @@ class Cloud:
             Rectangular point cloud with ``flag = 1`` on all four edges and
             ``flag = 0`` in the interior.
         """
+        # 1. Validate grid dimensions and build regular Cartesian nodes
         if n < 3:
             raise ValueError(f"Cloud.unit_square requires n >= 3, got {n}.")
         x0, x1 = float(x_bounds[0]), float(x_bounds[1])
@@ -167,7 +197,7 @@ class Cloud:
         xx, yy = np.meshgrid(xs, ys)
         pts = np.column_stack([xx.ravel(), yy.ravel(), np.zeros(n * n, dtype=np.float64)])
 
-        # Flag all four perimeter edges as exterior boundary (flag = 1).
+        # 2. Flag all four perimeter edges as exterior boundary (flag = 1)
         tol_x = 1e-12 * (x1 - x0)
         tol_y = 1e-12 * (y1 - y0)
         is_bd = (
@@ -178,7 +208,7 @@ class Cloud:
         )
         pts[is_bd, 2] = 1.0
 
-        # Optionally perturb strictly interior nodes while clamping safely inside the box.
+        # 3. Optionally perturb strictly interior nodes while clamping inside the box
         if jitter > 0.0:
             hx = (x1 - x0) / float(n - 1)
             hy = (y1 - y0) / float(n - 1)
@@ -208,7 +238,8 @@ class Cloud:
         jitter: float = 0.0,
         seed: Optional[int] = None,
     ) -> "Cloud":
-        """Create a circular disk point cloud with concentric staggered rings.
+        """
+        Create a circular disk point cloud with concentric staggered rings.
 
         Parameters
         ----------
@@ -230,6 +261,7 @@ class Cloud:
             Disk point cloud with ``flag = 1`` on the outer circle and
             ``flag = 0`` in the interior.
         """
+        # 1. Validate disk parameters and radial spacing
         if n_radial < 2:
             raise ValueError(f"Cloud.disk requires n_radial >= 2, got {n_radial}.")
         if radius <= 0.0:
@@ -238,7 +270,7 @@ class Cloud:
         cx, cy = float(center[0]), float(center[1])
         dr = float(radius) / float(n_radial)
 
-        # Build center node plus staggered concentric rings to maintain near-uniform spacing.
+        # 2. Build center node plus staggered concentric rings for near-uniform spacing
         rows = [[cx, cy, 0.0]]
         for k in range(1, n_radial + 1):
             rk = k * dr
@@ -251,7 +283,7 @@ class Cloud:
 
         pts = np.asarray(rows, dtype=np.float64)
 
-        # Optionally perturb interior nodes while keeping them strictly inside the boundary.
+        # 3. Optionally perturb interior nodes while keeping them strictly inside the boundary
         if jitter > 0.0:
             amp = min(float(jitter), 0.30) * dr
             rng = np.random.default_rng(seed)
@@ -281,7 +313,8 @@ class Cloud:
         save: bool = False,
         show: bool = False,
     ) -> "Cloud":
-        """Generate an irregular point cloud via Poisson-disk sampling.
+        """
+        Generate an irregular point cloud via Poisson-disk sampling.
 
         Parameters
         ----------
@@ -331,7 +364,8 @@ class Cloud:
         save: bool = False,
         show: bool = False,
     ) -> "Cloud":
-        """Generate a regular grid point cloud inside a boundary contour.
+        """
+        Generate a regular grid point cloud inside a boundary contour.
 
         Parameters
         ----------
@@ -371,41 +405,92 @@ class Cloud:
 
     @property
     def num_nodes(self) -> int:
-        """Total number of nodes in the cloud."""
+        """
+        Total number of nodes in the cloud.
+
+        Returns
+        -------
+        int
+            Total number of nodes ``m`` in ``self.p``.
+        """
         return int(self.p.shape[0])
 
     @property
     def points(self) -> np.ndarray:
-        """Raw ``(m, 3)`` array ``[x, y, flag]``."""
+        """
+        Raw point cloud coordinate and flag array.
+
+        Returns
+        -------
+        ndarray of float, shape (m, 3)
+            Contiguous array ``[x, y, flag]``.
+        """
         return self.p
 
     @property
     def x(self) -> np.ndarray:
-        """1D view of node x-coordinates."""
+        """
+        1D view of node x-coordinates.
+
+        Returns
+        -------
+        ndarray of float, shape (m,)
+            View of the first column ``self.p[:, 0]``.
+        """
         return self.p[:, 0]
 
     @property
     def y(self) -> np.ndarray:
-        """1D view of node y-coordinates."""
+        """
+        1D view of node y-coordinates.
+
+        Returns
+        -------
+        ndarray of float, shape (m,)
+            View of the second column ``self.p[:, 1]``.
+        """
         return self.p[:, 1]
 
     @property
     def flags(self) -> np.ndarray:
-        """1D view of node classification flags (0 interior, 1/2 boundary)."""
+        """
+        1D view of node classification flags.
+
+        Returns
+        -------
+        ndarray of float, shape (m,)
+            Node flags (``0`` interior, ``1`` outer boundary, ``2`` interior island).
+        """
         return self.p[:, 2]
 
     @property
     def interior_mask(self) -> np.ndarray:
-        """Boolean mask that is ``True`` on interior nodes (``flag == 0``)."""
+        """
+        Boolean mask selecting strictly interior nodes.
+
+        Returns
+        -------
+        ndarray of bool, shape (m,)
+            ``True`` on interior nodes (``flag == 0``).
+        """
         return self.p[:, 2] == 0
 
     @property
     def boundary_mask(self) -> np.ndarray:
-        """Boolean mask that is ``True`` on boundary nodes (``flag != 0``)."""
+        """
+        Boolean mask selecting boundary nodes.
+
+        Returns
+        -------
+        ndarray of bool, shape (m,)
+            ``True`` on boundary nodes (``flag != 0``).
+        """
         return self.p[:, 2] != 0
 
     def __len__(self) -> int:
-        """Return total node count ``self.num_nodes``."""
+        """
+        Return total node count ``self.num_nodes``.
+        """
         return self.num_nodes
 
     def compute_neighbors(
@@ -416,7 +501,8 @@ class Cloud:
         b: float = 0.0,
         min_neighbors: int = 9,
     ) -> np.ndarray:
-        """Compute and cache the spatial neighbor matrix ``self.neighbors``.
+        """
+        Compute and cache the spatial neighbor matrix ``self.neighbors``.
 
         Parameters
         ----------
@@ -448,7 +534,8 @@ class Cloud:
         n_boundary_neighbors: int = 4,
         n_interior_neighbors: int = 6,
     ) -> np.ndarray:
-        """Estimate and cache outward unit normal vectors on boundary nodes.
+        """
+        Estimate and cache outward unit normal vectors on boundary nodes.
 
         Parameters
         ----------
@@ -466,7 +553,8 @@ class Cloud:
         return self.normals
 
     def set_boundary(self, bc_spec: Any) -> "Domain":
-        """Pair this cloud with boundary condition(s) to construct a ``Domain``.
+        """
+        Pair this cloud with boundary condition(s) to construct a ``Domain``.
 
         Parameters
         ----------
@@ -491,7 +579,8 @@ class Cloud:
         show: bool = True,
         filename: str = "cloud_plot",
     ) -> bool:
-        """Render a 2D scatter plot distinguishing interior and boundary nodes.
+        """
+        Render a 2D scatter plot distinguishing interior and boundary nodes.
 
         Parameters
         ----------
@@ -515,6 +604,9 @@ class Cloud:
         )
 
     def __repr__(self) -> str:
+        """
+        Return a summary string with total, interior, and boundary node counts.
+        """
         n_in = int(np.sum(self.interior_mask))
         n_bd = int(np.sum(self.boundary_mask))
         return f"Cloud(nodes={self.num_nodes}, interior={n_in}, boundary={n_bd})"

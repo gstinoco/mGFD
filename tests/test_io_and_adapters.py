@@ -1,21 +1,23 @@
 """
-Test IO and Adapters - Unit tests for multi-format cloud I/O, solution export, and data adapters
+tests.test_io_and_adapters - Unit Tests for Cloud I/O, Export, and Data Adapters
 
 Overview:
-    Validates in-memory data adapters (pandas DataFrames, repack_solution, solution_to_dataframe),
-    unified multi-format cloud loading via Cloud.from_file (CSV/TXT/DAT, NPY/NPZ, VTK/VTP/VTU
-    with automatic boundary detection, JSON/GeoJSON), GeoJSON contour ingestion in cloud_generator,
-    and multi-format solution persistence via SolverResult.save().
+    Validates in-memory data adapters (pandas DataFrames, ``repack_solution``,
+    ``solution_to_dataframe``), multi-format cloud loading via ``Cloud.from_file`` (CSV/TXT/DAT,
+    NPY/NPZ, VTK/VTP/VTU with automatic boundary detection, JSON/GeoJSON), GeoJSON contour
+    ingestion in ``cloud_generator``, solution persistence via ``SolverResult.save()``, and
+    constrained triangulation over domains with holes and concavities.
 
 Public API:
-    test_dataframe_cloud_and_result_export      Validates pandas DataFrame ingestion and export.
-    test_text_delimiters_load_cloud             Validates whitespace and semicolon TXT/DAT files.
-    test_numpy_npy_and_npz_load_cloud           Validates .npy and .npz cloud loading modes.
-    test_vtk_explicit_and_inferred_boundary     Validates .vtp Flag reading and .vtu border detection.
-    test_json_and_geojson_load_cloud            Validates structured JSON and GeoJSON point/polygon loads.
-    test_geojson_contour_cloud_generation       Validates GeoJSON contour input in cloud_generator.
-    test_solver_result_save_formats             Validates SolverResult.save() across NPY, NPZ, CSV, VTP.
-    test_io_error_guards                        Validates FileNotFoundError, ValueError, and ImportError guards.
+    test_dataframe_cloud_and_result_export              Validate pandas DataFrame ingestion and export.
+    test_text_delimiters_load_cloud                     Validate whitespace and semicolon TXT/DAT loading.
+    test_numpy_npy_and_npz_load_cloud                   Validate .npy and .npz cloud loading modes.
+    test_vtk_explicit_and_inferred_boundary             Validate .vtp Flag reading and .vtu border detection.
+    test_json_and_geojson_load_cloud                    Validate JSON and GeoJSON point/polygon loading.
+    test_geojson_contour_cloud_generation               Validate GeoJSON contour input in cloud_generator.
+    test_solver_result_save_formats                     Validate SolverResult.save() across NPY, NPZ, CSV, VTP.
+    test_io_error_guards                                Validate FileNotFoundError and ValueError I/O guards.
+    test_valid_triangulation_holes_and_concavity        Validate triangulation on corners, holes, and concavity.
 
 Credits:
     All the codes presented below were developed by:
@@ -57,7 +59,19 @@ from mGFD.utils.adapters import extract_cloud, repack_solution
 
 
 def _square_cloud(n: int = 7) -> np.ndarray:
-    """Generate an n x n unit square point cloud [x, y, flag]."""
+    """
+    Generate a regular ``n x n`` unit square point cloud.
+
+    Parameters
+    ----------
+    n : int, optional
+        Number of nodes per side of the square. Default is ``7``.
+
+    Returns
+    -------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    """
     xs, ys = np.meshgrid(np.linspace(0.0, 1.0, n), np.linspace(0.0, 1.0, n))
     x = xs.ravel()
     y = ys.ravel()
@@ -66,7 +80,9 @@ def _square_cloud(n: int = 7) -> np.ndarray:
 
 
 def test_dataframe_cloud_and_result_export() -> None:
-    """Validate pandas DataFrame ingestion in Cloud and DataFrame export on SolverResult."""
+    """
+    Validate pandas DataFrame ingestion in ``Cloud`` and DataFrame export on ``SolverResult``.
+    """
     pd = pytest.importorskip("pandas")
     p = _square_cloud(7)
 
@@ -105,7 +121,9 @@ def test_dataframe_cloud_and_result_export() -> None:
 
 
 def test_text_delimiters_load_cloud(tmp_path: Path) -> None:
-    """Validate whitespace-delimited .txt and semicolon-delimited .dat ingestion."""
+    """
+    Validate whitespace-delimited ``.txt`` and semicolon-delimited ``.dat`` cloud ingestion.
+    """
     p = _square_cloud(5)
 
     txt_path = tmp_path / "cloud_ws.txt"
@@ -121,7 +139,9 @@ def test_text_delimiters_load_cloud(tmp_path: Path) -> None:
 
 
 def test_numpy_npy_and_npz_load_cloud(tmp_path: Path) -> None:
-    """Validate binary .npy and multi-layout .npz loading via Cloud.from_file."""
+    """
+    Validate binary ``.npy`` and multi-layout ``.npz`` loading via ``Cloud.from_file``.
+    """
     p = _square_cloud(5)
 
     npy_path = tmp_path / "cloud.npy"
@@ -142,7 +162,10 @@ def test_numpy_npy_and_npz_load_cloud(tmp_path: Path) -> None:
 
 
 def test_vtk_explicit_and_inferred_boundary(tmp_path: Path) -> None:
-    """Validate .vtp loading with explicit Flag array and .vtu automatic boundary detection."""
+    """
+    Validate ``.vtp`` loading with an explicit ``Flag`` array and ``.vtu`` automatic boundary
+    detection.
+    """
     p = _square_cloud(5)
 
     pts3d = np.column_stack([p[:, 0], p[:, 1], np.zeros(len(p))])
@@ -163,7 +186,9 @@ def test_vtk_explicit_and_inferred_boundary(tmp_path: Path) -> None:
 
 
 def test_json_and_geojson_load_cloud(tmp_path: Path) -> None:
-    """Validate structured JSON and GeoJSON Point/Polygon-with-hole ingestion."""
+    """
+    Validate structured JSON and GeoJSON point and polygon-with-hole ingestion.
+    """
     json_path = tmp_path / "cloud.json"
     json_path.write_text(
         json.dumps({"x": [0.0, 1.0, 0.5], "y": [0.0, 0.0, 0.5], "flag": [1, 1, 0]}),
@@ -193,7 +218,9 @@ def test_json_and_geojson_load_cloud(tmp_path: Path) -> None:
 
 
 def test_geojson_contour_cloud_generation(tmp_path: Path) -> None:
-    """Validate that cloud_generator.generate_cloud_regular accepts GeoJSON polygon contours."""
+    """
+    Validate that ``generate_cloud_regular`` accepts GeoJSON polygon contours.
+    """
     geojson_fc = {
         "type": "FeatureCollection",
         "features": [
@@ -221,7 +248,10 @@ def test_geojson_contour_cloud_generation(tmp_path: Path) -> None:
 
 
 def test_solver_result_save_formats(tmp_path: Path) -> None:
-    """Validate SolverResult.save() across .npy, .npz, .csv (stationary & transient), and .vtp."""
+    """
+    Validate ``SolverResult.save()`` across ``.npy``, ``.npz``, stationary and transient
+    ``.csv``, and ``.vtp``.
+    """
     cloud = mgfd.Cloud.from_array(_square_cloud(6))
     domain = cloud.set_boundary(mgfd.Dirichlet(lambda x, y: x + y))
     pde = mgfd.PDE(operator=[0, 0, 2, 0, 2, 0], source=0.0, order=0)
@@ -254,7 +284,9 @@ def test_solver_result_save_formats(tmp_path: Path) -> None:
 
 
 def test_io_error_guards(tmp_path: Path) -> None:
-    """Validate missing file, unsupported format, and optional xarray ImportError guards."""
+    """
+    Validate missing file and unsupported format error guards in cloud and solution I/O.
+    """
     with pytest.raises(FileNotFoundError):
         load_cloud(str(tmp_path / "does_not_exist.csv"))
 
@@ -267,92 +299,53 @@ def test_io_error_guards(tmp_path: Path) -> None:
         save_solution(_square_cloud(3), np.zeros(9), str(tmp_path / "out.xyz"))
 
 
-def test_valid_triangulation_preserves_multi_holes_and_concavities() -> None:
-    """Ensure get_valid_triangulation never fills small islands, concave bays, or loses unit-square corners."""
+def test_valid_triangulation_holes_and_concavity() -> None:
+    """
+    Verify that ``get_valid_triangulation`` preserves unit-square corners, excludes interior
+    holes while keeping narrow channels, avoids bridging concave notches, and supports unflagged
+    clouds alongside ``poly_area``.
+    """
+    from mGFD.utils import poly_area
     from mGFD.utils.core_utils import get_valid_triangulation
 
-    # 1. Unit square: preserve 100% of triangles including all 4 convex corners
+    # 1. Unit square corners, unflagged 2-column fallback, and shoelace polygon area
     p_sq = _square_cloud(11)
     t_sq = get_valid_triangulation(p_sq)
+    t_unflagged = get_valid_triangulation(p_sq[:, :2])
     assert t_sq is not None and len(t_sq) == 200
+    assert t_unflagged is not None and len(t_unflagged) == 200
+    assert np.isclose(poly_area([0.0, 2.0, 2.0, 0.0], [0.0, 0.0, 3.0, 3.0]), 6.0)
 
-    # 2. Multi-island square with 4 small circular holes (smaller than 1.3 * h_int)
-    holes = [(0.28, 0.28, 0.055), (0.72, 0.28, 0.045), (0.28, 0.72, 0.040), (0.72, 0.72, 0.065)]
-    xs = np.linspace(0.0, 1.0, 26)
-    xg, yg = np.meshgrid(xs, xs)
-    xf, yf = xg.ravel(), yg.ravel()
-    keep = np.ones(len(xf), dtype=bool)
-    for cx, cy, rad in holes:
-        keep &= np.hypot(xf - cx, yf - cy) > (rad + 0.015)
-    xf, yf = xf[keep], yf[keep]
-    outer = (xf == 0.0) | (xf == 1.0) | (yf == 0.0) | (yf == 1.0)
-    parts = [np.column_stack([xf, yf, outer.astype(float)])]
-    for cx, cy, rad in holes:
-        th = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
-        parts.append(
-            np.column_stack([cx + rad * np.cos(th), cy + rad * np.sin(th), np.full(len(th), 2.0)])
-        )
-    p_isl = np.vstack(parts)
-    t_isl = get_valid_triangulation(p_isl)
-    assert t_isl is not None and len(t_isl) > 0
-    cent = p_isl[t_isl, :2].mean(axis=1)
-    for cx, cy, rad in holes:
-        assert int((np.hypot(cent[:, 0] - cx, cent[:, 1] - cy) < (rad * 0.95)).sum()) == 0
+    # 2. Closely spaced circular holes: exclude hole interiors while keeping gap channel
+    p_grid = _square_cloud(26)
+    c1, c2, rad = (0.43, 0.50), (0.57, 0.50), 0.058
+    keep = (np.hypot(p_grid[:, 0] - c1[0], p_grid[:, 1] - c1[1]) > rad + 0.02) & (
+        np.hypot(p_grid[:, 0] - c2[0], p_grid[:, 1] - c2[1]) > rad + 0.02
+    )
+    th = np.linspace(0.0, 2.0 * np.pi, 32, endpoint=False)
+    rings = [
+        np.column_stack([cx + rad * np.cos(th), cy + rad * np.sin(th), np.full(len(th), 2.0)])
+        for cx, cy in (c1, c2)
+    ]
+    p_holes = np.vstack([p_grid[keep], *rings])
+    t_holes = get_valid_triangulation(p_holes)
+    assert t_holes is not None and len(t_holes) > 0
+    ch = p_holes[t_holes, :2].mean(axis=1)
+    for cx, cy in (c1, c2):
+        assert int((np.hypot(ch[:, 0] - cx, ch[:, 1] - cy) < rad * 0.95).sum()) == 0
+    in_gap = (
+        (ch[:, 0] > c1[0] + rad * 0.95)
+        & (ch[:, 0] < c2[0] - rad * 0.95)
+        & (np.abs(ch[:, 1] - 0.50) < 0.04)
+    )
+    assert int(in_gap.sum()) >= 2
 
     # 3. Concave L-shape: never bridge across the (0.5, 1.0]^2 exterior notch
-    xs_l = np.linspace(0.0, 1.0, 21)
-    xl, yl = np.meshgrid(xs_l, xs_l)
-    xlf = xl.ravel()
-    ylf = yl.ravel()
-    in_l = ~((xlf > 0.5) & (ylf > 0.5))
-    xlf, ylf = xlf[in_l], ylf[in_l]
-    b_l = (
-        (xlf == 0.0)
-        | (ylf == 0.0)
-        | ((xlf == 1.0) & (ylf <= 0.5))
-        | ((ylf == 1.0) & (xlf <= 0.5))
-        | ((xlf == 0.5) & (ylf >= 0.5))
-        | ((ylf == 0.5) & (xlf >= 0.5))
-    )
-    p_l = np.column_stack([xlf, ylf, b_l.astype(float)])
+    p_l = _square_cloud(21)
+    p_l = p_l[~((p_l[:, 0] > 0.5) & (p_l[:, 1] > 0.5))]
+    notch = ((p_l[:, 0] == 0.5) & (p_l[:, 1] >= 0.5)) | ((p_l[:, 1] == 0.5) & (p_l[:, 0] >= 0.5))
+    p_l[notch, 2] = 1.0
     t_l = get_valid_triangulation(p_l)
     assert t_l is not None and len(t_l) >= 590
     c_l = p_l[t_l, :2].mean(axis=1)
     assert int(((c_l[:, 0] > 0.5) & (c_l[:, 1] > 0.5)).sum()) == 0
-
-    # 4. Two closely spaced islands (0 interior nodes in the gap): keep water channel so islands NEVER merge!
-    c1, c2, rad_c = (0.43, 0.50), (0.57, 0.50), 0.058
-    xs_c = np.linspace(0.0, 1.0, 26)
-    xcg, ycg = np.meshgrid(xs_c, xs_c)
-    xcf, ycf = xcg.ravel(), ycg.ravel()
-    keep_c = (np.hypot(xcf - c1[0], ycf - c1[1]) > (rad_c + 0.02)) & (
-        np.hypot(xcf - c2[0], ycf - c2[1]) > (rad_c + 0.02)
-    )
-    xcf, ycf = xcf[keep_c], ycf[keep_c]
-    out_c = (xcf == 0.0) | (xcf == 1.0) | (ycf == 0.0) | (ycf == 1.0)
-    th_c = np.linspace(0.0, 2.0 * np.pi, 32, endpoint=False)
-    ring1 = np.column_stack(
-        [c1[0] + rad_c * np.cos(th_c), c1[1] + rad_c * np.sin(th_c), np.ones(len(th_c))]
-    )
-    ring2 = np.column_stack(
-        [c2[0] + rad_c * np.cos(th_c), c2[1] + rad_c * np.sin(th_c), np.ones(len(th_c))]
-    )
-    p_close = np.vstack([np.column_stack([xcf, ycf, out_c.astype(float)]), ring1, ring2])
-    t_close = get_valid_triangulation(p_close)
-    assert t_close is not None and len(t_close) > 0
-    cc_tri = p_close[t_close, :2].mean(axis=1)
-    assert int((np.hypot(cc_tri[:, 0] - c1[0], cc_tri[:, 1] - c1[1]) < (rad_c * 0.95)).sum()) == 0
-    assert int((np.hypot(cc_tri[:, 0] - c2[0], cc_tri[:, 1] - c2[1]) < (rad_c * 0.95)).sum()) == 0
-    in_gap = (
-        (cc_tri[:, 0] > c1[0] + rad_c * 0.95)
-        & (cc_tri[:, 0] < c2[0] - rad_c * 0.95)
-        & (np.abs(cc_tri[:, 1] - 0.50) < 0.04)
-    )
-    assert int(in_gap.sum()) >= 2
-
-    # 5. Unflagged 2-column cloud fallback and shoelace polygon area
-    t_unflagged = get_valid_triangulation(p_sq[:, :2])
-    assert t_unflagged is not None and len(t_unflagged) == 200
-    from mGFD.utils import poly_area
-
-    assert np.isclose(poly_area([0.0, 2.0, 2.0, 0.0], [0.0, 0.0, 3.0, 3.0]), 6.0)

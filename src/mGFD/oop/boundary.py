@@ -1,19 +1,41 @@
-"""Boundary condition abstractions for the mGFD object-oriented interface.
+"""
+mGFD.oop.boundary - Boundary Condition Abstractions
 
-Public API
-----------
-BoundaryCondition
-    Base representation for scalar, array, or callable boundary data.
-Dirichlet
-    Prescribed boundary values ``u = value``.
-Neumann
-    Prescribed outward normal fluxes ``du/dn = value``.
+Overview:
+    Provides the object-oriented ``BoundaryCondition``, ``Dirichlet``, and ``Neumann`` classes
+    for specifying scalar, array, or callable boundary data (including normal-aware and
+    spatially segmented rules via ``where``).
 
-Credits
--------
-Developed by Dr. Gerardo Tinoco-Guerrero, Dr. Francisco Javier Domínguez-Mota,
-and Dr. José Alberto Guzmán-Torres (Universidad Michoacana de San Nicolás de
-Hidalgo), funded by SECIHTI, CIC-UMSNH, Aula CIMNE-Morelia, and SIIIA MATH.
+Public API:
+    BoundaryCondition           Base representation for scalar, array, or callable boundary data.
+    Dirichlet                   Prescribed boundary values ``u = value``.
+    Neumann                     Prescribed outward normal fluxes ``du/dn = value``.
+
+Credits:
+    All the codes presented below were developed by:
+        Dr. Gerardo Tinoco-Guerrero
+        Dr. Francisco Javier Domínguez-Mota
+        Dr. José Alberto Guzmán-Torres
+        Universidad Michoacana de San Nicolás de Hidalgo
+        gerardo.tinoco@umich.mx
+
+    With the funding of:
+        Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
+        Coordination of Scientific Research, CIC-UMSNH. México.
+        Aula CIMNE-Morelia. México.
+        SIIIA MATH: Soluciones de Ingeniería. México.
+
+    Based on the theoretical concepts presented in:
+        "mGFD: A meshless generalized finite difference method",
+        Gerardo Tinoco-Guerrero, Francisco Javier Domínguez-Mota, José Alberto Guzmán-Torres,
+        Gabriela Pedraza-Jiménez, José Gerardo Tinoco-Ruiz,
+        Computers & Mathematics with Applications, Volume 195 (2025) 396-418.
+        https://doi.org/10.1016/j.camwa.2025.07.034
+
+Date:
+    August, 2026.
+Last Modification:
+    December, 2026.
 """
 
 from typing import Any, Callable, Optional, Union
@@ -25,7 +47,8 @@ from mGFD.exceptions import InputTypeError
 
 
 class BoundaryCondition:
-    """Base class for Dirichlet and Neumann boundary specifications.
+    """
+    Base class for Dirichlet and Neumann boundary specifications.
 
     Supports scalar constants, 1D/2D NumPy arrays (or Pandas objects), and
     callables accepting ``(x, y)``, ``(x, y, t)``, ``(x, y, nx, ny)``, or
@@ -52,6 +75,9 @@ class BoundaryCondition:
         value: Union[float, Callable, np.ndarray, Any] = 0.0,
         where: Optional[Callable] = None,
     ) -> None:
+        """
+        Validate and store the boundary value specification and spatial predicate.
+        """
         valid_scalar = isinstance(value, (int, float, np.number))
         valid_callable = callable(value)
         valid_array = (
@@ -78,23 +104,24 @@ class BoundaryCondition:
         nx: Optional[np.ndarray] = None,
         ny: Optional[np.ndarray] = None,
     ) -> np.ndarray:
-        """Evaluate the boundary condition at coordinates ``(x, y)`` and time ``t``.
+        """
+        Evaluate the boundary condition at coordinates ``(x, y)`` and time ``t``.
 
         Parameters
         ----------
-        x, y : ndarray
+        x, y : ndarray of float, shape (m,) or (m, t)
             Boundary coordinates.
-        t : float or ndarray, default=0.0
+        t : float or ndarray of float, default=0.0
             Physical evaluation time(s).
         coef : any, optional
             Optional equation parameters forwarded to callables.
-        nx, ny : ndarray, optional
+        nx, ny : ndarray of float, shape (m,) or (m, t), optional
             Outward unit normal components (forwarded only for Neumann rules).
 
         Returns
         -------
-        ndarray
-            Evaluated boundary values matching the requested coordinates/times.
+        values : ndarray of float, shape (m,) or (m, t)
+            Evaluated boundary values matching the requested coordinates and times.
         """
         # 1. Callable specification: pass outward normals strictly for Neumann rules
         if callable(self.value):
@@ -150,7 +177,8 @@ class BoundaryCondition:
 
 
 class Dirichlet(BoundaryCondition):
-    """Dirichlet boundary condition enforcing ``u = value`` on the boundary.
+    """
+    Dirichlet boundary condition enforcing ``u = value`` on the boundary.
 
     Parameters
     ----------
@@ -167,17 +195,24 @@ class Dirichlet(BoundaryCondition):
         value: Union[float, Callable, np.ndarray, Any] = 0.0,
         where: Optional[Callable] = None,
     ) -> None:
+        """
+        Initialize a Dirichlet boundary condition.
+        """
         super().__init__(value=value, where=where)
         self.is_neumann = False
 
     def __repr__(self) -> str:
+        """
+        Return a string representation of the Dirichlet boundary condition.
+        """
         if self.where is not None:
             return f"Dirichlet(value={self.value}, where={self.where})"
         return f"Dirichlet(value={self.value})"
 
 
 class Neumann(BoundaryCondition):
-    """Neumann boundary condition enforcing ``du/dn = value`` on the boundary.
+    """
+    Neumann boundary condition enforcing ``du/dn = value`` on the boundary.
 
     Parameters
     ----------
@@ -194,10 +229,16 @@ class Neumann(BoundaryCondition):
         value: Union[float, Callable, np.ndarray, Any] = 0.0,
         where: Optional[Callable] = None,
     ) -> None:
+        """
+        Initialize a Neumann boundary condition.
+        """
         super().__init__(value=value, where=where)
         self.is_neumann = True
 
     def __repr__(self) -> str:
+        """
+        Return a string representation of the Neumann boundary condition.
+        """
         if self.where is not None:
             return f"Neumann(value={self.value}, where={self.where})"
         return f"Neumann(value={self.value})"

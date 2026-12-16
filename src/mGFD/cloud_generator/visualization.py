@@ -69,7 +69,8 @@ def create_visualization(
     save: bool = True,
     show: bool = False,
 ) -> bool:
-    """Render PNG and SVG plots distinguishing boundary and interior nodes.
+    """
+    Render PNG and SVG plots distinguishing boundary and interior nodes.
 
     Parameters
     ----------
@@ -95,6 +96,7 @@ def create_visualization(
         return True
 
     try:
+        # 1. Validate input arrays and initialize the Matplotlib canvas.
         if len(points) == 0:
             return False
 
@@ -111,7 +113,11 @@ def create_visualization(
         ax.set_xlabel("X Coordinate")
         ax.set_ylabel("Y Coordinate")
 
-        # Plot boundary nodes above interior nodes (higher zorder) per region
+        # Rasterize dense scatter clouds in SVG output so axes/labels remain crisp vector
+        # graphics while avoiding multi-megabyte XML marker bloat above 10,000 nodes.
+        rasterize_pts = len(points) > 10_000
+
+        # 2. Plot boundary nodes above interior nodes (higher zorder) per region.
         for region_id in sorted(set(regions_list)):
             region_mask = regions_arr == region_id
             boundary_mask = region_mask & (classifications_arr == "boundary")
@@ -127,6 +133,7 @@ def create_visualization(
                     edgecolors="none",
                     label=f"{region_id} Boundary",
                     zorder=10,
+                    rasterized=rasterize_pts,
                 )
 
             interior_mask = region_mask & (classifications_arr != "boundary")
@@ -143,8 +150,10 @@ def create_visualization(
                     edgecolors="none",
                     label=f"{region_id} Interior",
                     zorder=5,
+                    rasterized=rasterize_pts,
                 )
 
+        # 3. Configure title/legend and export PNG/SVG figures or show interactively.
         plt.title(f"Generated Point Cloud\n{len(points)} Total Nodes", fontsize=14)
         plt.legend(
             bbox_to_anchor=(1.05, 1),

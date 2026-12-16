@@ -59,18 +59,38 @@ from mGFD.cloud_generator.visualization import create_visualization
 
 
 def _append_region_nodes(
-    all_points: List[Any],
+    point_blocks: List[np.ndarray],
     all_regions: List[int],
     all_classifications: List[str],
     coords: Any,
     region_id: int,
     label: str,
 ) -> None:
-    """Append coordinates, region identifiers, and labels to parallel output buffers."""
-    for point in coords:
-        all_points.append(point)
-        all_regions.append(region_id)
-        all_classifications.append(label)
+    """
+    Append a contiguous block of coordinates, region identifiers, and labels.
+
+    Parameters
+    ----------
+    point_blocks : list of ndarray
+        Accumulator list storing coordinate blocks of shape ``(k, 2)``.
+    all_regions : list of int
+        Accumulator list of per-node region identifiers.
+    all_classifications : list of str
+        Accumulator list of per-node ``'boundary'`` or ``'interior'`` labels.
+    coords : array-like of float, shape (k, 2)
+        Coordinate sequence to append.
+    region_id : int
+        Numeric region identifier assigned to all appended nodes.
+    label : str
+        Node classification label (``'boundary'`` or ``'interior'``).
+    """
+    arr = np.asarray(coords, dtype=np.float64)
+    n_pts = len(arr)
+    if n_pts == 0:
+        return
+    point_blocks.append(arr)
+    all_regions.extend([region_id] * n_pts)
+    all_classifications.extend([label] * n_pts)
 
 
 def _generate_cloud_core(
@@ -85,9 +105,36 @@ def _generate_cloud_core(
     show: bool = False,
 ) -> Dict[str, Any]:
     """
-    _generate_cloud_core
-    Shared multi-region generation pipeline for both 'natural' (Poisson-disk) and
-    'regular' (grid-based) cloud distributions.
+    Run the shared multi-region point cloud generation pipeline.
+
+    Supports both ``'poisson'`` (natural Poisson-disk with Lloyd relaxation) and
+    ``'regular'`` (Cartesian grid) interior distributions.
+
+    Parameters
+    ----------
+    csv_file : str
+        Path to the boundary contour CSV or GeoJSON file.
+    output_file : str
+        Destination CSV path for the generated point cloud.
+    method : {'poisson', 'regular'}
+        Interior point distribution strategy.
+    inside_regions : bool, default=False
+        Populate interior island regions instead of leaving them as holes.
+    cloud_size : float, optional
+        Target node spacing ``h``. Estimated automatically when ``None``.
+    density_multiplier : float, default=1.0
+        Density scaling factor applied when ``cloud_size`` is ``None``.
+    preserve_boundary : bool, default=False
+        Keep exact input contour vertices without resampling.
+    save : bool, default=True
+        Save PNG/SVG preview figures alongside the CSV output.
+    show : bool, default=False
+        Open an interactive Matplotlib preview window.
+
+    Returns
+    -------
+    result : dict of str to any
+        Generation summary dictionary containing ``'success'`` and node statistics.
     """
     method_label = "Natural" if method == "poisson" else "Regular"
     try:
@@ -114,20 +161,20 @@ def _generate_cloud_core(
         if main_boundary is None or main_interior is None:
             return {"success": False, "error": "Failed to generate cloud for main region"}
 
-        all_points: List[Any] = []
+        point_blocks: List[np.ndarray] = []
         all_regions: List[int] = []
         all_classifications: List[str] = []
 
         # 3. Collect main region boundary and interior nodes strictly outside island polygons
         hole_polys = [make_valid_polygon(create_closed_contour(hr)) for hr in hole_regions]
         _append_region_nodes(
-            all_points, all_regions, all_classifications, main_boundary, 1, "boundary"
+            point_blocks, all_regions, all_classifications, main_boundary, 1, "boundary"
         )
 
         if len(main_interior) > 0:
             main_int_arr = filter_points_outside_holes(np.asarray(main_interior), hole_polys)
             _append_region_nodes(
-                all_points, all_regions, all_classifications, main_int_arr, 1, "interior"
+                point_blocks, all_regions, all_classifications, main_int_arr, 1, "interior"
             )
 
         # 4. Optionally populate interior islands as separate subdomains (region_id >= 2)
@@ -140,7 +187,7 @@ def _generate_cloud_core(
             )
             for boundary_points, interior_points, region_id in interior_clouds:
                 _append_region_nodes(
-                    all_points,
+                    point_blocks,
                     all_regions,
                     all_classifications,
                     boundary_points,
@@ -152,7 +199,7 @@ def _generate_cloud_core(
                     curr_poly = make_valid_polygon(create_closed_contour(regions[region_id - 1]))
                     in_mask = shapely.contains_xy(curr_poly, int_arr[:, 0], int_arr[:, 1])
                     _append_region_nodes(
-                        all_points,
+                        point_blocks,
                         all_regions,
                         all_classifications,
                         int_arr[in_mask],
@@ -161,7 +208,9 @@ def _generate_cloud_core(
                     )
 
         # 5. Finalize boundary/interior labels, write CSV output, and render previews
-        all_points_arr = np.asarray(all_points)
+        all_points_arr = (
+            np.vstack(point_blocks) if point_blocks else np.empty((0, 2), dtype=np.float64)
+        )
         if preserve_boundary:
             classifications = all_classifications
         else:
@@ -186,7 +235,7 @@ def _generate_cloud_core(
             "output_file": output_file,
             "visualization_file": f"{output_base}.png",
             "visualization_svg_file": f"{output_base}.svg",
-            "total_nodes": len(all_points),
+            "total_nodes": len(all_points_arr),
             "regions_generated": len(set(all_regions)),
             "main_region_nodes": sum(1 for r in all_regions if r == 1),
             "interior_regions_generated": inside_regions and len(regions) > 1,
@@ -210,7 +259,8 @@ def generate_cloud_natural(
     save: bool = True,
     show: bool = False,
 ) -> Dict[str, Any]:
-    """Generate an unstructured point cloud via Poisson-disk sampling and Lloyd relaxation.
+    """
+    Generate an unstructured point cloud via Poisson-disk sampling and Lloyd relaxation.
 
     Parameters
     ----------
@@ -259,7 +309,8 @@ def generate_cloud_regular(
     save: bool = True,
     show: bool = False,
 ) -> Dict[str, Any]:
-    """Generate a structured point cloud using a regular Cartesian interior grid.
+    """
+    Generate a structured point cloud using a regular Cartesian interior grid.
 
     Parameters
     ----------

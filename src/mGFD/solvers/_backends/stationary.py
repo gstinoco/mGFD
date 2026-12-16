@@ -1,5 +1,5 @@
 """
-Stationary Backend - Unified CPU/CUDA Solver for Elliptic/Stationary PDEs
+mGFD.solvers._backends.stationary - Unified CPU/CUDA Backend for Stationary PDEs
 
 Overview:
     Unified CPU and CUDA execution routine for stationary PDEs (L u = f) using direct sparse LU,
@@ -15,6 +15,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -69,8 +70,45 @@ def solve_stationary(
     stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
     """
-    solve_stationary
-    Assemble and solve the stationary PDE system K u = R on CPU or CUDA.
+    Assemble and solve the stationary PDE system ``K u = R`` on CPU or CUDA.
+
+    Parameters
+    ----------
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    phi : callable, float, or ndarray of float, shape (m,)
+        Dirichlet boundary specification.
+    source : callable, float, ndarray of float, shape (m,), or None
+        Right-hand side forcing field.
+    operator : ndarray of float, shape (5,), (6,), (14,), or (15,)
+        Differential operator coefficient vector (5, 6, 14, or 15 entries).
+    upwind : bool
+        Enable operator-split upwind stencils for first-order advection.
+    vec : ndarray of int, shape (m, nvec), optional
+        Precomputed neighbor matrix.
+    nvec : int
+        Target number of neighbors per node.
+    cfg : LinearSolverConfig
+        Linear solver, preconditioner, device, and tolerance settings.
+    bc_types : ndarray of int, shape (m,), optional
+        Per-node boundary classification (``0`` interior, ``1`` Dirichlet, ``2`` Neumann).
+    normals : ndarray of float, shape (m, 2), optional
+        Outward unit normal vectors for Neumann nodes.
+    neumann_val : callable, float, or ndarray of float, shape (m,), optional
+        Prescribed Neumann normal flux values.
+    spatial_order : {2, 4}, default=2
+        Spatial Taylor reconstruction order.
+    stats : dict, optional
+        Mutable dictionary populated with solver telemetry (such as ``iterations``).
+
+    Returns
+    -------
+    u_ap : ndarray of float, shape (m,)
+        Computed stationary nodal solution.
+    vec : ndarray of int, shape (m, nvec)
+        Neighbor matrix used during assembly.
+    converged : bool
+        ``True`` if the linear solve converged within tolerance.
     """
     is_cuda = cfg.device == "cuda"
     cp = cp_csr_matrix = cp_spsolve = None
@@ -146,6 +184,7 @@ def solve_stationary(
         if is_cuda and cp is not None:
             cp.get_default_memory_pool().free_all_blocks()
 
+    # 3. Record solver telemetry and write active nodal values into u_ap
     if stats is not None:
         stats["iterations"] = int(n_iters)
 

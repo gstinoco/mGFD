@@ -1,5 +1,5 @@
 """
-Adaptivity - Meshless A Posteriori Error Estimation and Local Node Refinement
+mGFD.spatial.adaptivity - Meshless A Posteriori Error Estimation and Local Node Refinement
 
 Overview:
     Provides meshless gradient/Hessian recovery, a posteriori error indicators, and dynamic local
@@ -11,7 +11,7 @@ Public API:
     SUPPORTED_ERROR_INDICATORS  Tuple of supported a posteriori error indicator method names.
     compute_gradient            Evaluate discrete spatial derivatives (u_x, u_y) via GFD stencils.
     compute_error_indicator     Compute local a posteriori error indicators at interior nodes.
-    refine_cloud                Insert new interior nodes around high-error regions without remeshing.
+    refine_cloud                Insert interior nodes around high-error regions without remeshing.
 
 Credits:
     All the codes presented below were developed by:
@@ -20,6 +20,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -58,7 +59,8 @@ SUPPORTED_ERROR_INDICATORS: Tuple[str, ...] = (
 
 
 def _parse_error_indicator(method: str) -> str:
-    """Validate and normalize the requested a posteriori error indicator method name.
+    """
+    Validate and normalize the requested a posteriori error indicator method name.
 
     Parameters
     ----------
@@ -72,27 +74,30 @@ def _parse_error_indicator(method: str) -> str:
     """
     if not isinstance(method, str):
         raise ValueError(
-            f"Unsupported error indicator '{method}'. Supported methods: {SUPPORTED_ERROR_INDICATORS}."
+            f"Unsupported error indicator '{method}'. "
+            f"Supported methods: {SUPPORTED_ERROR_INDICATORS}."
         )
     normalized = method.strip().lower()
     if normalized not in SUPPORTED_ERROR_INDICATORS:
         raise ValueError(
-            f"Unsupported error indicator '{method}'. Supported methods: {SUPPORTED_ERROR_INDICATORS}."
+            f"Unsupported error indicator '{method}'. "
+            f"Supported methods: {SUPPORTED_ERROR_INDICATORS}."
         )
     return normalized
 
 
 def _local_node_spacing(p_xy: np.ndarray) -> np.ndarray:
-    """Compute the nearest-neighbor Euclidean spacing h_i for every node in a 2D point cloud.
+    """
+    Compute the nearest-neighbor Euclidean spacing ``h_i`` for every 2D cloud node.
 
     Parameters
     ----------
-    p_xy : m x 2 ndarray
-        2D node coordinates [x, y].
+    p_xy : ndarray of float, shape (m, 2)
+        2D node coordinates ``[x, y]``.
 
     Returns
     -------
-    h : m ndarray
+    h : ndarray of float, shape (m,)
         Distance to the closest distinct node for each point.
     """
     m = p_xy.shape[0]
@@ -106,18 +111,19 @@ def _local_node_spacing(p_xy: np.ndarray) -> np.ndarray:
 def _evaluate_source_array(
     p: np.ndarray, source: Optional[Union[Callable, np.ndarray, float, int]]
 ) -> np.ndarray:
-    """Evaluate a stationary PDE source specification (callable, array, or scalar) at all cloud nodes.
+    """
+    Evaluate a stationary PDE source specification at all cloud nodes.
 
     Parameters
     ----------
-    p : m x 3 ndarray
-        Point cloud array [x, y, flag].
-    source : Optional
-        Forcing function f(x, y), 1D array, scalar, or None.
+    p : ndarray of float, shape (m, 3)
+        Point cloud array ``[x, y, flag]``.
+    source : callable, ndarray, float, or int, optional
+        Forcing function ``f(x, y)``, 1D array, scalar, or ``None``.
 
     Returns
     -------
-    f_vec : m ndarray
+    f_vec : ndarray of float, shape (m,)
         Evaluated source values at all nodes.
     """
     m = p.shape[0]
@@ -144,7 +150,8 @@ def _evaluate_source_array(
 def compute_gradient(
     p: np.ndarray, vec: Optional[np.ndarray], u: np.ndarray, spatial_order: int = 2
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Evaluate discrete spatial partial derivatives ``(du/dx, du/dy)`` on a cloud.
+    """
+    Evaluate discrete spatial partial derivatives ``(du/dx, du/dy)`` on a cloud.
 
     Supports both stationary 1D fields ``(m,)`` and transient 2D fields ``(m, t)``.
 
@@ -161,7 +168,7 @@ def compute_gradient(
 
     Returns
     -------
-    u_x, u_y : ndarray of float
+    u_x, u_y : ndarray of float, shape (m,) or (m, t)
         Discrete partial derivatives matching the shape of ``u``.
     """
     # 1. Input validation and normalization
@@ -207,7 +214,8 @@ def compute_error_indicator(
     source: Optional[Union[Callable, np.ndarray, float, int]] = None,
     method: str = "combined",
 ) -> np.ndarray:
-    """Compute a physically scaled local a posteriori error indicator at each node.
+    """
+    Compute a physically scaled local a posteriori error indicator at each node.
 
     Boundary nodes receive ``0.0`` so refinement strictly targets interior
     regions. For transient solutions ``(m, t)``, the indicator takes the
@@ -221,7 +229,7 @@ def compute_error_indicator(
         Neighbor indices per node (computed automatically when ``None``).
     u : ndarray of float, shape (m,) or (m, t)
         Numerical solution field.
-    operator : ndarray of float, optional
+    operator : ndarray of float, shape (k,), optional
         PDE spatial operator vector (required for ``method='residual'``).
     source : callable, ndarray, float, or int, optional
         Stationary forcing term ``f(x, y)``.
@@ -235,7 +243,7 @@ def compute_error_indicator(
 
     Returns
     -------
-    ndarray of float, shape (m,)
+    eta : ndarray of float, shape (m,)
         Non-negative local error indicators (zero on boundaries).
     """
     # 1. Input validation and geometric spacing
@@ -295,7 +303,7 @@ def compute_error_indicator(
     eta_res = np.zeros(m, dtype=np.float64)
     if method_norm == "residual" or (method_norm == "combined" and operator is not None):
         op_arr = np.asarray(operator, dtype=np.float64).flatten()
-        # Ensure sufficient neighbor count for 4th-order operator evaluation
+        # Verify sufficient neighbor count for 4th-order operator evaluation
         has_o4_stars = (
             vec_use.shape[1] >= 15
             and np.any(inner_mask)
@@ -366,7 +374,8 @@ def refine_cloud(
     max_new_points: Optional[int] = None,
     normals: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Adaptively insert new interior nodes around high-error regions without remeshing.
+    """
+    Adaptively insert new interior nodes around high-error regions without remeshing.
 
     Marks interior nodes by top fraction or Dorfler bulk marking, applies 2:1
     gradation closure, inserts local void centroids certified to lie strictly
@@ -393,7 +402,7 @@ def refine_cloud(
 
     Returns
     -------
-    ndarray of float, shape (m_new, 3)
+    p_new : ndarray of float, shape (m_new, 3)
         Refined point cloud preserving all original nodes first.
     """
     # 1. Input validation

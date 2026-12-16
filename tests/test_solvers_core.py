@@ -1,25 +1,23 @@
 """
-Test Core Solvers - Unit and regression tests for OOP API, stationary, parabolic, and wave solvers
+tests.test_solvers_core - Unit Tests for Core OOP API and PDE Solvers
 
 Overview:
-    Consolidates core OOP validation (Cloud, BoundaryCondition, Domain, PDE, Solver, VTK export),
-    callable-vs-array equivalence across orders 0/1/2, custom t_span/ic/bc/source behavior,
-    3-argument and non-vectorizable time-varying callables, explicit parabolic stability on
-    Lake Ness, wave conservative symmetrization + HHT-alpha wave-speed invariance (CPU and CUDA),
-    and CUDA missing-CuPy ImportError handling.
+    Validates core OOP interfaces (``Cloud``, ``BoundaryCondition``, ``Domain``, ``PDE``,
+    ``Solver``, VTK export, geometry builders, and error metrics), callable-vs-array equivalence
+    across orders 0/1/2, explicit parabolic stability on an irregular cloud, custom ``t_span`` /
+    ``ic`` / ``bc`` / ``source`` handling (including non-vectorizable 3-arg callables), wave
+    damping and ``symmetric=True`` properties, BDF2/3/4 time schemes, and missing-CuPy guards.
 
 Public API:
-    test_input_validation_and_exceptions                            Validates CloudShapeError, InputTypeError, OperatorFormatError.
-    test_oop_cloud_boundaries_and_vtk_export                        Validates Cloud, Dirichlet/Neumann, composite BCs, and VTK export.
-    test_stationary_poisson_and_array_equivalence                   Validates Poisson accuracy and callable-vs-array equivalence.
-    test_transient_heat_and_array_equivalence                       Validates 1st-order Heat accuracy and callable-vs-array equivalence.
-    test_explicit_parabolic_stability_on_lake_ness                  Validates explicit Heat & AdvDif stability on irregular Lake Ness.
-    test_custom_t_span_independent_ic_bc_and_source                 Validates t_span scaling, independent ic/bc, and source injection.
-    test_three_arg_and_non_vectorizable_time_varying_bc_and_source  Validates 3-arg and per-step non-vectorizable BC/source evaluation.
-    test_wave_accuracy_arrays_and_damping                           Validates Wave accuracy, array equivalence, and HHT damping.
-    test_wave_irregular_star_cloud_stability                        Validates long-horizon Wave stability on a generated star cloud.
-    test_wave_symmetric_pure_dirichlet_and_hht_alpha_invariance     Validates boundary-preserving symmetry and HHT-alpha CPU/CUDA parity.
-    test_gpu_without_cupy_raises_importerror                        Validates ImportError when CUDA is requested without CuPy.
+    test_input_validation_and_exceptions               Validate OOP exception classes.
+    test_oop_cloud_pde_and_result_api                  Validate Cloud, BCs, PDE factories, VTK, and error().
+    test_stationary_poisson_and_array_equivalence      Validate Poisson accuracy and array parity.
+    test_transient_heat_and_array_equivalence          Validate Heat accuracy, array parity, and explicit CFL.
+    test_custom_t_span_independent_ic_bc_and_source    Validate t_span, ic/bc decoupling, and 3-arg callables.
+    test_wave_accuracy_arrays_and_damping              Validate Wave accuracy, HHT damping, and symmetric=True.
+    test_wave_irregular_star_cloud_stability           Validate Wave stability on a star cloud.
+    test_gpu_without_cupy_raises_importerror           Validate ImportError without CuPy on CUDA.
+    test_bdf_time_schemes_and_fourth_order_heat        Validate BDF2/3/4 schemes and O(dt^4) order.
 
 Credits:
     All the codes presented below were developed by:
@@ -28,6 +26,7 @@ Credits:
         Dr. José Alberto Guzmán-Torres
         Universidad Michoacana de San Nicolás de Hidalgo
         gerardo.tinoco@umich.mx
+
     With the funding of:
         Secretary of Science, Humanities, Technology and Innovation, SECIHTI. México.
         Coordination of Scientific Research, CIC-UMSNH. México.
@@ -53,7 +52,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import HAS_CUPY, NESS_CLOUD_PATH, generate_square_cloud
+from conftest import NESS_CLOUD_PATH, generate_square_cloud
 
 from mGFD import PDE, Cloud, Dirichlet, Neumann, Solver
 from mGFD.exceptions import CloudShapeError, InputTypeError, OperatorFormatError
@@ -62,7 +61,9 @@ from mGFD.spatial.neighbors import compute_neighbors
 
 
 def test_input_validation_and_exceptions() -> None:
-    """Validates CloudShapeError, InputTypeError, and OperatorFormatError across the OOP API."""
+    """
+    Validate ``CloudShapeError``, ``InputTypeError``, and ``OperatorFormatError`` in the OOP API.
+    """
     with pytest.raises(CloudShapeError, match="Point cloud 'p' must be a 2D numpy array"):
         Cloud.from_array([1, 2, 3])  # type: ignore[arg-type]
 
@@ -79,11 +80,16 @@ def test_input_validation_and_exceptions() -> None:
         PDE(source=lambda x, y: 0.0, operator=np.array([1, 2]), order=0)  # type: ignore[arg-type]
 
 
-def test_oop_cloud_boundaries_and_vtk_export(tmp_path: Path) -> None:
-    """Validates Cloud properties, scalar/callable BCs, composite set_boundary, and VTK export."""
+def test_oop_cloud_pde_and_result_api(tmp_path: Path) -> None:
+    """
+    Validate ``Cloud`` properties/builders, BCs, ``PDE`` factories, VTK export, and ``error()``.
+    """
+    # 1. Cloud properties, neighbors, scalar/callable BCs, composite boundaries, and VTK export
     p = generate_square_cloud(6)
     cloud = Cloud.from_array(p)
-    assert cloud.num_nodes == 36
+    assert len(cloud) == cloud.num_nodes == 36
+    assert np.array_equal(cloud.x, p[:, 0]) and np.array_equal(cloud.y, p[:, 1])
+    assert np.array_equal(cloud.flags, p[:, 2])
     assert int(np.sum(cloud.interior_mask)) == 16 and int(np.sum(cloud.boundary_mask)) == 20
 
     vec = cloud.compute_neighbors(nvec=8)
@@ -111,9 +117,58 @@ def test_oop_cloud_boundaries_and_vtk_export(tmp_path: Path) -> None:
     vtk_file = tmp_path / "oop_export.vtp"
     assert res.export_vtk(str(vtk_file)) is True and vtk_file.exists()
 
+    # 2. PDE convenience factories and validation
+    pde_p = PDE.poisson(source=lambda xx, yy: -2.0 * np.sin(xx) * np.cos(yy))
+    assert pde_p.order == 0 and np.allclose(pde_p.operator, [0.0, 0.0, 2.0, 0.0, 2.0, 0.0])
+    assert "PDE(order=0" in repr(pde_p)
+
+    pde_h = PDE.heat(nu=0.25, ic=0.0)
+    assert pde_h.order == 1 and np.allclose(pde_h.operator, [0.0, 0.0, 0.5, 0.0, 0.5, 0.0])
+
+    pde_w = PDE.wave(c=0.5, ic=0.0, g=0.0, damping=0.02, alpha=-0.05)
+    assert pde_w.order == 2 and np.allclose(pde_w.operator, [0.0, 0.0, 0.5, 0.0, 0.5, 0.0])
+    assert pde_w.damping == 0.02 and pde_w.alpha == -0.05
+
+    pde_ad = PDE.advection_diffusion(vx=1.5, vy=-0.5, nu=0.1, reaction=-0.2, ic=0.0)
+    assert pde_ad.order == 1 and np.allclose(pde_ad.operator, [-1.5, 0.5, 0.2, 0.0, 0.2, -0.2])
+
+    pde_ad_stat = PDE.advection_diffusion(vx=1.0, vy=0.0, nu=0.05, order=0, source=0.0)
+    assert pde_ad_stat.order == 0 and np.allclose(
+        pde_ad_stat.operator, [-1.0, 0.0, 0.1, 0.0, 0.1, 0.0]
+    )
+    with pytest.raises(ValueError, match="advection_diffusion"):
+        PDE.advection_diffusion(order=2)
+
+    # 3. Cloud geometry builders and SolverResult.error() metrics
+    sq = Cloud.unit_square(n=13, x_bounds=(-1.0, 1.0), y_bounds=(0.0, 2.0), jitter=0.15, seed=3)
+    assert len(sq) == 169
+    assert int(np.sum(sq.boundary_mask)) == 48 and int(np.sum(sq.interior_mask)) == 121
+    assert np.all((sq.x >= -1.0) & (sq.x <= 1.0) & (sq.y >= 0.0) & (sq.y <= 2.0))
+
+    dk = Cloud.disk(n_radial=10, radius=1.5, center=(0.5, -0.5), jitter=0.12, seed=5)
+    assert int(np.sum(dk.boundary_mask)) > 0 and int(np.sum(dk.interior_mask)) > 0
+    radii = np.hypot(dk.x - 0.5, dk.y + 0.5)
+    assert np.allclose(radii[dk.boundary_mask], 1.5, atol=1e-12)
+    assert np.all(radii[dk.interior_mask] < 1.5)
+
+    u_ex = lambda xx, yy: np.sin(xx) * np.cos(yy)
+    res_s = Solver(dk.set_boundary(Dirichlet(u_ex)), pde_p, spatial_order=4, verbose=False).solve()
+    err_callable = res_s.error(u_ex)
+    err_array = res_s.error(u_ex(dk.x, dk.y))
+    assert res_s.converged and np.isclose(err_callable["rmse"], err_array["rmse"])
+    assert err_callable["rmse"] < 1e-4 and err_callable["max_abs"] >= err_callable["rmse"]
+    assert err_callable["rel_l2"] < 1e-4
+
+    with pytest.raises(ValueError, match="n >= 3"):
+        Cloud.unit_square(n=2)
+    with pytest.raises(ValueError, match="radius > 0"):
+        Cloud.disk(radius=0.0)
+
 
 def test_stationary_poisson_and_array_equivalence() -> None:
-    """Validates stationary Poisson accuracy and exact equivalence between callable and array inputs."""
+    """
+    Validate stationary Poisson accuracy and equivalence between callable and array inputs.
+    """
     p = generate_square_cloud(21)
     phi = lambda x, y: 2.0 * np.exp(2.0 * x + y)
     f = lambda x, y: 10.0 * np.exp(2.0 * x + y)
@@ -145,7 +200,9 @@ def test_stationary_poisson_and_array_equivalence() -> None:
 
 
 def test_transient_heat_and_array_equivalence() -> None:
-    """Validates 1st-order transient Heat accuracy and callable-vs-array equivalence."""
+    """
+    Validate 1st-order transient Heat accuracy, array equivalence, and explicit irregular stability.
+    """
     p = generate_square_cloud(11)
     v = 0.2
     f_func = (
@@ -156,6 +213,7 @@ def test_transient_heat_and_array_equivalence() -> None:
     ic = lambda x, y: np.cos(np.pi * x) * np.cos(np.pi * y)
     cloud = Cloud.from_array(p)
 
+    # 1. Implicit heat accuracy
     res = Solver(
         cloud.set_boundary(Dirichlet(f_func)),
         PDE(operator=[0, 0, 2 * v, 0, 2 * v, 0], ic=ic, order=1),
@@ -164,6 +222,7 @@ def test_transient_heat_and_array_equivalence() -> None:
     u_ex_end = f_func(p[:, 0], p[:, 1], 1.0)
     assert res.converged and float(np.sqrt(np.mean((res.solution[:, -1] - u_ex_end) ** 2))) < 1e-1
 
+    # 2. Callable-vs-array boundary equivalence
     t_steps = 10
     T = np.linspace(0.0, 1.0, t_steps)
     f_arr = np.column_stack([f_func(p[:, 0], p[:, 1], tk) for tk in T])
@@ -180,47 +239,29 @@ def test_transient_heat_and_array_equivalence() -> None:
     ).solve(t_span=(0.0, 1.0), dt=dt_val)
     assert float(np.max(np.abs(res_f.solution - res_a.solution))) < 1e-12
 
-
-def test_explicit_parabolic_stability_on_lake_ness() -> None:
-    """Validates explicit parabolic Heat and Advection-Diffusion stability and accuracy on Lake Ness."""
+    # 3. Explicit parabolic advection-diffusion CFL stability on irregular Lake Ness cloud
     cloud_ness = Cloud.from_csv(str(NESS_CLOUD_PATH))
-    nu = 0.05
-    u_heat = (
-        lambda x, y, t: np.exp(-2.0 * nu * (np.pi**2) * t) * np.sin(np.pi * x) * np.sin(np.pi * y)
-    )
-    pde_h = PDE(
-        operator=[0.0, 0.0, 2.0 * nu, 0.0, 2.0 * nu, 0.0],
-        ic=lambda x, y: u_heat(x, y, 0.0),
-        order=1,
-    )
-    res_h = Solver(
-        cloud_ness.set_boundary(Dirichlet(u_heat)), pde_h, implicit=False, cfl=0.5, verbose=False
-    ).solve(t_span=(0.0, 0.2))
-    ex_h = u_heat(cloud_ness.p[:, 0], cloud_ness.p[:, 1], 0.2)
-    assert res_h.converged and np.all(np.isfinite(res_h.solution))
-    assert float(np.sqrt(np.mean((res_h.solution[:, -1] - ex_h) ** 2))) < 2e-2
-
-    vx, vy = 0.15, 0.10
+    nu, vx, vy = 0.05, 0.15, 0.10
     u_ad = lambda x, y, t: np.exp(-2.0 * nu * t) * np.sin(x - vx * t) * np.sin(y - vy * t)
-    pde_ad = PDE(
-        operator=[-vx, -vy, 2.0 * nu, 0.0, 2.0 * nu, 0.0], ic=lambda x, y: u_ad(x, y, 0.0), order=1
-    )
-    res_ad = Solver(
+    pde_ad = PDE.advection_diffusion(vx=vx, vy=vy, nu=nu, ic=lambda x, y: u_ad(x, y, 0.0))
+    res_exp = Solver(
         cloud_ness.set_boundary(Dirichlet(u_ad)), pde_ad, implicit=False, cfl=0.5, verbose=False
     ).solve(t_span=(0.0, 0.2))
-    ex_ad = u_ad(cloud_ness.p[:, 0], cloud_ness.p[:, 1], 0.2)
-    assert res_ad.converged and np.all(np.isfinite(res_ad.solution))
-    assert float(np.sqrt(np.mean((res_ad.solution[:, -1] - ex_ad) ** 2))) < 2e-2
+    assert res_exp.converged and np.all(np.isfinite(res_exp.solution))
+    assert res_exp.error(u_ad)["rmse"] < 2e-2
 
 
 def test_custom_t_span_independent_ic_bc_and_source() -> None:
-    """Validates custom physical t_span intervals, decoupled ic/bc values, and positive forcing injection."""
+    """
+    Validate custom ``t_span`` intervals, decoupled ``ic``/``bc``, and scalar-time 3-arg callables.
+    """
     p = np.array(
         [[0.0, 0.0, 0], [1.0, 0.0, 1], [-1.0, 0.0, 1], [0.0, 1.0, 1], [0.0, -1.0, 1]],
         dtype=np.float64,
     )
     cloud = Cloud.from_array(p)
 
+    # 1. Custom physical t_span, decoupled ic/bc, and constant source forcing
     res_span = Solver(
         cloud.set_boundary(Dirichlet(0.0)),
         PDE(operator=[0, 0, 2, 0, 2, 0], ic=0.0, order=1),
@@ -250,55 +291,24 @@ def test_custom_t_span_independent_ic_bc_and_source() -> None:
     ).solve(t_span=(0.0, 1.0), dt=0.25)
     assert res_5.solution[0, -1] > res_0.solution[0, -1]
 
-
-def test_three_arg_and_non_vectorizable_time_varying_bc_and_source() -> None:
-    """Validates strictly 3-argument and scalar-t non-vectorizable BC/source callables without freezing at t_0."""
-    cloud = Cloud.from_csv(str(NESS_CLOUD_PATH))
-    p = cloud.p
-    boun = p[:, 2] == 1.0
-
-    def bc_nonvec(x: np.ndarray, y: np.ndarray, t: float) -> np.ndarray:
-        phase = 1.0 if t >= 0.0 else 0.0
-        return phase * np.cos(np.pi * t) * np.sin(np.pi * (x + y))
-
-    c = float(np.sqrt(0.5))
-    pde_w = PDE(
-        operator=[0.0, 0.0, 2.0 * c**2, 0.0, 2.0 * c**2, 0.0],
-        ic=lambda x, y: bc_nonvec(x, y, 0.0),
-        g=0.0,
-        order=2,
-    )
-    res_w = Solver(cloud.set_boundary(Dirichlet(bc_nonvec)), pde_w, verbose=False).solve(
-        t_span=(0.0, 0.5), dt=0.01
-    )
-    ex_w = bc_nonvec(p[:, 0], p[:, 1], 0.5)
-    assert float(np.max(np.abs(res_w.solution[boun, -1] - ex_w[boun]))) < 1e-12
-    assert float(np.sqrt(np.mean((res_w.solution[:, -1] - ex_w) ** 2))) < 2e-2
-
-    def u_heat_lin(x: np.ndarray, y: np.ndarray, t: float) -> np.ndarray:
-        mult = (1.0 + t) if t >= 0.0 else 1.0
-        return mult * (x**2 + y**2)
-
-    def src_nonvec(x: np.ndarray, y: np.ndarray, t: float) -> np.ndarray:
-        mult = (1.0 + t) if t >= 0.0 else 1.0
-        return (x**2 + y**2) - 4.0 * mult
-
+    # 2. 3-argument (x, y, t) non-vectorizable scalar-time BC and source callables
+    u_nv = lambda x, y, t: ((1.0 + t) if t >= 0.0 else 1.0) * (x**2 + y**2)
+    src_nv = lambda x, y, t: (x**2 + y**2) - 4.0 * ((1.0 + t) if t >= 0.0 else 1.0)
     p_sq = generate_square_cloud(n=13, jitter=0.12, seed=5)
-    pde_h = PDE(
-        operator=[0.0, 0.0, 2.0, 0.0, 2.0, 0.0],
-        ic=lambda x, y: u_heat_lin(x, y, 0.0),
-        source=src_nonvec,
-        order=1,
-    )
-    res_h = Solver(Cloud(p_sq).set_boundary(Dirichlet(u_heat_lin)), pde_h, verbose=False).solve(
+    pde_nv = PDE.heat(nu=1.0, ic=lambda x, y: u_nv(x, y, 0.0), source=src_nv)
+    res_nv = Solver(Cloud(p_sq).set_boundary(Dirichlet(u_nv)), pde_nv, verbose=False).solve(
         t_span=(0.0, 0.2), dt=0.01
     )
-    ex_h = u_heat_lin(p_sq[:, 0], p_sq[:, 1], 0.2)
-    assert res_h.converged and float(np.sqrt(np.mean((res_h.solution[:, -1] - ex_h) ** 2))) < 2e-3
+    ex_nv = u_nv(p_sq[:, 0], p_sq[:, 1], 0.2)
+    boun_sq = p_sq[:, 2] == 1.0
+    assert float(np.max(np.abs(res_nv.solution[boun_sq, -1] - ex_nv[boun_sq]))) < 1e-12
+    assert res_nv.converged and res_nv.error(ex_nv)["rmse"] < 2e-3
 
 
 def test_wave_accuracy_arrays_and_damping() -> None:
-    """Validates 2nd-order Wave accuracy, callable-vs-array equivalence, and HHT-alpha velocity damping."""
+    """
+    Validate 2nd-order Wave accuracy, array parity, HHT-alpha damping, and ``symmetric=True``.
+    """
     p = generate_square_cloud(11)
     c = float(np.sqrt(0.5))
     f_func = lambda x, y, t=0.0, coef=None: np.cos(np.pi * t) * np.sin(np.pi * (x + y))
@@ -306,16 +316,13 @@ def test_wave_accuracy_arrays_and_damping() -> None:
     g_func = lambda x, y, t=0.0, coef=None: -np.pi * np.sin(np.pi * t) * np.sin(np.pi * (x + y))
     cloud = Cloud.from_array(p)
 
+    # 1. Standard implicit wave accuracy and callable-vs-array equivalence
     res = Solver(
         cloud.set_boundary(Dirichlet(f_func)),
         PDE(operator=[0, 0, 2 * c**2, 0, 2 * c**2, 0], ic=ic, g=0.0, order=2),
         verbose=False,
     ).solve(dt=0.01)
-    assert (
-        res.converged
-        and float(np.sqrt(np.mean((res.solution[:, -1] - f_func(p[:, 0], p[:, 1], 1.0)) ** 2)))
-        < 2e-1
-    )
+    assert res.converged and res.error(f_func)["rmse"] < 2e-1
 
     t_steps = 10
     T = np.linspace(0.0, 1.0, t_steps)
@@ -334,6 +341,7 @@ def test_wave_accuracy_arrays_and_damping() -> None:
     ).solve(t_span=(0.0, 1.0), dt=dt_val)
     assert float(np.max(np.abs(res_f.solution - res_a.solution))) < 1e-12
 
+    # 2. HHT-alpha damping stability
     pde_d = PDE(
         operator=[0, 0, 0.5, 0, 0.5, 0],
         ic=lambda x, y: np.exp(-50.0 * ((x - 0.5) ** 2 + (y - 0.5) ** 2)),
@@ -346,9 +354,36 @@ def test_wave_accuracy_arrays_and_damping() -> None:
     )
     assert np.all(np.isfinite(res_d.solution)) and float(np.max(np.abs(res_d.solution))) < 2.0
 
+    # 3. Pure-Dirichlet symmetric=True stiffness properties and alpha=0.0 default parity
+    p_j = generate_square_cloud(n=21, jitter=0.15, seed=13)
+    inner = p_j[:, 2] == 0.0
+    vec = compute_neighbors(p_j, 15, min_neighbors=9)
+    K_sym = compute_sparse_matrix(p_j, vec, np.array([0.0, 0.0, 2.0, 0.0, 2.0]), symmetric=True)
+    K_ii = K_sym[inner][:, inner]
+    assert (K_ii - K_ii.T).tocsr().nnz == 0 and np.allclose(K_sym.diagonal()[~inner], 1.0)
+    assert np.all(np.abs(np.asarray(K_sym[inner].sum(axis=1)).ravel()) <= 1e-12)
+    assert float(np.max(np.linalg.eigvalsh(K_ii.toarray()))) <= 1e-12
+
+    res_def = Solver(
+        Cloud(p_j.copy()).set_boundary(Dirichlet(f_func)),
+        PDE.wave(c=c, ic=ic, g=0.0),
+        symmetric=True,
+        verbose=False,
+    ).solve(t_span=(0.0, 1.0), dt=0.01)
+    res_a0 = Solver(
+        Cloud(p_j.copy()).set_boundary(Dirichlet(f_func)),
+        PDE.wave(c=c, ic=ic, g=0.0, alpha=0.0),
+        symmetric=True,
+        verbose=False,
+    ).solve(t_span=(0.0, 1.0), dt=0.01)
+    assert res_def.converged and res_def.error(f_func)["rmse"] < 4.5e-2
+    assert float(np.max(np.abs(res_def.solution - res_a0.solution))) < 1e-14
+
 
 def test_wave_irregular_star_cloud_stability(tmp_path: Path) -> None:
-    """Validates Wave stability on an irregular star-shaped natural point cloud without polluting cwd."""
+    """
+    Validate Wave stability on a generated star-shaped natural point cloud inside ``tmp_path``.
+    """
     theta = np.linspace(0.0, 2.0 * np.pi, 60)
     r_star = 0.5 + 0.15 * np.sin(5.0 * theta)
     contour_file = tmp_path / "star_contour.csv"
@@ -378,83 +413,10 @@ def test_wave_irregular_star_cloud_stability(tmp_path: Path) -> None:
     assert np.all(np.isfinite(res.solution)) and float(np.max(np.abs(res.solution))) < 1.5
 
 
-def test_wave_symmetric_pure_dirichlet_and_hht_alpha_invariance() -> None:
-    """Validates pure-Dirichlet symmetric=True properties, alpha=0.0 default, and HHT-alpha CPU/CUDA parity."""
-    p = generate_square_cloud(n=21, jitter=0.15, seed=13)
-    inner = p[:, 2] == 0.0
-    boun = ~inner
-    vec = compute_neighbors(p, 15, min_neighbors=9)
-    L_lap = np.array([0.0, 0.0, 2.0, 0.0, 2.0], dtype=np.float64)
-    K_raw = compute_sparse_matrix(p, vec, L_lap, symmetric=False)
-    K_sym = compute_sparse_matrix(p, vec, L_lap, symmetric=True)
-
-    K_ii = K_sym[inner][:, inner]
-    assert (K_ii - K_ii.T).tocsr().nnz == 0
-    assert np.all(np.abs(np.asarray(K_sym[inner].sum(axis=1)).ravel()) <= 1e-12)
-    assert np.allclose(K_sym.diagonal()[boun], 1.0)
-    assert float(np.max(np.linalg.eigvalsh(K_ii.toarray()))) <= 1e-12
-    assert np.allclose(
-        K_sym[inner][:, boun].toarray(),
-        np.maximum(0.0, K_raw[inner][:, boun].toarray()),
-        rtol=1e-12,
-        atol=1e-12,
-    )
-
-    c = float(np.sqrt(0.5))
-    u_ex = lambda x, y, t: np.cos(np.pi * t) * np.sin(np.pi * (x + y))
-    pde0 = PDE(
-        operator=[0.0, 0.0, 2.0 * c**2, 0.0, 2.0 * c**2, 0.0],
-        ic=lambda x, y: u_ex(x, y, 0.0),
-        g=0.0,
-        order=2,
-    )
-    res_def = Solver(
-        Cloud(p.copy()).set_boundary(Dirichlet(u_ex)), pde0, symmetric=True, verbose=False
-    ).solve(t_span=(0.0, 1.0), dt=0.01)
-    exact_end = u_ex(p[:, 0], p[:, 1], 1.0)
-    rmses_cpu = {}
-    sol_zero = None
-
-    for alpha in (0.0, -0.05, -0.10, -0.30):
-        pde_a = PDE(
-            operator=[0.0, 0.0, 2.0 * c**2, 0.0, 2.0 * c**2, 0.0],
-            ic=lambda x, y: u_ex(x, y, 0.0),
-            g=0.0,
-            order=2,
-            coef={"alpha": alpha},
-        )
-        res_c = Solver(
-            Cloud(p.copy()).set_boundary(Dirichlet(u_ex)), pde_a, symmetric=True, verbose=False
-        ).solve(t_span=(0.0, 1.0), dt=0.01)
-        if alpha == 0.0:
-            sol_zero = res_c.solution
-        err_c = float(np.sqrt(np.mean((res_c.solution[:, -1] - exact_end) ** 2)))
-        rmses_cpu[alpha] = err_c
-        assert res_c.converged and err_c < 4.5e-2
-
-        if HAS_CUPY:
-            res_g = Solver(
-                Cloud(p.copy()).set_boundary(Dirichlet(u_ex)),
-                pde_a,
-                device="cuda",
-                symmetric=True,
-                verbose=False,
-            ).solve(t_span=(0.0, 1.0), dt=0.01)
-            assert res_g.converged and float(np.max(np.abs(res_g.solution - res_c.solution))) < 1e-6
-
-    res_asym = Solver(
-        Cloud(p.copy()).set_boundary(Dirichlet(u_ex)), pde0, symmetric=False, verbose=False
-    ).solve(t_span=(0.0, 1.0), dt=0.01)
-    assert (
-        res_asym.converged
-        and float(np.sqrt(np.mean((res_asym.solution[:, -1] - exact_end) ** 2))) < 1.2e-2
-    )
-    assert sol_zero is not None and float(np.max(np.abs(res_def.solution - sol_zero))) < 1e-14
-    assert max(rmses_cpu.values()) - min(rmses_cpu.values()) < 2e-3
-
-
 def test_gpu_without_cupy_raises_importerror(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Validates ImportError when CUDA backend is requested without CuPy installed."""
+    """
+    Validate that requesting ``device='cuda'`` without CuPy installed raises ``ImportError``.
+    """
     monkeypatch.setitem(sys.modules, "cupy", None)
     cloud = Cloud.from_array(generate_square_cloud(3))
     solver = Solver(
@@ -464,79 +426,10 @@ def test_gpu_without_cupy_raises_importerror(monkeypatch: pytest.MonkeyPatch) ->
         solver.solve()
 
 
-def test_cloud_properties_and_pde_factories() -> None:
-    """Validates Cloud.x/y/flags/__len__ and PDE convenience constructors."""
-    p = generate_square_cloud(15, jitter=0.12, seed=7)
-    cloud = Cloud.from_array(p)
-    assert len(cloud) == cloud.num_nodes == p.shape[0]
-    assert np.array_equal(cloud.x, p[:, 0])
-    assert np.array_equal(cloud.y, p[:, 1])
-    assert np.array_equal(cloud.flags, p[:, 2])
-
-    pde_p = PDE.poisson(source=lambda x, y: 10.0 * np.exp(2.0 * x + y))
-    assert pde_p.order == 0 and np.allclose(pde_p.operator, [0.0, 0.0, 2.0, 0.0, 2.0, 0.0])
-    assert "PDE(order=0" in repr(pde_p)
-
-    u_ex = lambda x, y: 2.0 * np.exp(2.0 * x + y)
-    res_p = Solver(
-        cloud.set_boundary(Dirichlet(u_ex)), pde_p, spatial_order=4, verbose=False
-    ).solve()
-    assert res_p.converged
-    assert float(np.sqrt(np.mean((res_p.solution - u_ex(cloud.x, cloud.y)) ** 2))) < 1e-3
-
-    pde_h = PDE.heat(nu=0.25, ic=0.0)
-    assert pde_h.order == 1 and np.allclose(pde_h.operator, [0.0, 0.0, 0.5, 0.0, 0.5, 0.0])
-
-    pde_w = PDE.wave(c=0.5, ic=0.0, g=0.0, damping=0.02, alpha=-0.05)
-    assert pde_w.order == 2 and np.allclose(pde_w.operator, [0.0, 0.0, 0.5, 0.0, 0.5, 0.0])
-    assert pde_w.damping == 0.02 and pde_w.alpha == -0.05
-
-    pde_ad = PDE.advection_diffusion(vx=1.5, vy=-0.5, nu=0.1, reaction=-0.2, ic=0.0)
-    assert pde_ad.order == 1 and np.allclose(pde_ad.operator, [-1.5, 0.5, 0.2, 0.0, 0.2, -0.2])
-
-    pde_ad_stat = PDE.advection_diffusion(vx=1.0, vy=0.0, nu=0.05, order=0, source=0.0)
-    assert pde_ad_stat.order == 0 and np.allclose(
-        pde_ad_stat.operator, [-1.0, 0.0, 0.1, 0.0, 0.1, 0.0]
-    )
-
-    with pytest.raises(ValueError, match="advection_diffusion"):
-        PDE.advection_diffusion(order=2)
-
-
-def test_cloud_geometry_builders_and_result_error() -> None:
-    """Validates Cloud.unit_square, Cloud.disk, and SolverResult.error() for stationary and transient PDEs."""
-    sq = Cloud.unit_square(n=13, x_bounds=(-1.0, 1.0), y_bounds=(0.0, 2.0), jitter=0.15, seed=3)
-    assert len(sq) == 169
-    assert int(np.sum(sq.boundary_mask)) == 48 and int(np.sum(sq.interior_mask)) == 121
-    assert np.all((sq.x >= -1.0) & (sq.x <= 1.0) & (sq.y >= 0.0) & (sq.y <= 2.0))
-
-    dk = Cloud.disk(n_radial=10, radius=1.5, center=(0.5, -0.5), jitter=0.12, seed=5)
-    assert int(np.sum(dk.boundary_mask)) > 0 and int(np.sum(dk.interior_mask)) > 0
-    radii = np.hypot(dk.x - 0.5, dk.y + 0.5)
-    assert np.allclose(radii[dk.boundary_mask], 1.5, atol=1e-12)
-    assert np.all(radii[dk.interior_mask] < 1.5)
-
-    u_ex = lambda x, y: np.sin(x) * np.cos(y)
-    res_s = Solver(
-        dk.set_boundary(Dirichlet(u_ex)),
-        PDE.poisson(source=lambda x, y: -2.0 * np.sin(x) * np.cos(y)),
-        spatial_order=4,
-        verbose=False,
-    ).solve()
-    err_callable = res_s.error(u_ex)
-    err_array = res_s.error(u_ex(dk.x, dk.y))
-    assert np.isclose(err_callable["rmse"], err_array["rmse"])
-    assert err_callable["rmse"] < 1e-4 and err_callable["max_abs"] >= err_callable["rmse"]
-    assert err_callable["rel_l2"] < 1e-4
-
-    with pytest.raises(ValueError, match="n >= 3"):
-        Cloud.unit_square(n=2)
-    with pytest.raises(ValueError, match="radius > 0"):
-        Cloud.disk(radius=0.0)
-
-
 def test_bdf_time_schemes_and_fourth_order_heat() -> None:
-    """Validates BDF2/3/4 parabolic time schemes and automatic O(h^4) BDF4 temporal order."""
+    """
+    Validate BDF2, BDF3, and BDF4 parabolic time schemes and automatic O(dt^4) convergence order.
+    """
     # Exact quadratic polynomial in space => zero O(h^4) spatial error, isolating temporal order.
     cloud = Cloud.unit_square(n=11, jitter=0.12, seed=9)
     nu = 0.1

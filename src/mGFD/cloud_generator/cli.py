@@ -53,9 +53,14 @@ logger = logging.getLogger(__name__)
 
 def handle_generate(args: argparse.Namespace) -> None:
     """
-    handle_generate
-    Execute the 'generate' subcommand to build a natural or regular point cloud from CSV.
+    Execute the ``generate`` CLI subcommand to build a natural or regular cloud from CSV.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed command-line arguments containing input/output paths and generator options.
     """
+    # 1. Validate input contour path and log run parameters
     if not os.path.exists(args.input):
         logger.error(f"Error: Input file '{args.input}' not found.")
         sys.exit(1)
@@ -69,6 +74,7 @@ def handle_generate(args: argparse.Namespace) -> None:
         logger.info(f"Density:  {args.density}x")
         logger.info("Generating point cloud, please wait...")
 
+    # 2. Dispatch to the selected generator and report summary statistics
     try:
         generator_fn = (
             generate_cloud_natural if args.method == "natural" else generate_cloud_regular
@@ -96,9 +102,14 @@ def handle_generate(args: argparse.Namespace) -> None:
 
 def handle_reduce(args: argparse.Namespace) -> None:
     """
-    handle_reduce
-    Execute the 'reduce' subcommand to thin region 1 of an existing point cloud CSV.
+    Execute the ``reduce`` CLI subcommand to thin region 1 of an existing point cloud CSV.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed command-line arguments containing input/output paths and multiplier.
     """
+    # 1. Validate input cloud path and log reduction parameters
     if not os.path.exists(args.input):
         logger.error(f"Error: Input file '{args.input}' not found.")
         sys.exit(1)
@@ -111,6 +122,7 @@ def handle_reduce(args: argparse.Namespace) -> None:
         logger.info(f"Multiplier: {args.multiplier}")
         logger.info("Reducing point cloud, please wait...")
 
+    # 2. Run regional thinning and regenerate cloud preview figures
     try:
         result = reduce_points_by_region(
             input_csv=args.input,
@@ -142,22 +154,21 @@ def handle_reduce(args: argparse.Namespace) -> None:
 
 def main() -> None:
     """
-    main
-    Configure the `mgfd-cloud` argument parser and dispatch 'generate' or 'reduce'.
+    Configure the ``mgfd-cloud`` argument parser and dispatch ``generate`` or ``reduce``.
     """
+    # 1. Configure logging and top-level CLI parser
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     parser = argparse.ArgumentParser(
-        description="mGFD CloudGenerator - Point cloud generation and optimization suite.",
+        description="mGFD CloudGenerator - Point cloud generation and reduction suite.",
     )
     parser.add_argument(
         "-q", "--quiet", action="store_true", help="Suppress non-error console output."
     )
-
-    # Register 'generate' and 'reduce' subcommands and dispatch the chosen handler
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
     subparsers.required = True
 
+    # 2. Register the 'generate' subcommand and its options
     parser_gen = subparsers.add_parser(
         "generate", help="Generate a point cloud from boundary contours."
     )
@@ -193,6 +204,7 @@ def main() -> None:
     )
     parser_gen.set_defaults(func=handle_generate)
 
+    # 3. Register the 'reduce' subcommand and its options
     parser_red = subparsers.add_parser("reduce", help="Reduce an existing point cloud density.")
     parser_red.add_argument(
         "-i", "--input", required=True, help="Input CSV file containing an existing point cloud."
@@ -211,6 +223,7 @@ def main() -> None:
     )
     parser_red.set_defaults(func=handle_reduce)
 
+    # 4. Parse command-line arguments and invoke the selected handler
     args = parser.parse_args()
     args.func(args)
 
