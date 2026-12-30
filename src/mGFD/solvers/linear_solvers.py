@@ -320,7 +320,11 @@ class LinearSystemSolver:
         if self.method == "amg":
             self.preconditioner = "amg"
 
-        A_csr = A.tocsr().astype(np.float64)
+        # Canonicalize a private CSR copy so Dirichlet row detection never depends
+        # on explicit stored zeros or duplicate entries in the caller's matrix.
+        A_csr = A.tocsr().astype(np.float64, copy=True)
+        A_csr.sum_duplicates()
+        A_csr.eliminate_zeros()
         self._direct_factor: Optional[Callable[[np.ndarray], np.ndarray]] = None
         self._A_gpu_direct: Any = None
         self._is_diri: Optional[np.ndarray] = None

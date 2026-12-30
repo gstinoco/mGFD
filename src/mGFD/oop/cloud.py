@@ -36,6 +36,7 @@ Last Modification:
     December, 2026.
 """
 
+import hashlib
 from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 import numpy as np
@@ -91,7 +92,11 @@ class Cloud:
                 "Point cloud 'p' must be a 2D numpy array with shape (m, 2) or (m, 3)"
             )
         self.p: np.ndarray = np.asarray(extracted, dtype=np.float64)
-        self.neighbors: Optional[np.ndarray] = neighbors
+        self._neighbors: Optional[np.ndarray] = None
+        self._neighbors_explicit: bool = False
+        self._neighbors_cache_key: Optional[Tuple[Any, ...]] = None
+        if neighbors is not None:
+            self.neighbors = neighbors
         self.normals: Optional[np.ndarray] = None
         self.boundary_components: Optional[np.ndarray] = (
             np.asarray(boundary_components, dtype=np.int64)
@@ -99,6 +104,37 @@ class Cloud:
             else None
         )
         self._bc: Optional[BoundaryCondition] = None
+
+    @property
+    def neighbors(self) -> Optional[np.ndarray]:
+        """
+        Cached or explicitly supplied neighbor index matrix ``(m, nvec)``.
+
+        Explicitly assigning ``cloud.neighbors = arr`` marks the array as user-supplied
+        so ``Solver.solve()`` prioritizes it over automatic cache invalidation.
+        """
+        return self._neighbors
+
+    @neighbors.setter
+    def neighbors(self, value: Optional[np.ndarray]) -> None:
+        self._neighbors = value
+        self._neighbors_explicit = value is not None
+        self._neighbors_cache_key = None
+
+    def _coords_fingerprint(self) -> Tuple[int, int, bytes]:
+        """
+        Return a compact geometry fingerprint for automatic neighbor cache validation.
+        """
+        arr = np.ascontiguousarray(self.p, dtype=np.float64)
+        return (int(arr.shape[0]), int(arr.shape[1]), hashlib.blake2b(arr.tobytes(), digest_size=8).digest())
+
+    def _set_auto_neighbors(self, vec: np.ndarray, key: Tuple[Any, ...]) -> None:
+        """
+        Store automatically computed neighbors together with their construction key.
+        """
+        self._neighbors = vec
+        self._neighbors_explicit = False
+        self._neighbors_cache_key = key
 
     @classmethod
     def from_file(
@@ -543,10 +579,13 @@ class Cloud:
         # Dispatch directional upwind stars only when advection velocity is non-zero;
         # otherwise fall back to quadrant-balanced isotropic neighborhoods.
         if upwind and (a != 0.0 or b != 0.0):
-            self.neighbors = compute_upwind_neighbors(self.p, a, b, nvec)
+            vec_new = compute_upwind_neighbors(self.p, a, b, nvec)
         else:
-            self.neighbors = compute_neighbors(self.p, nvec=nvec, min_neighbors=min_neighbors)
-        return self.neighbors
+            vec_new = compute_neighbors(self.p, nvec=nvec, min_neighbors=min_neighbors)
+        self._neighbors = vec_new
+        self._neighbors_explicit = True
+        self._neighbors_cache_key = None
+        return vec_new
 
     def estimate_normals(
         self,

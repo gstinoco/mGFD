@@ -86,7 +86,9 @@ class Solver:
         theta for ``order=1`` and ``0.25`` trapezoidal Newmark beta for ``order=2``).
     nvec : int, optional
         Neighbors per stencil star. Defaults to ``15`` for ``spatial_order=2`` and
-        ``25`` for ``spatial_order=4``.
+        ``25`` for ``spatial_order=4``. Explicitly supplied ``cloud.neighbors`` takes
+        precedence when its shape and ``spatial_order=4`` minimum width are valid;
+        automatically cached stars are keyed by cloud geometry and construction settings.
     upwind : bool, optional
         Enable operator-split upwind advection stencils.
     verbose : bool, default=True
@@ -326,7 +328,35 @@ class Solver:
         start_time = time.perf_counter()
         p = self.domain.points
         bc_callable = self.domain.boundary
-        vec = self.domain.cloud.neighbors
+        op = self.pde.operator
+        if op is None:
+            raise ValueError(
+                "PDE operator is undefined. Ensure the PDE was initialized with a valid operator."
+            )
+
+        upwind_flag = False if self.upwind is None else self.upwind
+        op_arr = np.asarray(op, dtype=np.float64).flatten()
+        cloud = self.domain.cloud
+        req_key = (
+            cloud._coords_fingerprint(),
+            int(self.nvec),
+            int(self.spatial_order),
+            bool(upwind_flag),
+            float(op_arr[0]) if upwind_flag and op_arr.size >= 1 else 0.0,
+            float(op_arr[1]) if upwind_flag and op_arr.size >= 2 else 0.0,
+        )
+
+        # Reuse explicit user-supplied neighbors (if shape/width are valid) or
+        # automatically cached stars whose construction key matches this solve.
+        vec = cloud.neighbors
+        keep_explicit = False
+        if vec is not None:
+            if vec.shape[0] != p.shape[0]:
+                vec = None
+            elif cloud._neighbors_explicit:
+                keep_explicit = True
+            elif cloud._neighbors_cache_key != req_key:
+                vec = None
 
         # Recompute cached stars if they are too small for fourth-order stencils
         if self.spatial_order == 4 and vec is not None:
@@ -336,14 +366,8 @@ class Solver:
             )
             if too_small:
                 vec = None
+                keep_explicit = False
 
-        op = self.pde.operator
-        if op is None:
-            raise ValueError(
-                "PDE operator is undefined. Ensure the PDE was initialized with a valid operator."
-            )
-
-        upwind_flag = False if self.upwind is None else self.upwind
         solver_stats: Dict[str, Any] = {}
         cfg = self._build_solver_config()
 
@@ -366,7 +390,8 @@ class Solver:
                 spatial_order=self.spatial_order,
                 stats=solver_stats,
             )
-            self.domain.cloud.neighbors = vec
+            if not keep_explicit:
+                cloud._set_auto_neighbors(vec, req_key)
             return SolverResult(
                 solution=u_ap,
                 neighbors=vec,
@@ -414,7 +439,8 @@ class Solver:
                 stats=solver_stats,
                 time_scheme=self.time_scheme,
             )
-            self.domain.cloud.neighbors = vec
+            if not keep_explicit:
+                cloud._set_auto_neighbors(vec, req_key)
             return SolverResult(
                 solution=u_ap,
                 neighbors=vec,
@@ -485,7 +511,8 @@ class Solver:
                 stats=solver_stats,
                 wave_filter=wave_filter_val,
             )
-            self.domain.cloud.neighbors = vec
+            if not keep_explicit:
+                cloud._set_auto_neighbors(vec, req_key)
             return SolverResult(
                 solution=u_ap,
                 neighbors=vec,
@@ -595,6 +622,7 @@ class Solver:
                     "max_indicator": max_ind,
                     "rms_indicator": rms_ind,
                     "compute_time": float(result.compute_time),
+                    "converged": bool(result.converged),
                 }
             )
 
@@ -630,7 +658,14 @@ class Solver:
             if added_prev <= 0:
                 break
 
-            self.domain = Domain(Cloud(p_refined), self.domain.boundaries)
+            old_comps = self.domain.cloud.boundary_components
+            new_comps: Optional[np.ndarray] = None
+            if old_comps is not None and old_comps.shape[0] == p_curr.shape[0]:
+                new_comps = np.concatenate([old_comps, np.zeros(added_prev, dtype=np.int64)])
+            self.domain = Domain(
+                Cloud(p_refined, boundary_components=new_comps),
+                self.domain.boundaries,
+            )
 
         # 3. Attach adaptive refinement history and total elapsed time
         assert result is not None

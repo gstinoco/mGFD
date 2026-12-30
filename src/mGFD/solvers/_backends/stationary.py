@@ -56,6 +56,30 @@ from mGFD.solvers.linear_solvers import LinearSystemSolver, _parse_linear_solver
 logger = logging.getLogger(__name__)
 
 
+def _compute_dirichlet_reduced_residual(A: Any, u: np.ndarray, b: np.ndarray) -> float:
+    """
+    Compute relative residual on the Dirichlet-reduced active block of ``A u = b``.
+
+    Canonicalizes a private CSR copy (summing duplicates and dropping explicit zeros)
+    before identifying exact identity Dirichlet rows ``u_i = b_i``.
+    """
+    A_csr = A.tocsr().astype(np.float64, copy=True)
+    A_csr.sum_duplicates()
+    A_csr.eliminate_zeros()
+    nnz_row = np.diff(A_csr.indptr)
+    diag_full = np.asarray(A_csr.diagonal(), dtype=np.float64)
+    is_diri = (nnz_row == 1) & (np.abs(diag_full - 1.0) < 1e-13)
+    active_mask = ~is_diri
+    if not np.any(active_mask):
+        return 0.0
+    b_act = b[active_mask]
+    if np.any(is_diri):
+        b_act = b_act - A_csr[active_mask][:, is_diri] @ b[is_diri]
+    A_act = A_csr[active_mask][:, active_mask]
+    r_act = A_act @ u[active_mask] - b_act
+    return float(np.linalg.norm(r_act) / max(float(np.linalg.norm(b_act)), 1e-30))
+
+
 def solve_stationary(
     p: np.ndarray,
     phi: Any,
@@ -200,7 +224,7 @@ def solve_stationary(
         pinned_rel_res = float(
             np.linalg.norm(K @ un_arr - R) / max(float(np.linalg.norm(R)), 1e-30)
         )
-        reduced_rel_res = pinned_rel_res
+        reduced_rel_res = _compute_dirichlet_reduced_residual(K, un_arr, R)
         converged = bool(
             np.all(np.isfinite(un_arr)) and (pinned_rel_res <= max(cfg.tol * 1e3, 1e-6))
         )

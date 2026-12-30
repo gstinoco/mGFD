@@ -678,3 +678,100 @@ def test_collinear_interior_moment_check_and_weight_diagnostics() -> None:
     assert "max_scaled_weight_node" in diag_w
     assert "weight_expanded_nodes" in diag_w
     assert diag_w["max_scaled_weight_norm"] > 0.0
+
+
+def test_matvec_csr_weight_guard_parity() -> None:
+    """
+    Verify ``compute_K_matvec`` and ``compute_sparse_matrix`` share identical
+    weight-growth enlargement rows, diagnostics, and operator action.
+    """
+    L14 = np.zeros(14, dtype=np.float64)
+    L14[9], L14[11], L14[13] = 24.0, 8.0, 24.0
+    p = generate_perturbed_square_cloud(n=11, jitter=0.18, seed=17)
+    vec = compute_neighbors(p, 25, min_neighbors=20)
+    u = np.sin(np.pi * p[:, 0]) * np.sin(np.pi * p[:, 1])
+    inner = p[:, 2] == 0.0
+
+    # Low trigger guarantees selective star enlargement runs on both paths.
+    trigger = 100.0
+    d_csr: dict = {}
+    d_mv: dict = {}
+    K = compute_sparse_matrix(p, vec, L14, spatial_order=4, diagnostics=d_csr, max_scaled_weight=trigger)
+    mv = compute_K_matvec(p, vec, L14, spatial_order=4, diagnostics=d_mv, max_scaled_weight=trigger)
+
+    assert d_csr["weight_expanded_nodes"] > 0
+    assert d_csr["max_scaled_weight"] == trigger
+    assert d_mv["max_scaled_weight"] == trigger
+    assert d_csr["weight_expanded_nodes"] == d_mv["weight_expanded_nodes"]
+    assert d_csr["weight_expanded_rows"] == d_mv["weight_expanded_rows"]
+    assert d_csr["max_scaled_weight_node"] == d_mv["max_scaled_weight_node"]
+    assert np.isclose(d_csr["max_normalized_weight_norm"], d_mv["max_normalized_weight_norm"], rtol=1e-12)
+
+    y_csr = (K @ u)[inner]
+    y_mv = mv(u)[inner]
+    rel_diff = float(np.linalg.norm(y_csr - y_mv) / max(float(np.linalg.norm(y_csr)), 1e-30))
+    assert rel_diff < 1e-12
+    assert float(np.max(np.abs(y_csr - y_mv))) < 1e-10
+
+
+def test_cloud_neighbor_cache_and_explicit_precedence() -> None:
+    """
+    Verify ``Solver`` invalidates automatically cached neighbor stars when
+    ``nvec`` changes on a reused ``Cloud`` while preserving explicit user arrays.
+    """
+    u_sin = lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)
+    f_sin = lambda x, y: -2.0 * (np.pi**2) * u_sin(x, y)
+    sq = Cloud.unit_square(n=15)
+    dom = Domain(sq, Dirichlet(0.0))
+    pde = PDE.poisson(source=f_sin)
+
+    widths = []
+    for order, nv in ((2, 15), (2, 16), (4, 25), (4, 40)):
+        res = Solver(dom, pde, spatial_order=order, nvec=nv, verbose=False).solve()
+        assert res.converged
+        widths.append(res.neighbors.shape[1])
+    assert widths == [15, 16, 25, 40]
+
+    # Explicit user-supplied neighbor array must take precedence over Solver(nvec=...)
+    sq_exp = Cloud.unit_square(n=15)
+    explicit_vec = compute_neighbors(sq_exp.p, nvec=20, min_neighbors=15)
+    sq_exp.neighbors = explicit_vec
+    res_exp = Solver(
+        Domain(sq_exp, Dirichlet(0.0)), pde, spatial_order=2, nvec=12, verbose=False
+    ).solve()
+    assert res_exp.converged
+    assert res_exp.neighbors.shape[1] == 20
+    assert sq_exp.neighbors is explicit_vec
+
+
+def test_solve_adaptive_preserves_boundary_components_and_converged() -> None:
+    """
+    Verify ``solve_adaptive`` keeps ``boundary_components`` intact on unchanged
+    nodes (padding new interior nodes with ``0``) and records ``converged`` per level.
+    """
+    p = Cloud.unit_square(n=15).p
+    comps = np.where(p[:, 2] == 1.0, 1, 0).astype(np.int64)
+    # Mark one side with a distinct component ID to verify preservation verbatim.
+    comps[(p[:, 2] == 1.0) & (p[:, 0] > 0.99)] = 2
+    cloud = Cloud(p, boundary_components=comps)
+    u_ex = lambda x, y: np.exp(-60.0 * ((x - 0.5) ** 2 + (y - 0.5) ** 2))
+    f_src = lambda x, y: 240.0 * (60.0 * ((x - 0.5) ** 2 + (y - 0.5) ** 2) - 1.0) * u_ex(x, y)
+
+    solver = Solver(
+        Domain(cloud, Dirichlet(u_ex)),
+        PDE.poisson(source=f_src),
+        spatial_order=4,
+        linear_solver="amg",
+        amg_backend="native",
+        verbose=False,
+    )
+    res = solver.solve_adaptive(max_levels=2, tol=0.0, indicator="combined", dorfler_theta=0.45)
+    assert res.adaptive_history is not None and len(res.adaptive_history) == 3
+    assert all("converged" in entry and entry["converged"] is True for entry in res.adaptive_history)
+
+    new_comps = solver.domain.cloud.boundary_components
+    assert new_comps is not None
+    assert new_comps.shape[0] == solver.domain.points.shape[0]
+    assert np.array_equal(new_comps[: p.shape[0]], comps)
+    if new_comps.shape[0] > p.shape[0]:
+        assert np.all(new_comps[p.shape[0] :] == 0)

@@ -43,6 +43,7 @@ Last Modification:
 """
 
 import logging
+import math
 from typing import Any, Callable, List, Optional, Tuple
 
 import numba as nb
@@ -101,12 +102,15 @@ def _is_taussky_spd(A: sp.csr_matrix) -> bool:
     """
     Sufficient ``O(nnz)`` SPD test via Taussky's theorem (irreducibly diagonally dominant).
 
-    Returns ``True`` only when ``A`` has strictly positive diagonals, weak row
-    diagonal dominance on every row, and at least one strictly diagonally
-    dominant row in every connected component of the nonzero graph. Assumes
-    ``A`` has already passed the symmetry check.
+    Canonicalizes a private CSR copy (summing duplicates and eliminating explicit zeros),
+    computes row off-diagonal sums with ``math.fsum``, and enforces zero dominance deficit
+    (adding half the row asymmetry sum when ``A != A^T``). Returns ``True`` only when every
+    row is weakly diagonally dominant with strictly positive diagonal and every connected
+    component contains at least one strictly diagonally dominant row.
     """
-    A_csr = A.tocsr()
+    A_csr = A.tocsr().astype(np.float64, copy=True)
+    A_csr.sum_duplicates()
+    A_csr.eliminate_zeros()
     n = int(A_csr.shape[0])
     if n == 0:
         return True
@@ -119,15 +123,27 @@ def _is_taussky_spd(A: sp.csr_matrix) -> bool:
 
     off_sum = np.zeros(n, dtype=np.float64)
     for i in range(n):
-        s_off = 0.0
+        off_vals: List[float] = []
         for p in range(indptr[i], indptr[i + 1]):
             if indices[p] != i:
-                s_off += abs(float(data[p]))
-        off_sum[i] = s_off
+                off_vals.append(abs(float(data[p])))
+        off_sum[i] = math.fsum(off_vals)
 
-    if np.any(diag < off_sum - 1e-12 * diag):
+    asym_half = np.zeros(n, dtype=np.float64)
+    diff_sym = (A_csr - A_csr.T).tocsr()
+    diff_sym.sum_duplicates()
+    diff_sym.eliminate_zeros()
+    if diff_sym.nnz > 0:
+        d_ip = diff_sym.indptr
+        d_val = diff_sym.data
+        for i in range(n):
+            row_asym = math.fsum(abs(float(d_val[p])) for p in range(d_ip[i], d_ip[i + 1]))
+            asym_half[i] = 0.5 * row_asym
+
+    req_bound = off_sum + asym_half
+    if np.any(diag < req_bound):
         return False
-    strict = diag > off_sum + 1e-12 * diag
+    strict = diag > req_bound
     if not np.any(strict):
         return False
 

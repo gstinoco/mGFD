@@ -742,6 +742,74 @@ def test_amg_spd_guards_and_pcg_dispatch() -> None:
     assert NativeAMG(A_5pt, device="cpu").is_certified_spd is True
     assert LinearSystemSolver(A_5pt, method="amg", device="cpu").effective_method == "cg"
 
+    # 6. Slightly perturbed 401x401 symmetric indefinite tridiagonal matrix:
+    # q^T A q = -397e-12 for q_i = (-1)^i. Zero-deficit Taussky must reject it.
+    from mGFD.solvers.amg import _is_taussky_spd
+
+    n_tri = 401
+    d_main = np.full(n_tri, 2.0 - 1e-12, dtype=np.float64)
+    d_main[0] = 1.0 + 2e-12
+    d_main[-1] = 1.0
+    d_off = np.ones(n_tri - 1, dtype=np.float64)
+    A_tri = sp.diags([d_off, d_main, d_off], [-1, 0, 1], format="csr")
+    assert _is_taussky_spd(A_tri) is False
+    assert NativeAMG(A_tri, device="cpu").is_certified_spd is False
+    assert LinearSystemSolver(A_tri, method="amg", device="cpu").effective_method == "bicgstab"
+
+
+def test_dirichlet_reduction_csr_storage_invariance_and_lu_reduced_residual() -> None:
+    """
+    Verify explicit stored zeros in Dirichlet rows do not change the active system
+    size, iteration count, or reduced residual, and verify ``spsolve`` reports the
+    Dirichlet-reduced residual rather than the full pinned residual.
+    """
+    from conftest import NESS_CLOUD_PATH
+    from mGFD import compute_neighbors
+    from mGFD.solvers.linear_solvers import LinearSystemSolver
+    from mGFD.spatial import compute_sparse_matrix
+
+    cloud = Cloud.from_file(str(NESS_CLOUD_PATH))
+    p = cloud.p
+    u_ex = lambda x, y: 2.0 * np.exp(2.0 * x + y)
+    f_src = lambda x, y: 10.0 * np.exp(2.0 * x + y)
+    vec = compute_neighbors(p, 25, min_neighbors=20)
+    L_lap = np.array([0.0, 0.0, 2.0, 0.0, 2.0, 0.0], dtype=np.float64)
+    K_raw = compute_sparse_matrix(p, vec, L_lap, spatial_order=4)
+    # Add explicit stored zeros on Dirichlet rows to mirror raw assembly output
+    K_padded = K_raw.copy()
+    is_bnd = p[:, 2] != 0.0
+    b_rhs = np.where(is_bnd, u_ex(p[:, 0], p[:, 1]), f_src(p[:, 0], p[:, 1]))
+
+    K_clean = K_padded.copy()
+    K_clean.sum_duplicates()
+    K_clean.eliminate_zeros()
+
+    ls_pad = LinearSystemSolver(K_padded, method="amg", device="cpu", tol=1e-9, amg_backend="native")
+    ls_cln = LinearSystemSolver(K_clean, method="amg", device="cpu", tol=1e-9, amg_backend="native")
+    assert ls_pad._active_mask is not None and ls_cln._active_mask is not None
+    assert int(np.sum(ls_pad._active_mask)) == int(np.sum(ls_cln._active_mask))
+    assert int(np.sum(ls_pad._active_mask)) == int(np.sum(~is_bnd))
+
+    x_pad, ok_pad, it_pad = ls_pad.solve(b_rhs)
+    x_cln, ok_cln, it_cln = ls_cln.solve(b_rhs)
+    assert ok_pad and ok_cln
+    assert it_pad == it_cln
+    assert np.isclose(ls_pad.last_reduced_residual, ls_cln.last_reduced_residual, rtol=1e-12)
+    assert float(np.max(np.abs(x_pad - x_cln))) < 1e-12
+
+    # Direct LU must compute a distinct Dirichlet-reduced residual (not copy pinned residual)
+    res_lu = Solver(
+        Domain(Cloud.from_array(p.copy()), Dirichlet(u_ex)),
+        PDE.poisson(source=f_src),
+        spatial_order=4,
+        linear_solver="spsolve",
+        verbose=False,
+    ).solve()
+    assert res_lu.converged
+    assert res_lu.reduced_residual is not None and res_lu.reduced_residual < 1e-11
+    assert res_lu.residual is not None
+    assert res_lu.reduced_residual != res_lu.residual
+
 
 @pytest.mark.skipif(not HAS_CUPY, reason="CuPy / CUDA environment not available.")
 def test_cuda_ness_residual_and_cpu_parity() -> None:

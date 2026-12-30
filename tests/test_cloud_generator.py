@@ -367,28 +367,65 @@ def test_hole_identity_reload_and_notch_triangulation(tmp_path: Path) -> None:
 
 def test_patzcuaro_regular_island_component_ids(tmp_path: Path) -> None:
     """
-    Validate that every ``flag == 2`` island node on regular Lake Patzcuaro
+    Validate that every ``flag == 2`` island node on a regular 4-island basin
     carries an island component identifier in ``{2, 3, 4, 5}`` (never ``1``).
+    Uses a self-contained synthetic contour by default; also checks Lake Patzcuaro
+    when ``MGFD_RESEARCH_DATA_DIR`` points to the dataset directory.
     """
+    import os
+
     from mGFD import Cloud
 
-    contour = Path(
-        "/home/gtinoco/Documentos/Codes/mGFD-research/data/Patzcuaro/Patzcuaro_contours.csv"
-    )
-    if not contour.exists():
-        pytest.skip("Lake Patzcuaro contour CSV not present in sibling research workspace.")
-    csv_out = str(tmp_path / "patzcuaro_reg.csv")
-    res = generate_cloud_regular(
-        str(contour),
-        csv_out,
-        cloud_size=0.005,
+    # 1. Self-contained synthetic outer square with 4 interior square islands
+    contour_syn = tmp_path / "synthetic_4islands.csv"
+    rows = ["x,y,region"]
+    outer = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    for x, y in outer:
+        rows.append(f"{x},{y},1")
+    islands = [
+        (0.18, 0.18, 0.34, 0.34),
+        (0.62, 0.18, 0.80, 0.34),
+        (0.18, 0.62, 0.36, 0.80),
+        (0.62, 0.62, 0.82, 0.80),
+    ]
+    for reg_id, (x0, y0, x1, y1) in enumerate(islands, start=2):
+        for x, y in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]:
+            rows.append(f"{x},{y},{reg_id}")
+    contour_syn.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    csv_syn_out = str(tmp_path / "synthetic_4islands_reg.csv")
+    res_syn = generate_cloud_regular(
+        str(contour_syn),
+        csv_syn_out,
+        cloud_size=0.04,
         inside_regions=False,
         preserve_boundary=False,
         save=False,
         show=False,
     )
-    assert res["success"] is True
-    cloud = Cloud.from_file(csv_out)
-    assert cloud.boundary_components is not None
-    hole_ids = set(np.unique(cloud.boundary_components[cloud.p[:, 2] == 2.0]).tolist())
-    assert hole_ids == {2, 3, 4, 5}, f"Unexpected island component IDs: {hole_ids}"
+    assert res_syn["success"] is True
+    cloud_syn = Cloud.from_file(csv_syn_out)
+    assert cloud_syn.boundary_components is not None
+    syn_ids = set(np.unique(cloud_syn.boundary_components[cloud_syn.p[:, 2] == 2.0]).tolist())
+    assert syn_ids == {2, 3, 4, 5}, f"Unexpected synthetic island IDs: {syn_ids}"
+
+    # 2. Optional Lake Patzcuaro check when MGFD_RESEARCH_DATA_DIR is configured
+    data_root = os.environ.get("MGFD_RESEARCH_DATA_DIR")
+    if data_root:
+        contour = Path(data_root) / "Patzcuaro" / "Patzcuaro_contours.csv"
+        if contour.exists():
+            csv_out = str(tmp_path / "patzcuaro_reg.csv")
+            res = generate_cloud_regular(
+                str(contour),
+                csv_out,
+                cloud_size=0.005,
+                inside_regions=False,
+                preserve_boundary=False,
+                save=False,
+                show=False,
+            )
+            assert res["success"] is True
+            cloud = Cloud.from_file(csv_out)
+            assert cloud.boundary_components is not None
+            hole_ids = set(np.unique(cloud.boundary_components[cloud.p[:, 2] == 2.0]).tolist())
+            assert hole_ids == {2, 3, 4, 5}, f"Unexpected island component IDs: {hole_ids}"

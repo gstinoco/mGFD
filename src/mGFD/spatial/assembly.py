@@ -44,7 +44,7 @@ Last Modification:
     December, 2026.
 """
 
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from scipy.sparse import csr_matrix, diags
@@ -370,6 +370,8 @@ def _record_stencil_diagnostics(
     max_normalized_weight_norm: Optional[float] = None,
     max_scaled_weight_node: Optional[int] = None,
     weight_expanded_nodes: int = 0,
+    max_scaled_weight: Optional[float] = None,
+    weight_expanded_rows: Optional[List[int]] = None,
 ) -> None:
     """
     Populate an optional diagnostics dictionary with per-degree counts and weight norms.
@@ -385,12 +387,127 @@ def _record_stencil_diagnostics(
     diagnostics["expanded_nodes"] = int(expanded_nodes)
     diagnostics["min_required_degree"] = int(min_req)
     diagnostics["weight_expanded_nodes"] = int(weight_expanded_nodes)
+    diagnostics["max_scaled_weight"] = (
+        float(max_scaled_weight) if max_scaled_weight is not None else None
+    )
+    diagnostics["weight_expanded_rows"] = (
+        sorted(int(r) for r in weight_expanded_rows) if weight_expanded_rows else []
+    )
     if max_scaled_weight_norm is not None:
         diagnostics["max_scaled_weight_norm"] = float(max_scaled_weight_norm)
     if max_normalized_weight_norm is not None:
         diagnostics["max_normalized_weight_norm"] = float(max_normalized_weight_norm)
     if max_scaled_weight_node is not None:
         diagnostics["max_scaled_weight_node"] = int(max_scaled_weight_node)
+
+
+def _apply_weight_growth_guard(
+    p_np: np.ndarray,
+    vec_eff: np.ndarray,
+    L_np: np.ndarray,
+    diag: np.ndarray,
+    w: np.ndarray,
+    row_degrees: np.ndarray,
+    expanded_rows: Dict[int, Tuple[np.ndarray, np.ndarray, float]],
+    min_req: int,
+    max_scaled_weight: Optional[float],
+    diagnostics: Optional[Dict[str, Any]],
+) -> Tuple[float, float, int, int, List[int]]:
+    """
+    Measure scaled weight growth ``R^r * ||row||_1`` and selectively enlarge high-order rows.
+
+    When ``min_req >= 3`` and ``max_scaled_weight`` is not ``None``, any interior row whose
+    normalized weight norm ``R^r * ||row||_1 / ||L_r||_2`` exceeds the trigger searches wider
+    neighbor stars (``k = 40, 56, 72``) and keeps the candidate with the smallest normalized
+    weight norm even if that best candidate still exceeds the trigger threshold.
+    """
+    m = p_np.shape[0]
+    weight_expanded = 0
+    weight_expanded_indices: List[int] = []
+    max_raw_wn = 0.0
+    max_norm_wn = 0.0
+    max_wn_node = -1
+    inner_rows = np.where(row_degrees > 0)[0]
+    if inner_rows.size == 0 or (
+        diagnostics is None and not (min_req >= 3 and max_scaled_weight is not None)
+    ):
+        return max_raw_wn, max_norm_wn, max_wn_node, weight_expanded, weight_expanded_indices
+
+    op_norm = _operator_top_block_norm(L_np, min_req)
+    r_pow = max(1, min_req)
+    F_react = (
+        float(L_np[14])
+        if L_np.shape[0] >= 15
+        else (float(L_np[5]) if L_np.shape[0] == 6 else 0.0)
+    )
+    enlarge_tree: Optional[cKDTree] = None
+    enlarge_ks = sorted({min(m - 1, 40), min(m - 1, 56), min(m - 1, 72)})
+    deg_w_cands: Tuple[int, ...] = (4, 3) if min_req == 3 else (4,)
+    for i_raw in inner_rows:
+        i_node = int(i_raw)
+        if i_node in expanded_rows:
+            nb_c, yy_c, d_c = expanded_rows[i_node]
+            dx_c = p_np[nb_c, 0] - p_np[i_node, 0]
+            dy_c = p_np[nb_c, 1] - p_np[i_node, 1]
+            r_c = float(np.max(np.hypot(dx_c, dy_c))) if nb_c.size > 0 else 0.0
+            row_l1 = float(np.sum(np.abs(yy_c))) + abs(d_c)
+        else:
+            v_row = vec_eff[i_node]
+            mask_v = v_row != -1
+            if not np.any(mask_v):
+                continue
+            nb_c = v_row[mask_v]
+            dx_c = p_np[nb_c, 0] - p_np[i_node, 0]
+            dy_c = p_np[nb_c, 1] - p_np[i_node, 1]
+            r_c = float(np.max(np.hypot(dx_c, dy_c)))
+            row_l1 = float(np.sum(np.abs(w[i_node, mask_v]))) + abs(float(diag[i_node]))
+        raw_wn = (r_c**r_pow) * row_l1
+        norm_wn = raw_wn / op_norm
+
+        if min_req >= 3 and max_scaled_weight is not None and norm_wn > max_scaled_weight:
+            if enlarge_tree is None:
+                enlarge_tree = cKDTree(p_np[:, :2])
+            best_norm = norm_wn
+            best_raw = raw_wn
+            best_entry: Optional[Tuple[np.ndarray, np.ndarray, float]] = None
+            best_deg = int(row_degrees[i_node])
+            for k_try in enlarge_ks:
+                if k_try <= nb_c.size:
+                    continue
+                _, nb_raw = enlarge_tree.query(p_np[i_node, :2], k=min(k_try + 1, m))
+                nb_arr = np.atleast_1d(np.asarray(nb_raw, dtype=np.int64))
+                nb_arr = nb_arr[nb_arr != i_node][:k_try]
+                if nb_arr.size == 0:
+                    continue
+                dx_e = np.ascontiguousarray(p_np[nb_arr, 0] - p_np[i_node, 0], dtype=np.float64)
+                dy_e = np.ascontiguousarray(p_np[nb_arr, 1] - p_np[i_node, 1], dtype=np.float64)
+                for deg_try in deg_w_cands:
+                    yy_e, ok_e = _solve_taylor_stencil_jit(dx_e, dy_e, L_np, deg_try)
+                    if not ok_e:
+                        continue
+                    r_e = float(np.max(np.hypot(dx_e, dy_e)))
+                    d_e = float(-np.sum(yy_e) + F_react)
+                    raw_e = (r_e**r_pow) * (float(np.sum(np.abs(yy_e))) + abs(d_e))
+                    norm_e = raw_e / op_norm
+                    if norm_e < best_norm:
+                        best_norm = norm_e
+                        best_raw = raw_e
+                        best_entry = (nb_arr, np.asarray(yy_e, dtype=np.float64), d_e)
+                        best_deg = deg_try
+            if best_entry is not None:
+                expanded_rows[i_node] = best_entry
+                row_degrees[i_node] = best_deg
+                raw_wn = best_raw
+                norm_wn = best_norm
+                weight_expanded += 1
+                weight_expanded_indices.append(i_node)
+
+        if norm_wn > max_norm_wn:
+            max_norm_wn = norm_wn
+            max_raw_wn = raw_wn
+            max_wn_node = i_node
+
+    return max_raw_wn, max_norm_wn, max_wn_node, weight_expanded, weight_expanded_indices
 
 
 def _format_failed_nodes_error(failed_idx: np.ndarray, min_req: int, context: str) -> ValueError:
@@ -491,6 +608,7 @@ def compute_K_matvec(
     normals: Optional[np.ndarray] = None,
     spatial_order: int = 2,
     diagnostics: Optional[Dict[str, Any]] = None,
+    max_scaled_weight: Optional[float] = 3e4,
 ) -> Callable[[np.ndarray], np.ndarray]:
     """
     Build a matrix-free callable computing ``K @ x`` via Numba JIT.
@@ -510,7 +628,12 @@ def compute_K_matvec(
     spatial_order : {2, 4}, default=2
         Spatial Taylor reconstruction order.
     diagnostics : dict, optional
-        Mutable dictionary populated with stencil degree and expansion diagnostics.
+        Mutable dictionary populated with stencil degree, expansion, and weight-norm diagnostics.
+    max_scaled_weight : float or None, default=3e4
+        Dimensionless trigger on ``R^r * ||row||_1 / ||L_r||_2`` for selective star enlargement
+        on direct 3rd-/4th-order operators (``min_required_degree >= 3``). Keeps the best
+        improvement across wider stars even if it still exceeds the trigger. Pass ``None`` to
+        disable enlargement.
 
     Returns
     -------
@@ -545,8 +668,31 @@ def compute_K_matvec(
     expanded_rows = _expand_failed_stars(
         p_np, vec_eff, L_np, row_degrees, order_val, min_req, False, "compact matvec assembly"
     )
+    max_raw_wn, max_norm_wn, max_wn_node, weight_expanded, weight_expanded_rows = (
+        _apply_weight_growth_guard(
+            p_np,
+            vec_eff,
+            L_np,
+            diag,
+            w,
+            row_degrees,
+            expanded_rows,
+            min_req,
+            max_scaled_weight,
+            diagnostics,
+        )
+    )
     _record_stencil_diagnostics(
-        diagnostics, row_degrees, expanded_nodes=len(expanded_rows), min_req=min_req
+        diagnostics,
+        row_degrees,
+        expanded_nodes=len(expanded_rows),
+        min_req=min_req,
+        max_scaled_weight_norm=max_raw_wn if max_wn_node >= 0 else None,
+        max_normalized_weight_norm=max_norm_wn if max_wn_node >= 0 else None,
+        max_scaled_weight_node=max_wn_node if max_wn_node >= 0 else None,
+        weight_expanded_nodes=weight_expanded,
+        max_scaled_weight=max_scaled_weight,
+        weight_expanded_rows=weight_expanded_rows,
     )
 
     # 2. Wrap the compiled Numba matvec kernel (with expanded-row overrides) in a closure.
@@ -616,9 +762,11 @@ def compute_sparse_matrix(
         diagnostics (``max_scaled_weight_norm``, ``max_normalized_weight_norm``,
         ``max_scaled_weight_node``).
     max_scaled_weight : float or None, default=3e4
-        Dimensionless upper bound on ``R^r * ||row||_1 / ||L_r||_2`` triggering
-        selective star enlargement for direct 3rd-/4th-order operators
-        (``min_required_degree >= 3``). Pass ``None`` to disable enlargement.
+        Dimensionless trigger on ``R^r * ||row||_1 / ||L_r||_2`` for selective
+        star enlargement on direct 3rd-/4th-order operators
+        (``min_required_degree >= 3``). Retains the candidate with the smallest
+        normalized weight norm across wider stars even if it still exceeds the
+        trigger. Pass ``None`` to disable enlargement.
 
     Returns
     -------
@@ -661,84 +809,20 @@ def compute_sparse_matrix(
 
     # 1c. Measure scaled weight growth R^r * ||row||_1 and selectively enlarge extreme
     # high-order (min_req >= 3) rows when normalized growth exceeds max_scaled_weight.
-    weight_expanded = 0
-    max_raw_wn = 0.0
-    max_norm_wn = 0.0
-    max_wn_node = -1
-    inner_rows = np.where(row_degrees > 0)[0]
-    if inner_rows.size > 0 and (diagnostics is not None or (min_req >= 3 and max_scaled_weight is not None)):
-        op_norm = _operator_top_block_norm(L_np, min_req)
-        r_pow = max(1, min_req)
-        F_react = (
-            float(L_np[14])
-            if L_np.shape[0] >= 15
-            else (float(L_np[5]) if L_np.shape[0] == 6 else 0.0)
+    max_raw_wn, max_norm_wn, max_wn_node, weight_expanded, weight_expanded_rows = (
+        _apply_weight_growth_guard(
+            p_np,
+            vec_eff,
+            L_np,
+            diag,
+            w,
+            row_degrees,
+            expanded_rows,
+            min_req,
+            max_scaled_weight,
+            diagnostics,
         )
-        enlarge_tree: Optional[cKDTree] = None
-        enlarge_ks = sorted({min(m - 1, 40), min(m - 1, 56), min(m - 1, 72)})
-        deg_w_cands: Tuple[int, ...] = (4, 3) if min_req == 3 else (4,)
-        for i_raw in inner_rows:
-            i_node = int(i_raw)
-            if i_node in expanded_rows:
-                nb_c, yy_c, d_c = expanded_rows[i_node]
-                dx_c = p_np[nb_c, 0] - p_np[i_node, 0]
-                dy_c = p_np[nb_c, 1] - p_np[i_node, 1]
-                r_c = float(np.max(np.hypot(dx_c, dy_c))) if nb_c.size > 0 else 0.0
-                row_l1 = float(np.sum(np.abs(yy_c))) + abs(d_c)
-            else:
-                v_row = vec_eff[i_node]
-                mask_v = v_row != -1
-                if not np.any(mask_v):
-                    continue
-                nb_c = v_row[mask_v]
-                dx_c = p_np[nb_c, 0] - p_np[i_node, 0]
-                dy_c = p_np[nb_c, 1] - p_np[i_node, 1]
-                r_c = float(np.max(np.hypot(dx_c, dy_c)))
-                row_l1 = float(np.sum(np.abs(w[i_node, mask_v]))) + abs(float(diag[i_node]))
-            raw_wn = (r_c**r_pow) * row_l1
-            norm_wn = raw_wn / op_norm
-
-            if min_req >= 3 and max_scaled_weight is not None and norm_wn > max_scaled_weight:
-                if enlarge_tree is None:
-                    enlarge_tree = cKDTree(p_np[:, :2])
-                best_norm = norm_wn
-                best_raw = raw_wn
-                best_entry: Optional[Tuple[np.ndarray, np.ndarray, float]] = None
-                best_deg = int(row_degrees[i_node])
-                for k_try in enlarge_ks:
-                    if k_try <= nb_c.size:
-                        continue
-                    _, nb_raw = enlarge_tree.query(p_np[i_node, :2], k=min(k_try + 1, m))
-                    nb_arr = np.atleast_1d(np.asarray(nb_raw, dtype=np.int64))
-                    nb_arr = nb_arr[nb_arr != i_node][:k_try]
-                    if nb_arr.size == 0:
-                        continue
-                    dx_e = np.ascontiguousarray(p_np[nb_arr, 0] - p_np[i_node, 0], dtype=np.float64)
-                    dy_e = np.ascontiguousarray(p_np[nb_arr, 1] - p_np[i_node, 1], dtype=np.float64)
-                    for deg_try in deg_w_cands:
-                        yy_e, ok_e = _solve_taylor_stencil_jit(dx_e, dy_e, L_np, deg_try)
-                        if not ok_e:
-                            continue
-                        r_e = float(np.max(np.hypot(dx_e, dy_e)))
-                        d_e = float(-np.sum(yy_e) + F_react)
-                        raw_e = (r_e**r_pow) * (float(np.sum(np.abs(yy_e))) + abs(d_e))
-                        norm_e = raw_e / op_norm
-                        if norm_e < best_norm:
-                            best_norm = norm_e
-                            best_raw = raw_e
-                            best_entry = (nb_arr, np.asarray(yy_e, dtype=np.float64), d_e)
-                            best_deg = deg_try
-                if best_entry is not None:
-                    expanded_rows[i_node] = best_entry
-                    row_degrees[i_node] = best_deg
-                    raw_wn = best_raw
-                    norm_wn = best_norm
-                    weight_expanded += 1
-
-            if norm_wn > max_norm_wn:
-                max_norm_wn = norm_wn
-                max_raw_wn = raw_wn
-                max_wn_node = i_node
+    )
 
     _record_stencil_diagnostics(
         diagnostics,
@@ -749,6 +833,8 @@ def compute_sparse_matrix(
         max_normalized_weight_norm=max_norm_wn if max_wn_node >= 0 else None,
         max_scaled_weight_node=max_wn_node if max_wn_node >= 0 else None,
         weight_expanded_nodes=weight_expanded,
+        max_scaled_weight=max_scaled_weight,
+        weight_expanded_rows=weight_expanded_rows,
     )
 
     # 2. Sparse CSR assembly

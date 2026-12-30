@@ -46,7 +46,7 @@ $$
 \Lambda_i = \frac{1}{|\Gamma_0|} \sum_{j=1}^{n_i} |\Gamma_j| \le \Lambda_{\max},
 $$
 
-using $\Lambda_{\max} = 6.0$ in the interior and $\Lambda_{\max} = 1.5$ on stars touching Neumann boundary nodes to reduce Schur-complement feedback. When no third- or fourth-derivative terms appear in the operator, any row exceeding this ceiling steps down individually to a 9-monomial cubic stencil and, if required, to the second-order SVD stencil. Because $\Lambda_{\max} > 1$ still permits Gershgorin disks to cross the imaginary axis, this guard filters extreme oscillatory weights; it does not guarantee $\max \operatorname{Re}(\lambda) < 0$ or universal fourth-order global accuracy on every geometry.
+using $\Lambda_{\max} = 6.0$ in the interior (`ORDER4_LEBESGUE_MAX`) and, on the non-ghost algebraic-Neumann path, $\Lambda_{\max} = 1.5$ on stars touching Neumann boundary nodes (`ORDER4_NEUMANN_LEBESGUE_MAX`) to reduce Schur-complement feedback (and `ORDER2_DEG3_LEBESGUE_MAX` on `O2` degree-3 upgrades). When no third- or fourth-derivative terms appear in the operator, any candidate exceeding this ceiling steps down individually to a 9-monomial cubic stencil and, if required, to the final moment-compatible second-order SVD fallback. That degree-2 fallback intentionally bypasses the Lebesgue and diagonal-sign candidate filters so no interior row is dropped. On the default ghost-Neumann path, `assemble_operator_matrix` runs without `bc_types`, and `apply_ghost_neumann` applies its own interior post-pass (`2.5` / `1.5`, Section 4). Because $\Lambda_{\max} > 1$ still permits Gershgorin disks to cross the imaginary axis, this guard filters extreme oscillatory weights; it does not guarantee $\max \operatorname{Re}(\lambda) < 0$ or universal fourth-order global accuracy on every geometry.
 
 ## 4. Ghost-node Neumann elimination
 
@@ -64,7 +64,7 @@ $$
 L_0 u(p_i) = (g_0 - c_i a_0) u_i + \sum_{j \in \mathcal{S}_i} (g_j - c_i a_j) u_j + c_i g_N(p_i), \qquad c_i = \frac{g_*}{a_*}.
 $$
 
-Each row checks physical flux signs, Lebesgue ratio ($\Lambda_i \le 2.5$), and Gershgorin dominance on the Neumann subblock, falling back per row to a zero-sum directional flux stencil on extreme tips. On pure-Neumann stationary systems with a constant nullspace (such as a pure-Neumann Laplacian, which has a zero mode before gauge fixing), `mGFD` pins one reference node ($u(p_0) = 0$) and checks the original unpinned residual separately to flag incompatible flux data (reaction-damped operators such as $\Delta u - u = f$ stay unpinned).
+Each row checks physical flux signs, Lebesgue ratio ($\Lambda_i \le 2.5$), and Gershgorin dominance on the Neumann subblock, falling back per row to a zero-sum directional flux stencil on extreme tips. After assembling those boundary rows, `apply_ghost_neumann` runs a separate interior post-pass capping `O4` interior stars touching ordinary Neumann nodes at $\Lambda_{\max} = 2.5$ (`GHOST_INTERIOR_NEUMANN_LEBESGUE_MAX`) and any interior star touching an algebraic flux fallback at $\Lambda_{\max} = 1.5$ (`GHOST_FALLBACK_INTERIOR_LEBESGUE_MAX`), again stepping down to the unguarded moment-compatible degree-2 fallback when needed. On pure-Neumann stationary systems with a constant nullspace (such as a pure-Neumann Laplacian, which has a zero mode before gauge fixing), `mGFD` pins one reference node ($u(p_0) = 0$) and checks the original unpinned residual separately to flag incompatible flux data (reaction-damped operators such as $\Delta u - u = f$ stay unpinned).
 
 ## 5. Operator-split upwinding
 
