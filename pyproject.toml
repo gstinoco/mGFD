@@ -67,6 +67,7 @@ io = [
     "xarray",
     "pyarrow",
     "openpyxl",
+    "xlrd>=2.0.1",
     "netCDF4",
 ]
 

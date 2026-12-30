@@ -14,6 +14,7 @@ Public API:
     test_reduce_points_by_region                                       Validate uniform region thinning.
     test_cloud_cli_help_and_commands                                   Validate mgfd-cloud CLI help dispatch.
     test_bridson_poisson_minimum_separation_and_classification_parity  Validate Bridson spacing and Numba parity.
+    test_hole_identity_reload_and_notch_triangulation                  Validate hole flag reload, normals, and notch trim.
 
 Credits:
     All the codes presented below were developed by:
@@ -291,8 +292,74 @@ def test_bridson_poisson_minimum_separation_and_classification_parity() -> None:
     geoms = shapely.points(probe[:, 0], probe[:, 1])
     outer_ls = LineString(outer + [outer[0]])
     hole_ls = LineString(hole + [hole[0]])
-    expected_bnd = (shapely.distance(geoms, outer_ls) <= tol) | (
-        shapely.distance(geoms, hole_ls) <= tol
+    expected_outer = shapely.distance(geoms, outer_ls) <= tol
+    expected_hole = shapely.distance(geoms, hole_ls) <= tol
+    labels_shapely = np.full(len(probe), "interior", dtype=object)
+    labels_shapely[expected_hole] = "hole"
+    labels_shapely[expected_outer] = "boundary"
+    assert labels_numba == labels_shapely.tolist()
+
+
+def test_hole_identity_reload_and_notch_triangulation(tmp_path: Path) -> None:
+    """
+    Validate that holes reload with ``flag == 2`` and distinct component IDs,
+    close-boundary normals stay outward on each loop, and concave notch
+    triangulation rejects exterior centroids.
+    """
+    from mGFD import Cloud
+    from mGFD.utils.core_utils import get_valid_triangulation
+
+    # 1. Generate outer + hole contour with inside_regions=False and reload via Cloud.from_file
+    csv_in = str(tmp_path / "annulus_in.csv")
+    csv_out = str(tmp_path / "annulus_out.csv")
+    outer = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    inner = [(0.35, 0.35), (0.65, 0.35), (0.65, 0.65), (0.35, 0.65)]
+    with open(csv_in, "w", encoding="utf-8") as f:
+        f.write("x,y,region\n")
+        for x, y in outer:
+            f.write(f"{x},{y},1\n")
+        for x, y in inner:
+            f.write(f"{x},{y},2\n")
+
+    res = generate_cloud_regular(csv_in, csv_out, inside_regions=False, cloud_size=0.05, save=False)
+    assert res["success"] is True
+
+    cloud = Cloud.from_file(csv_out)
+    assert int(np.sum(cloud.p[:, 2] == 1.0)) > 0
+    assert int(np.sum(cloud.p[:, 2] == 2.0)) > 0
+    assert cloud.boundary_components is not None
+    assert set(np.unique(cloud.boundary_components[cloud.p[:, 2] == 2.0]).tolist()) == {2}
+
+    # Hole normals must point inward toward hole center (0.5, 0.5), i.e., outward from fluid
+    norms = cloud.estimate_normals()
+    hole_mask = cloud.p[:, 2] == 2.0
+    to_center = np.array([0.5, 0.5]) - cloud.p[hole_mask, :2]
+    assert bool(np.all(np.sum(norms[hole_mask] * to_center, axis=1) > 0.0))
+
+    # 2. Synthetic concave notch polygon: zero retained triangle centroids outside domain
+    notch_poly = Polygon(
+        [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.62, 1.0),
+            (0.62, 0.45),
+            (0.38, 0.45),
+            (0.38, 1.0),
+            (0.0, 1.0),
+        ]
     )
-    labels_shapely = np.where(expected_bnd, "boundary", "interior").tolist()
-    assert labels_numba == labels_shapely
+    notch_in = str(tmp_path / "notch_in.csv")
+    notch_out = str(tmp_path / "notch_out.csv")
+    with open(notch_in, "w", encoding="utf-8") as f:
+        f.write("x,y,region\n")
+        for x, y in list(notch_poly.exterior.coords)[:-1]:
+            f.write(f"{x},{y},1\n")
+    res_n = generate_cloud_regular(notch_in, notch_out, cloud_size=0.04, save=False)
+    assert res_n["success"] is True
+    p_n = Cloud.from_file(notch_out).p
+    tris = get_valid_triangulation(p_n)
+    assert tris is not None and len(tris) > 0
+    centroids = p_n[tris, :2].mean(axis=1)
+    outside = int(np.sum(~shapely.contains_xy(notch_poly, centroids[:, 0], centroids[:, 1])))
+    assert outside == 0, f"Retained {outside} triangles with centroids outside notch polygon"

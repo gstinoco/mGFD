@@ -42,8 +42,10 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
+import shapely
 from scipy.spatial import Delaunay, cKDTree
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 
 def poly_area(x: Union[np.ndarray, Any], y: Union[np.ndarray, Any]) -> float:
@@ -65,14 +67,15 @@ def poly_area(x: Union[np.ndarray, Any], y: Union[np.ndarray, Any]) -> float:
     return float(0.5 * np.abs(np.dot(x_arr, np.roll(y_arr, 1)) - np.dot(y_arr, np.roll(x_arr, 1))))
 
 
-def _extract_boundary_loops(
+def _extract_boundary_loops_with_polys(
     xy_bnd: np.ndarray, min_loop: int = 10
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, List[Any]]:
     """
-    Partition unordered boundary coordinates into closed 2-regular loops.
+    Partition unordered boundary coordinates into closed loops and Shapely polygons.
 
     Chains boundary nodes with shortest-edge Delaunay edges to separate the outer
-    perimeter from nested interior islands, and flags which loops are islands.
+    perimeter from nested interior islands, flags which loops are islands, and
+    returns the reconstructed polygon for each component.
 
     Parameters
     ----------
@@ -87,11 +90,13 @@ def _extract_boundary_loops(
         Component index per boundary node.
     is_island : ndarray of bool, shape (n_comp,)
         Boolean mask flagging interior island components.
+    comp_polys : list of shapely.geometry.Polygon or None
+        Reconstructed closed polygon per component (``None`` if degenerate).
     """
     # 1. Build sorted Delaunay candidate edges and initialize union-find state
     n = len(xy_bnd)
     if n < 3:
-        return np.zeros(n, dtype=np.int32), np.zeros(1, dtype=bool)
+        return np.zeros(n, dtype=np.int32), np.zeros(1, dtype=bool), [None]
 
     try:
         bs = Delaunay(xy_bnd).simplices
@@ -99,7 +104,7 @@ def _extract_boundary_loops(
             np.sort(np.vstack([bs[:, [0, 1]], bs[:, [1, 2]], bs[:, [2, 0]]]), axis=1), axis=0
         )
     except Exception:
-        return np.zeros(n, dtype=np.int32), np.zeros(1, dtype=bool)
+        return np.zeros(n, dtype=np.int32), np.zeros(1, dtype=bool), [None]
 
     lens = np.hypot(
         xy_bnd[raw[:, 0], 0] - xy_bnd[raw[:, 1], 0],
@@ -220,6 +225,16 @@ def _extract_boundary_loops(
                 is_island[i] = True
                 break
 
+    return labels, is_island, comp_polys
+
+
+def _extract_boundary_loops(
+    xy_bnd: np.ndarray, min_loop: int = 10
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Partition unordered boundary coordinates into closed loops and island flags.
+    """
+    labels, is_island, _ = _extract_boundary_loops_with_polys(xy_bnd, min_loop=min_loop)
     return labels, is_island
 
 
@@ -339,7 +354,7 @@ def get_valid_triangulation(
 
             # Recover narrow water channels between distinct boundary loops
             bnd_idx = np.where(~int_mask)[0]
-            b_labels, is_isl = _extract_boundary_loops(xy[bnd_idx])
+            b_labels, is_isl, comp_polys = _extract_boundary_loops_with_polys(xy[bnd_idx])
             if np.any(is_isl):
                 g_comp = np.full(len(xy), -1, dtype=np.int32)
                 g_comp[bnd_idx] = b_labels
@@ -363,6 +378,33 @@ def get_valid_triangulation(
                 ok_nb = nk >= 0
                 adj_valid[ok_nb] |= valid_mask[nk[ok_nb]]
             valid_mask |= (~valid_mask) & (n_hull_edges == 2) & adj_valid & (max_e < 2.2 * h_int)
+
+            # Reject exterior triangles spanning concave notches or islands using
+            # reconstructed boundary polygons when they cover >= 90% of interior nodes.
+            outer_polys = [
+                poly for cid, poly in enumerate(comp_polys) if poly is not None and not is_isl[cid]
+            ]
+            if outer_polys and np.any(valid_mask):
+                island_polys = [
+                    poly for cid, poly in enumerate(comp_polys) if poly is not None and is_isl[cid]
+                ]
+                domain_poly = unary_union(outer_polys)
+                if island_polys:
+                    domain_poly = domain_poly.difference(unary_union(island_polys))
+                domain_poly = domain_poly.buffer(0)
+                if (not domain_poly.is_empty) and domain_poly.area > 0.0:
+                    in_cov = float(
+                        np.mean(
+                            shapely.contains_xy(domain_poly, xy[int_mask, 0], xy[int_mask, 1])
+                        )
+                    )
+                    if in_cov >= 0.90:
+                        cand_idx = np.where(valid_mask)[0]
+                        centroids = pts[cand_idx].mean(axis=1)
+                        inside_c = shapely.contains_xy(
+                            domain_poly, centroids[:, 0], centroids[:, 1]
+                        )
+                        valid_mask[cand_idx[~inside_c]] = False
         else:
             d1 = tree.query(xy, k=2)[0][:, 1]
             h_med = float(np.median(d1))

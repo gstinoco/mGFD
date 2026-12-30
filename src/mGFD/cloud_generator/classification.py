@@ -95,6 +95,7 @@ def classify_nodes(
         np.minimum(np.abs(py - global_min_y), np.abs(global_max_y - py)),
     )
     is_boundary_mask = bbox_dist <= boundary_tolerance
+    is_hole_mask = np.zeros(len(points_array), dtype=bool)
 
     # 2. Parallel Numba exact point-to-segment distance check for each region contour
     if original_regions_contours:
@@ -118,7 +119,12 @@ def classify_nodes(
             if inside_regions:
                 target_region = 1 if idx == 0 else idx + 1
                 is_boundary_mask |= (regions_array == target_region) & near_contour
-            else:
+            elif idx == 0:
                 is_boundary_mask |= near_contour
+            else:
+                is_hole_mask |= near_contour
 
-    return np.where(is_boundary_mask, "boundary", "interior").tolist()
+    labels = np.full(len(points_array), "interior", dtype=object)
+    labels[is_hole_mask] = "hole"
+    labels[is_boundary_mask] = "boundary"
+    return labels.tolist()

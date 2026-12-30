@@ -117,10 +117,11 @@ def create_visualization(
         # graphics while avoiding multi-megabyte XML marker bloat above 10,000 nodes.
         rasterize_pts = len(points) > 10_000
 
-        # 2. Plot boundary nodes above interior nodes (higher zorder) per region.
+        # 2. Plot boundary nodes (outer and holes) above interior nodes per region.
+        bnd_labels = np.isin(classifications_arr, ["boundary", "hole"])
         for region_id in sorted(set(regions_list)):
             region_mask = regions_arr == region_id
-            boundary_mask = region_mask & (classifications_arr == "boundary")
+            boundary_mask = region_mask & bnd_labels
             if np.any(boundary_mask):
                 boundary_pts = points[boundary_mask]
                 color_idx = (region_id - 1) % len(_BOUNDARY_COLORS)
@@ -136,7 +137,7 @@ def create_visualization(
                     rasterized=rasterize_pts,
                 )
 
-            interior_mask = region_mask & (classifications_arr != "boundary")
+            interior_mask = region_mask & (~bnd_labels)
             if np.any(interior_mask):
                 interior_pts = points[interior_mask]
                 color_idx = (region_id - 1) % len(_INTERIOR_COLORS)

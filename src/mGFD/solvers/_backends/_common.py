@@ -11,7 +11,8 @@ Public API:
     import_cupy                     Lazy CuPy importer with actionable GPU install message.
     make_step_solver                Build reusable CPU/CUDA per-step linear solver for transients.
     classify_nodes                  Classify interior, Dirichlet, and Neumann node masks.
-    apply_pure_neumann_gauge        Pin reference node u(p_0) = 0 for pure Neumann systems.
+    has_constant_nullspace          Check whether a sparse operator annihilates constants.
+    apply_pure_neumann_gauge        Pin reference node u(p_0) = 0 for singular Neumann systems.
     call_field_callable             Dispatch (x, y[, t[, coef]][, nx, ny]) user callables cleanly.
     evaluate_stationary_dirichlet   Evaluate stationary Dirichlet values on boundary nodes.
     evaluate_nodal_field            Evaluate initial condition or velocity u(x, y, t_0) on nodes.
@@ -160,7 +161,16 @@ def make_step_solver(
     if cfg.device == "cpu":
         if solver_name == "spsolve":
             solve_lu = factorized(A.tocsc())
-            return lambda rhs, _x0: (solve_lu(rhs), True, 1)
+
+            def _cpu_lu_step(rhs: Any, _x0: Any) -> Tuple[Any, bool, int]:
+                sol = solve_lu(rhs)
+                return sol, bool(np.all(np.isfinite(sol))), 1
+
+            setattr(_cpu_lu_step, "effective_method", "spsolve")
+            setattr(_cpu_lu_step, "effective_preconditioner", "none")
+            setattr(_cpu_lu_step, "amg_engine", None)
+            setattr(_cpu_lu_step, "get_graph_stats", lambda: (False, 0, None))
+            return _cpu_lu_step
         lin_cpu = LinearSystemSolver(
             A,
             method=solver_name,
@@ -172,7 +182,19 @@ def make_step_solver(
             verbose=cfg.verbose,
             allow_parallel_spmv=cfg.allow_parallel_spmv,
         )
-        return lambda rhs, x0: lin_cpu.solve(rhs, x0=x0)
+
+        def _cpu_iter_step(rhs: Any, x0: Any) -> Tuple[Any, bool, int]:
+            return lin_cpu.solve(rhs, x0=x0)
+
+        setattr(_cpu_iter_step, "effective_method", lin_cpu.effective_method)
+        setattr(_cpu_iter_step, "effective_preconditioner", lin_cpu.effective_preconditioner)
+        setattr(_cpu_iter_step, "amg_engine", lin_cpu.amg_engine)
+        setattr(
+            _cpu_iter_step,
+            "get_graph_stats",
+            lambda: (lin_cpu.cuda_graph_captured, lin_cpu.cuda_graph_replays, lin_cpu.max_coarse_size),
+        )
+        return _cpu_iter_step
 
     # 2. CUDA execution branch (system matrix and iterates remain resident in GPU VRAM).
     # When default spsolve is requested on GPU without a preconditioner, run Jacobi-scaled
@@ -212,6 +234,14 @@ def make_step_solver(
             sol, info, n_it = gpu_ws.solve_bicgstab(rhs, x0, cfg.tol, max_it)
             return sol, (info == 0), n_it
 
+        setattr(_gpu_bicgstab_step, "effective_method", "bicgstab")
+        setattr(_gpu_bicgstab_step, "effective_preconditioner", "jacobi")
+        setattr(_gpu_bicgstab_step, "amg_engine", None)
+        setattr(
+            _gpu_bicgstab_step,
+            "get_graph_stats",
+            lambda: (gpu_ws.cuda_graph_captured, gpu_ws.cuda_graph_replays, None),
+        )
         return _gpu_bicgstab_step
 
     eff_method = "bicgstab" if solver_name == "spsolve" else solver_name
@@ -225,7 +255,19 @@ def make_step_solver(
         amg_backend=cfg.amg_backend,
         verbose=cfg.verbose,
     )
-    return lambda rhs, x0: lin_gpu.solve(rhs, x0=x0)
+
+    def _gpu_iter_step(rhs: Any, x0: Any) -> Tuple[Any, bool, int]:
+        return lin_gpu.solve(rhs, x0=x0)
+
+    setattr(_gpu_iter_step, "effective_method", lin_gpu.effective_method)
+    setattr(_gpu_iter_step, "effective_preconditioner", lin_gpu.effective_preconditioner)
+    setattr(_gpu_iter_step, "amg_engine", lin_gpu.amg_engine)
+    setattr(
+        _gpu_iter_step,
+        "get_graph_stats",
+        lambda: (lin_gpu.cuda_graph_captured, lin_gpu.cuda_graph_replays, lin_gpu.max_coarse_size),
+    )
+    return _gpu_iter_step
 
 
 def classify_nodes(
@@ -273,6 +315,46 @@ def classify_nodes(
     )
 
 
+def has_constant_nullspace(
+    K: csr_matrix,
+    operator: Optional[np.ndarray] = None,
+    tol: float = 1e-10,
+) -> bool:
+    """
+    Check whether ``K`` has a constant nullspace (``K @ 1 == 0``).
+
+    Parameters
+    ----------
+    K : scipy.sparse.csr_matrix, shape (m, m)
+        Assembled sparse system matrix.
+    operator : ndarray of float, optional
+        Differential operator coefficient vector used to detect nonzero reaction terms.
+    tol : float, default=1e-10
+        Relative row-residual tolerance for declaring a constant nullspace.
+
+    Returns
+    -------
+    is_singular : bool
+        ``True`` if no nonzero zero-order reaction term is present and ``K @ 1``
+        vanishes within ``tol`` relative to each row's L1 norm.
+    """
+    if operator is not None:
+        op_arr = np.asarray(operator, dtype=np.float64).ravel()
+        f_react = (
+            float(op_arr[14])
+            if op_arr.size >= 15
+            else (float(op_arr[5]) if op_arr.size == 6 else 0.0)
+        )
+        if abs(f_react) > 1e-12:
+            return False
+    m = int(K.shape[0])
+    if m == 0:
+        return False
+    k_ones = np.abs(np.asarray(K @ np.ones(m, dtype=np.float64), dtype=np.float64).ravel())
+    row_l1 = np.asarray(np.abs(K).sum(axis=1), dtype=np.float64).ravel()
+    return bool(float(np.max(k_ones / np.maximum(row_l1, 1.0))) <= tol)
+
+
 def apply_pure_neumann_gauge(
     K: csr_matrix,
     R: np.ndarray,
@@ -280,9 +362,10 @@ def apply_pure_neumann_gauge(
     is_diri: np.ndarray,
     verbose: bool = False,
     log: Optional[logging.Logger] = None,
+    operator: Optional[np.ndarray] = None,
 ) -> Tuple[csr_matrix, np.ndarray]:
     """
-    Pin reference gauge ``u(p_0) = 0`` when a stationary PDE has pure Neumann boundaries.
+    Pin reference gauge ``u(p_0) = 0`` when a pure-Neumann PDE has a constant nullspace.
 
     Parameters
     ----------
@@ -298,6 +381,8 @@ def apply_pure_neumann_gauge(
         Emit an info log when gauge pinning is applied.
     log : logging.Logger, optional
         Logger used when ``verbose=True``.
+    operator : ndarray of float, optional
+        Differential operator coefficient vector checked for reaction terms.
 
     Returns
     -------
@@ -306,12 +391,12 @@ def apply_pure_neumann_gauge(
     R_out : ndarray of float, shape (m,)
         Corresponding right-hand side vector.
     """
-    # Pure-Neumann stationary PDEs are defined only up to an additive constant;
-    # replacing row 0 with u(p_0) = 0 removes the 1D constant nullspace.
-    if has_neumann and not np.any(is_diri):
+    # Pin row 0 only when pure-Neumann boundaries leave a constant nullspace;
+    # reaction-damped systems such as (Delta u - u = -1) are uniquely solvable.
+    if has_neumann and not np.any(is_diri) and has_constant_nullspace(K, operator=operator):
         if verbose and log is not None:
             log.info(
-                "\tPure Neumann problem detected: pinning gauge u(p_0) = 0.0 to fix nullspace."
+                "\tPure Neumann constant nullspace detected: pinning gauge u(p_0) = 0.0."
             )
         K_lil = K.tolil()
         K_lil[0, :] = 0.0

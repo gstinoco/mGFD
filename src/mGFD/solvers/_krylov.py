@@ -52,12 +52,15 @@ Last Modification:
     December, 2026.
 """
 
+import logging
 import math
 from typing import Any, Callable, Optional, Tuple
 
 import numba as nb
 import numpy as np
 import scipy.sparse as sp
+
+logger = logging.getLogger(__name__)
 
 try:
     from scipy.sparse._sparsetools import csr_matvec as _scipy_csr_matvec
@@ -1800,6 +1803,8 @@ class CUDAKrylovWorkspace:
         self._g_z: Any = None
         self._g_sc: Any = None
         self._g_stride: int = 4
+        self.cuda_graph_captured: bool = False
+        self.cuda_graph_replays: int = 0
 
         # 3. Capture a multi-iteration Jacobi/unpreconditioned BiCGSTAB block as a CUDA Graph
         if self.precond_kind in ("none", "jacobi") and self.M_fn is None and self.n > 0:
@@ -1938,8 +1943,15 @@ class CUDAKrylovWorkspace:
                     graph = cap_stream.end_capture()
                 cap_stream.synchronize()
                 self._bicg_graph = graph
-            except Exception:
+                self.cuda_graph_captured = True
+                logger.debug(
+                    f"\tCUDA BiCGSTAB graph captured (n={self.n}, stride={stride}, "
+                    f"precond={self.precond_kind})."
+                )
+            except Exception as exc:
                 self._bicg_graph = None
+                self.cuda_graph_captured = False
+                logger.debug(f"\tCUDA BiCGSTAB graph capture fell back to eager mode: {exc}")
 
     def _apply_M(self, vec: Any) -> Any:
         """
@@ -2034,6 +2046,7 @@ class CUDAKrylovWorkspace:
             x_best_g: Optional[Any] = self._g_x.copy() if track_best else None
             while it + stride <= max_it:
                 self._bicg_graph.launch()
+                self.cuda_graph_replays += 1
                 it += stride
                 h = self._g_sc.get()
                 rn2_host = float(h[7])

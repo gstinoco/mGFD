@@ -327,6 +327,9 @@ class LinearSystemSolver:
         self._cpu_krylov: Optional[CPUKrylovWorkspace] = None
         self._cuda_krylov: Optional[CUDAKrylovWorkspace] = None
         self._effective_krylov: str = self.method
+        self.effective_method: str = self.method
+        self.effective_preconditioner: str = "none" if self.method == "spsolve" else self.preconditioner
+        self._require_spd_amg: bool = False
 
         # 2. Direct sparse LU path
         if self.method == "spsolve":
@@ -360,29 +363,54 @@ class LinearSystemSolver:
         self._A_act_diri = A_act_diri
         self._A_pos_cpu = A_pos
 
-        # 4. Symmetry detection for CG / AMG Krylov dispatch
+        # 4. Symmetry and SPD-preconditioner admissibility checks for CG / AMG dispatch
         diff_sym = A_pos - A_pos.T
         if diff_sym.nnz == 0:
             is_sym = True
         else:
             norm_a = float(spla.norm(A_pos))
             is_sym = float(spla.norm(diff_sym)) <= 1e-10 * max(norm_a, 1e-30)
+        has_pos_diag = bool(np.all(np.asarray(A_pos.diagonal(), dtype=np.float64) > 1e-15))
 
         if self.method == "amg":
-            self._effective_krylov = "cg" if is_sym else "bicgstab"
-        elif self.method == "cg" and not is_sym:
-            if self.verbose:
-                logger.warning(
-                    "\tReduced system is non-symmetric; delegating from CG to BiCGSTAB "
-                    "with the same preconditioner."
-                )
-            self._effective_krylov = "bicgstab"
+            self._effective_krylov = "cg" if (is_sym and has_pos_diag) else "bicgstab"
+        elif self.method == "cg":
+            if (not is_sym) or (not has_pos_diag) or (self.preconditioner == "ilu"):
+                if self.verbose:
+                    if self.preconditioner == "ilu":
+                        reason = "ILU preconditioner is not guaranteed SPD"
+                    elif not is_sym:
+                        reason = "reduced system is non-symmetric"
+                    else:
+                        reason = "reduced system has non-positive diagonal"
+                    logger.warning(
+                        f"\t{reason}; delegating from CG to BiCGSTAB with the same preconditioner."
+                    )
+                self._effective_krylov = "bicgstab"
+            else:
+                self._effective_krylov = "cg"
         else:
             self._effective_krylov = self.method
+
+        self._require_spd_amg = bool(
+            self._effective_krylov == "cg" and self.preconditioner == "amg"
+        )
 
         # 5. Build preconditioner and reusable fused Krylov workspace once on target hardware
         if self.device == "cpu":
             self._M_op = self._build_preconditioner_cpu(A_pos)
+            native_amg = getattr(self._M_op, "_native_amg", None)
+            if (
+                self._effective_krylov == "cg"
+                and native_amg is not None
+                and not native_amg.is_spd_compatible
+            ):
+                if self.verbose:
+                    logger.warning(
+                        "\tNativeAMG preconditioner is not certified SPD; "
+                        "delegating from CG to BiCGSTAB."
+                    )
+                self._effective_krylov = "bicgstab"
             if self._effective_krylov in ("cg", "bicgstab"):
                 diag_p = np.asarray(A_pos.diagonal(), dtype=np.float64)
                 diag_inv_p = np.where(np.abs(diag_p) > 1e-15, 1.0 / diag_p, 1.0)
@@ -404,6 +432,13 @@ class LinearSystemSolver:
             self._active_idx_gpu = cp.where(cp.asarray(active_mask))[0]
             self._diri_idx_gpu = cp.where(cp.asarray(is_diri))[0]
             self._M_op = self._build_preconditioner_cuda(A_pos)
+            native_amg = getattr(self._M_op, "_native_amg", None)
+            if (
+                self._effective_krylov == "cg"
+                and native_amg is not None
+                and not native_amg.is_spd_compatible
+            ):
+                self._effective_krylov = "bicgstab"
             if self._effective_krylov in ("cg", "bicgstab"):
                 diag_p = np.asarray(A_pos.diagonal(), dtype=np.float64)
                 diag_inv_gpu = cp.asarray(
@@ -422,6 +457,42 @@ class LinearSystemSolver:
                     diag_inv_gpu=diag_inv_gpu,
                     check_every=stride,
                 )
+
+        self.effective_method = self._effective_krylov
+        if self.preconditioner == "amg" and self.amg_engine is not None:
+            self.effective_preconditioner = f"amg({self.amg_engine})"
+        else:
+            self.effective_preconditioner = self.preconditioner
+
+    @property
+    def cuda_graph_captured(self) -> bool:
+        """
+        Return ``True`` if an AMG or BiCGSTAB CUDA Graph was captured for replay.
+        """
+        native_amg = getattr(self._M_op, "_native_amg", None)
+        amg_cap = bool(getattr(native_amg, "cuda_graph_captured", False))
+        kry_cap = bool(getattr(self._cuda_krylov, "cuda_graph_captured", False))
+        return amg_cap or kry_cap
+
+    @property
+    def cuda_graph_replays(self) -> int:
+        """
+        Return total CUDA Graph launches across ``NativeAMG`` and ``CUDAKrylovWorkspace``.
+        """
+        native_amg = getattr(self._M_op, "_native_amg", None)
+        amg_rep = int(getattr(native_amg, "cuda_graph_replays", 0))
+        kry_rep = int(getattr(self._cuda_krylov, "cuda_graph_replays", 0))
+        return amg_rep + kry_rep
+
+    @property
+    def max_coarse_size(self) -> Optional[int]:
+        """
+        Return coarsest-level size when using ``NativeAMG``, else ``None``.
+        """
+        native_amg = getattr(self._M_op, "_native_amg", None)
+        if native_amg is None:
+            return None
+        return int(getattr(native_amg, "max_coarse_size", 0))
 
     def _build_preconditioner_cpu(self, A_pos: sp.csr_matrix) -> Any:
         """
@@ -464,7 +535,11 @@ class LinearSystemSolver:
         # 3. Build Algebraic Multigrid preconditioner
         if self.preconditioner == "amg":
             M_amg, engine = _build_amg_preconditioner(
-                A_pos, device="cpu", amg_backend=self.amg_backend, verbose=self.verbose
+                A_pos,
+                device="cpu",
+                amg_backend=self.amg_backend,
+                verbose=self.verbose,
+                require_spd=self._require_spd_amg,
             )
             self.amg_engine = engine
             return M_amg
@@ -519,7 +594,11 @@ class LinearSystemSolver:
         # 3. Build GPU Algebraic Multigrid preconditioner
         if self.preconditioner == "amg":
             M_amg, engine = _build_amg_preconditioner(
-                A_pos, device="cuda", amg_backend=self.amg_backend, verbose=self.verbose
+                A_pos,
+                device="cuda",
+                amg_backend=self.amg_backend,
+                verbose=self.verbose,
+                require_spd=self._require_spd_amg,
             )
             self.amg_engine = engine
             return M_amg

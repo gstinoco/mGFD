@@ -14,10 +14,11 @@ Public API:
     ORDER4_LEBESGUE_MAX             Lebesgue stability limit for interior 4th-order diffusive stars.
     ORDER4_NEUMANN_LEBESGUE_MAX     Tighter Lebesgue limit on stars touching Neumann boundary nodes.
     _parse_spatial_order            Validate spatial_order in {2, 4}.
+    _min_required_degree_jit        Return lowest Taylor degree needed for nonzero terms in L.
     _solve_taylor_stencil_jit       Unified row-scaled SVD solver for Taylor degree 2, 3, or 4.
     _solve_high_order_stencil_jit   Lebesgue-stabilized O(h^4) -> O(h^3) cascade solver.
     _solve_neumann_stencil_jit      Directional Neumann boundary normal-derivative stencil solver.
-    _compute_cloud_stencil_jit      Parallel compact stencil builder returning (diag, w).
+    _compute_cloud_stencil_jit      Parallel compact stencil builder returning (diag, w, degrees).
     _compute_K_matvec_numba         Parallel matrix-free stencil application y = K @ x.
 
 Credits:
@@ -86,6 +87,37 @@ def _parse_spatial_order(spatial_order: int) -> int:
             f"Unsupported spatial_order={order_int}. Supported orders: {SUPPORTED_SPATIAL_ORDERS}"
         )
     return order_int
+
+
+@nb.njit(cache=True)
+def _min_required_degree_jit(L: np.ndarray) -> int:
+    """
+    Return the minimum Taylor polynomial degree needed to represent all nonzero terms in ``L``.
+
+    Parameters
+    ----------
+    L : ndarray of float, shape (k,)
+        Differential operator vector (5, 6, 14, or 15 entries).
+
+    Returns
+    -------
+    min_degree : int
+        Minimum polynomial degree in ``{1, 2, 3, 4}``.
+    """
+    n_len = L.shape[0]
+    if n_len >= 14:
+        for k in range(9, 14):
+            if L[k] != 0.0:
+                return 4
+    if n_len >= 9:
+        for k in range(5, 9):
+            if L[k] != 0.0:
+                return 3
+    if n_len >= 5:
+        for k in range(2, 5):
+            if L[k] != 0.0:
+                return 2
+    return 1
 
 
 @nb.njit(cache=True, fastmath=True)
@@ -174,9 +206,10 @@ def _solve_taylor_stencil_jit(
         Lh[2] = L[2] * inv_R2
         Lh[3] = L[3] * inv_R2
         Lh[4] = L[4] * inv_R2
-        if degree == 4 and L.shape[0] >= 14:
+        if degree >= 3 and L.shape[0] >= 9:
             for k in range(5, 9):
                 Lh[k] = L[k] * inv_R3
+        if degree == 4 and L.shape[0] >= 14:
             for k in range(9, 14):
                 Lh[k] = L[k] * inv_R4
 
@@ -197,6 +230,23 @@ def _solve_taylor_stencil_jit(
     for j in range(nvec_i):
         if not np.isfinite(YY_raw[j]):
             return YY_out, False
+
+    # 5. Verify scaled moment reproduction residual for high-order fits
+    if degree >= 3:
+        lh_sq = 0.0
+        res_sq = 0.0
+        for k in range(n_terms):
+            lh_sq += Lh[k] * Lh[k]
+            mk = 0.0
+            for j in range(nvec_i):
+                mk += Mh[k, j] * YY_raw[j]
+            diff = mk - Lh[k]
+            res_sq += diff * diff
+        lh_norm = np.sqrt(lh_sq)
+        if np.sqrt(res_sq) > 1e-6 * max(lh_norm, 1e-30):
+            return YY_out, False
+
+    for j in range(nvec_i):
         YY_out[j] = YY_raw[j]
     return YY_out, True
 
@@ -237,13 +287,13 @@ def _solve_high_order_stencil_jit(
     L: np.ndarray,
     max_lebesgue: float = ORDER4_LEBESGUE_MAX,
     diag_sign_guard: int = 0,
-) -> Tuple[np.ndarray, bool]:
+) -> Tuple[np.ndarray, int]:
     """
     Solve high-order Taylor stencil coefficients with spectral Lebesgue cascading.
 
     Attempts a 4th-order (14-monomial) stencil and steps down to 3rd-order
-    (9-monomial) on unstable one-sided stars, returning ``ok=False`` so the
-    caller can fall back to 2nd order when both exceed ``max_lebesgue``.
+    (9-monomial) on unstable one-sided stars only when the operator does not
+    contain nonzero 4th-derivative terms. Returns ``deg_used=0`` on failure.
 
     Parameters
     ----------
@@ -262,8 +312,8 @@ def _solve_high_order_stencil_jit(
     -------
     YY : ndarray of float, shape (nvec_i,)
         Computed neighbor stencil coefficients (zeros on failure).
-    ok : bool
-        ``True`` if a 4th- or 3rd-order stencil satisfied the stability guard.
+    deg_used : int
+        Polynomial degree achieved (``4``, ``3``, or ``0`` on failure).
     """
     # Determine whether the Lebesgue stability guard applies (positive-elliptic
     # operators require a negative diagonal; explicit upwind advection sets diag_sign_guard).
@@ -280,18 +330,20 @@ def _solve_high_order_stencil_jit(
         )
         req_sign = -1.0
 
+    min_req = _min_required_degree_jit(L)
+
     # 1. Attempt 4th-order (14-monomial) stencil
     YY_o4, ok_o4 = _solve_taylor_stencil_jit(dx, dy, L, 4)
     if ok_o4 and ((not check_lebesgue) or _passes_lebesgue_jit(YY_o4, req_sign, max_lebesgue)):
-        return YY_o4, True
+        return YY_o4, 4
 
-    # 2. Step down to 3rd-order (9-monomial) stencil on unstable one-sided stars
-    if check_lebesgue:
+    # 2. Step down to 3rd-order (9-monomial) only if no 4th-derivative terms exist
+    if min_req <= 3 and (check_lebesgue or min_req == 3):
         YY_o3, ok_o3 = _solve_taylor_stencil_jit(dx, dy, L, 3)
-        if ok_o3 and _passes_lebesgue_jit(YY_o3, req_sign, max_lebesgue):
-            return YY_o3, True
+        if ok_o3 and ((not check_lebesgue) or _passes_lebesgue_jit(YY_o3, req_sign, max_lebesgue)):
+            return YY_o3, 3
 
-    return np.zeros(dx.shape[0], dtype=np.float64), False
+    return np.zeros(dx.shape[0], dtype=np.float64), 0
 
 
 @nb.njit(cache=True, fastmath=True)
@@ -442,9 +494,9 @@ def _compute_cloud_stencil_jit(
     diag_sign_guard: int = 0,
     neumann_lebesgue_max: float = NEUMANN_LEBESGUE_MAX,
     allow_deg3_o2: bool = True,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Compute the compact stencil representation ``(diag, w)`` for all nodes in parallel.
+    Compute the compact stencil representation ``(diag, w, row_degrees)`` for all nodes.
 
     Parameters
     ----------
@@ -475,13 +527,17 @@ def _compute_cloud_stencil_jit(
         Central stencil coefficients.
     w : ndarray of float, shape (m, nvec)
         Neighbor stencil coefficients ordered to match ``vec`` indices.
+    row_degrees : ndarray of int32, shape (m,)
+        Taylor polynomial degree used per interior row (``-1`` if required degree failed).
     """
     # 1. Initialize output stencil arrays and diagonal-sign guard
     m = p.shape[0]
     nvec = vec.shape[1]
     diag = np.zeros(m, dtype=np.float64)
     w = np.zeros((m, nvec), dtype=np.float64)
+    row_degrees = np.zeros(m, dtype=np.int32)
     p_flags = p[:, 2]
+    min_req = _min_required_degree_jit(L)
     F_react = L[14] if L.shape[0] >= 15 else (L[5] if L.shape[0] == 6 else 0.0)
 
     if diag_sign_guard != 0:
@@ -508,7 +564,8 @@ def _compute_cloud_stencil_jit(
                     nvec_i += 1
 
             if nvec_i == 0:
-                diag[i] = 1.0
+                diag[i] = 0.0 if (min_req >= 3 and not is_neumann) else 1.0
+                row_degrees[i] = -1 if (min_req >= 3 and not is_neumann) else 0
                 continue
 
             dx = np.empty(nvec_i, dtype=np.float64)
@@ -544,6 +601,7 @@ def _compute_cloud_stencil_jit(
                 # tightening the Lebesgue bound on stars touching Neumann nodes to
                 # prevent Schur-complement amplification at concave inlets.
                 valid_YY = False
+                row_deg = -1
                 YY = np.zeros(nvec_i, dtype=np.float64)
                 if spatial_order == 4:
                     leb_cap = ORDER4_LEBESGUE_MAX
@@ -552,11 +610,11 @@ def _compute_cloud_stencil_jit(
                             if bc_types[neigh_indices[j]] == 2:
                                 leb_cap = ORDER4_NEUMANN_LEBESGUE_MAX
                                 break
-                    YY_o4, ok_o4 = _solve_high_order_stencil_jit(
+                    YY_o4, deg_used = _solve_high_order_stencil_jit(
                         dx, dy, L, leb_cap, diag_sign_guard
                     )
-                    if ok_o4:
-                        YY, valid_YY = YY_o4, True
+                    if deg_used > 0:
+                        YY, valid_YY, row_deg = YY_o4, True, deg_used
                 elif allow_deg3_o2 and nvec_i >= 10:
                     # Use degree-3 (9-monomial) Taylor SVD on spatial_order=2 to
                     # cancel O(h^3) * O(h^-2) = O(h^1) cubic error on irregular clouds.
@@ -570,15 +628,20 @@ def _compute_cloud_stencil_jit(
                     if ok_o3 and (
                         (not check_leb_o2) or _passes_lebesgue_jit(YY_o3, req_sign_o2, leb_cap)
                     ):
-                        YY, valid_YY = YY_o3, True
+                        YY, valid_YY, row_deg = YY_o3, True, 3
 
-                # Fall back to exact 2nd-order row-scaled SVD whenever O(h^2) is
-                # selected or high-order stars exceed the Lebesgue ceiling.
-                if not valid_YY:
+                # Fall back to exact 2nd-order row-scaled SVD ONLY when operator
+                # contains no nonzero 3rd- or 4th-derivative terms.
+                if (not valid_YY) and (min_req <= 2):
                     YY_o2, ok_o2 = _solve_taylor_stencil_jit(dx, dy, L, 2)
                     if ok_o2:
-                        YY, valid_YY = YY_o2, True
-                diag_val = (-np.sum(YY) + F_react) if valid_YY else 1.0
+                        YY, valid_YY, row_deg = YY_o2, True, 2
+                row_degrees[i] = row_deg
+                diag_val = (
+                    (-np.sum(YY) + F_react)
+                    if valid_YY
+                    else (0.0 if min_req >= 3 else 1.0)
+                )
 
             # 5. Scatter compact neighbor coefficients back into the padded (m, nvec) layout
             diag[i] = diag_val
@@ -592,7 +655,7 @@ def _compute_cloud_stencil_jit(
             # Dirichlet boundary node: identity row enforcing u_i = g_D(p_i)
             diag[i] = 1.0
 
-    return diag, w
+    return diag, w, row_degrees
 
 
 @nb.njit(cache=True, fastmath=True, parallel=True)

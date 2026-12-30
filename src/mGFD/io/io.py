@@ -15,6 +15,7 @@ Public API:
     SUPPORTED_CLOUD_FORMATS     Tuple of supported input file extensions.
     load_points                 Load a point cloud from CSV/TXT/DAT into (m, 3) [x, y, flag].
     load_cloud                  Unified multi-format point cloud loader dispatching by extension.
+    load_cloud_regions          Read optional integer region IDs from a CSV point cloud file.
     save_solution               Save a PDE solution to .npy, .npz, .csv, VTK, .parquet, or .nc.
 
 Credits:
@@ -493,6 +494,39 @@ def load_cloud(file_path: str, key: Optional[str] = None, verbose: bool = False)
     if verbose:
         logger.info(f"Loaded {pts.shape[0]} points from {file_path}")
     return pts
+
+
+def load_cloud_regions(file_path: str) -> Optional[np.ndarray]:
+    """
+    Extract integer ``region`` identifiers from a delimited text cloud file when present.
+
+    Parameters
+    ----------
+    file_path : str
+        Path to a CSV, TXT, or DAT point cloud file.
+
+    Returns
+    -------
+    regions : ndarray of int64, shape (m,), or None
+        Per-node component/region identifiers, or ``None`` if the file has no
+        ``region`` column or is not a delimited text format.
+    """
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext not in _TEXT_FORMATS:
+        return None
+    delimiter = _detect_delimiter(file_path)
+    try:
+        data = np.genfromtxt(
+            file_path, delimiter=delimiter, names=True, dtype=None, encoding="utf-8-sig"
+        )
+        if data.dtype.names:
+            name_map = {n.strip().lower(): n for n in data.dtype.names}
+            if "x" in name_map and "y" in name_map and "region" in name_map:
+                reg = np.atleast_1d(np.asarray(data[name_map["region"]], dtype=np.float64))
+                return np.asarray(np.rint(reg), dtype=np.int64)
+    except Exception:
+        return None
+    return None
 
 
 def save_solution(p: np.ndarray, u_ap: np.ndarray, filepath: str, verbose: bool = False) -> str:

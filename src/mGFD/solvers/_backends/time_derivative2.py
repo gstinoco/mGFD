@@ -351,6 +351,17 @@ def solve_time_derivative2(
         ).tocsr()
         K_sp_dev = to_csr(K_spatial)
         step_solve = make_step_solver(A, cfg)
+        eff_method = getattr(step_solve, "effective_method", cfg.method)
+        eff_precond = getattr(step_solve, "effective_preconditioner", str(cfg.preconditioner))
+        amg_engine = getattr(step_solve, "amg_engine", None)
+        filter_iters = 0
+        last_rhs = None
+        last_rel_res: Optional[float] = None
+        graph_captured = False
+        graph_replays = 0
+        max_coarse_size: Optional[int] = None
+        filt_graph_captured = False
+        filt_graph_replays = 0
 
         # Optional 3rd-order real resolvent velocity filter F_3(v) = 3R v - 3R^2 v + R^3 v,
         # where R = (I - tau_f K_spatial)^{-1} and tau_f = h_avg^2 / c^2. On smooth wave modes
@@ -443,6 +454,7 @@ def solve_time_derivative2(
             if g_N_dev is not None and len(fb_idx) > 0:
                 RHS[fb_dev] = g_N_dev[fb_dev, k]
 
+            last_rhs = RHS
             x_prev, step_ok, n_it = step_solve(RHS, x_prev)
             u_dev[:, k] = x_prev
             all_converged = all_converged and step_ok
@@ -471,8 +483,9 @@ def solve_time_derivative2(
                         rhs_f[diri_dev] = v_diri_dev[:, k]
                     if dg_N_fb_dev is not None:
                         rhs_f[fb_dev] = dg_N_fb_dev[:, k]
-                    w_cur, f_ok, _ = filt_solve(rhs_f, w_cur)
+                    w_cur, f_ok, f_it = filt_solve(rhs_f, w_cur)
                     all_converged = all_converged and f_ok
+                    filter_iters += int(f_it)
                     if stage_i == 0:
                         w1 = w_cur
                     elif stage_i == 1:
@@ -489,9 +502,34 @@ def solve_time_derivative2(
 
             v_curr, a_curr = v_new, a_new
 
+        g_stats_fn = getattr(step_solve, "get_graph_stats", None)
+        if g_stats_fn is not None:
+            graph_captured, graph_replays, max_coarse_size = g_stats_fn()
+        if filt_solve is not None:
+            fg_fn = getattr(filt_solve, "get_graph_stats", None)
+            if fg_fn is not None:
+                filt_graph_captured, filt_graph_replays, _ = fg_fn()
+        if last_rhs is not None:
+            x_h = cp.asnumpy(x_prev) if (is_cuda and cp is not None) else np.asarray(x_prev)
+            r_h = cp.asnumpy(last_rhs) if (is_cuda and cp is not None) else np.asarray(last_rhs)
+            last_rel_res = float(
+                np.linalg.norm(A @ x_h - r_h) / max(float(np.linalg.norm(r_h)), 1e-30)
+            )
+
     # 5. Record solver telemetry and copy GPU solution back to host memory
     if stats is not None:
         stats["iterations"] = int(total_iters)
+        if implicit:
+            stats["effective_linear_solver"] = eff_method
+            stats["effective_preconditioner"] = eff_precond
+            stats["amg_engine"] = amg_engine
+            stats["filter_iterations"] = int(filter_iters)
+            stats["residual"] = last_rel_res
+            stats["cuda_graph_captured"] = graph_captured
+            stats["cuda_graph_replays"] = graph_replays
+            stats["filter_cuda_graph_captured"] = filt_graph_captured
+            stats["filter_cuda_graph_replays"] = filt_graph_replays
+            stats["max_coarse_size"] = max_coarse_size
 
     if is_cuda and cp is not None:
         u_ap = cp.asnumpy(u_dev)

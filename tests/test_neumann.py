@@ -12,6 +12,7 @@ Public API:
     test_boundary_normals_and_curved_neumann            Validate square/disk/ellipse normals, corners, and O4 Neumann.
     test_mixed_dirichlet_neumann_poisson_cpu_and_cuda   Validate mixed O2/O4 Poisson accuracy, NativeAMG, and CUDA parity.
     test_pure_neumann_gauge_fixing                      Validate pure Neumann Laplace with automatic gauge pin.
+    test_pure_neumann_helmholtz_no_gauge                Validate uniquely solvable pure Neumann Helmholtz PDE.
     test_mixed_neumann_heat_o2_o4_and_cuda              Validate mixed O2/O4 BDF4, explicit, AMG, and CUDA Heat parity.
     test_pure_neumann_heat_conservation                 Validate ghost nullspace and pure Neumann thermal conservation.
     test_wave_and_neumann_o2_o4_resolvent_and_cuda      Validate O2/O4 Wave/Wave_Neumann accuracy, Lake Ness, and CUDA.
@@ -523,3 +524,20 @@ def test_pure_neumann_wave_reflection() -> None:
         and np.all(np.isfinite(res.solution))
         and float(np.max(np.abs(res.solution))) < 2.0
     )
+
+
+def test_pure_neumann_helmholtz_no_gauge() -> None:
+    """
+    Validate that pure Neumann Helmholtz (``Delta u - u = -1``, ``du/dn = 0``)
+    skips gauge pinning and recovers the unique constant solution ``u = 1``.
+    """
+    sq = Cloud.unit_square(n=11)
+    dom = Domain(sq, Neumann(0.0))
+    pde = PDE(operator=[0.0, 0.0, 2.0, 0.0, 2.0, -1.0], source=-1.0, order=0)
+    for order in (2, 4):
+        res = Solver(dom, pde, spatial_order=order, verbose=False).solve()
+        assert res.converged
+        assert res.solver_stats is not None
+        assert res.solver_stats["gauge_pinned"] is False
+        assert float(np.sqrt(np.mean((res.solution - 1.0) ** 2))) < 1e-13
+        assert res.residual is not None and res.residual < 1e-12

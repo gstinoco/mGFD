@@ -921,7 +921,8 @@ def _guard_interior_rows_jit(
         w_ok = False
         w_new = np.zeros(n_val, dtype=np.float64)
         if order_v == 4:
-            w_new, w_ok = _solve_high_order_stencil_jit(dx, dy, L_arr, cap_use, 0)
+            w_new, deg_used = _solve_high_order_stencil_jit(dx, dy, L_arr, cap_use, 0)
+            w_ok = deg_used > 0
         if not w_ok:
             w_new, w_ok = _solve_taylor_stencil_jit(dx, dy, L_pde, 2)
         if w_ok:

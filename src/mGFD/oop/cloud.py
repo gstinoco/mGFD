@@ -42,6 +42,7 @@ import numpy as np
 
 from mGFD.cloud_generator.generator import generate_cloud_natural, generate_cloud_regular
 from mGFD.io import load_cloud, load_points
+from mGFD.io.io import load_cloud_regions
 from mGFD.oop.boundary import BoundaryCondition
 from mGFD.spatial.neighbors import compute_neighbors, compute_upwind_neighbors
 from mGFD.spatial.normals import estimate_cloud_normals
@@ -71,7 +72,12 @@ class Cloud:
         If ``points`` cannot be converted to a valid 2D ``(m, 3)`` array.
     """
 
-    def __init__(self, points: Any, neighbors: Optional[np.ndarray] = None) -> None:
+    def __init__(
+        self,
+        points: Any,
+        neighbors: Optional[np.ndarray] = None,
+        boundary_components: Optional[np.ndarray] = None,
+    ) -> None:
         """
         Validate and normalize the input point cloud into an ``(m, 3)`` array.
         """
@@ -87,6 +93,11 @@ class Cloud:
         self.p: np.ndarray = np.asarray(extracted, dtype=np.float64)
         self.neighbors: Optional[np.ndarray] = neighbors
         self.normals: Optional[np.ndarray] = None
+        self.boundary_components: Optional[np.ndarray] = (
+            np.asarray(boundary_components, dtype=np.int64)
+            if boundary_components is not None
+            else None
+        )
         self._bc: Optional[BoundaryCondition] = None
 
     @classmethod
@@ -116,7 +127,11 @@ class Cloud:
         Cloud
             Loaded point cloud instance.
         """
-        return cls(load_cloud(filepath, key=key, verbose=verbose))
+        pts = load_cloud(filepath, key=key, verbose=verbose)
+        comps = load_cloud_regions(filepath)
+        if comps is not None and comps.shape[0] != pts.shape[0]:
+            comps = None
+        return cls(pts, boundary_components=comps)
 
     @classmethod
     def from_csv(cls, filepath: str) -> "Cloud":
@@ -133,7 +148,11 @@ class Cloud:
         Cloud
             Loaded point cloud instance.
         """
-        return cls(load_points(filepath))
+        pts = load_points(filepath)
+        comps = load_cloud_regions(filepath)
+        if comps is not None and comps.shape[0] != pts.shape[0]:
+            comps = None
+        return cls(pts, boundary_components=comps)
 
     @classmethod
     def from_array(cls, array: Any) -> "Cloud":
@@ -549,7 +568,12 @@ class Cloud:
         ndarray of float, shape (m, 2)
             Unit outward normal vectors (zero on interior nodes).
         """
-        self.normals = estimate_cloud_normals(self.p, n_boundary_neighbors, n_interior_neighbors)
+        self.normals = estimate_cloud_normals(
+            self.p,
+            n_boundary_neighbors,
+            n_interior_neighbors,
+            boundary_components=self.boundary_components,
+        )
         return self.normals
 
     def set_boundary(self, bc_spec: Any) -> "Domain":

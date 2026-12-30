@@ -376,6 +376,10 @@ class Solver:
                 linear_solver=self.linear_solver,
                 preconditioner=self.preconditioner,
                 iterations=solver_stats.get("iterations"),
+                effective_linear_solver=solver_stats.get("effective_linear_solver"),
+                effective_preconditioner=solver_stats.get("effective_preconditioner"),
+                residual=solver_stats.get("residual"),
+                solver_stats=solver_stats,
             )
 
         # 3. First-order transient PDEs (order=1: u_t = L u + F)
@@ -422,6 +426,10 @@ class Solver:
                 preconditioner=self.preconditioner,
                 iterations=solver_stats.get("iterations"),
                 t_span=t_span,
+                effective_linear_solver=solver_stats.get("effective_linear_solver"),
+                effective_preconditioner=solver_stats.get("effective_preconditioner"),
+                residual=solver_stats.get("residual"),
+                solver_stats=solver_stats,
             )
 
         # 4. Second-order hyperbolic wave PDEs (order=2: u_tt + eta u_t = L u + F)
@@ -487,6 +495,10 @@ class Solver:
                 preconditioner=self.preconditioner,
                 iterations=solver_stats.get("iterations"),
                 t_span=t_span,
+                effective_linear_solver=solver_stats.get("effective_linear_solver"),
+                effective_preconditioner=solver_stats.get("effective_preconditioner"),
+                residual=solver_stats.get("residual"),
+                solver_stats=solver_stats,
             )
 
         raise ValueError(f"Unsupported PDE order: {self.pde.order}")

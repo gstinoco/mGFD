@@ -38,6 +38,7 @@ Last Modification:
 """
 
 import math
+from typing import Optional
 
 import numba as nb
 import numpy as np
@@ -322,14 +323,17 @@ def _as_2d_index(arr: np.ndarray, n_rows: int) -> np.ndarray:
 
 
 def estimate_cloud_normals(
-    p: np.ndarray, n_boundary_neighbors: int = 4, n_interior_neighbors: int = 6
+    p: np.ndarray,
+    n_boundary_neighbors: int = 4,
+    n_interior_neighbors: int = 6,
+    boundary_components: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Estimate unit outward normal vectors for boundary nodes of a 2D cloud.
 
     For each boundary node (``flag`` 1 or 2), fits a local tangent line via PCA
-    over its nearest boundary neighbors and orients the perpendicular unit
-    normal away from the local interior centroid.
+    over its nearest boundary neighbors on the same boundary component and
+    orients the perpendicular unit normal away from the local interior centroid.
 
     Parameters
     ----------
@@ -339,6 +343,9 @@ def estimate_cloud_normals(
         Number of neighboring boundary points used for local PCA.
     n_interior_neighbors : int, default=6
         Number of interior neighbors used to orient the normal outward.
+    boundary_components : ndarray of int, shape (m,), optional
+        Optional per-node boundary component identifier (such as CSV ``region``
+        IDs) so close outer and island contours never share tangent neighbors.
 
     Returns
     -------
@@ -359,17 +366,38 @@ def estimate_cloud_normals(
     if len(boun_idx) == 0:
         return normals
 
-    # 3. Build spatial search trees (separating outer boundary flag=1 and island
-    # boundary flag=2 when each group has >= 3 nodes so closely spaced islands
-    # never contaminate outer shoreline tangents, and vice versa).
+    # 3. Build per-component boundary search trees so close outer and island
+    # contours (or distinct islands) never contaminate each other's tangents.
     boun_coords = np.ascontiguousarray(p_arr[boun_idx, :2])
     tree_boun_all = cKDTree(boun_coords)
     flag_trees = {}
-    for flag_val in (1.0, 2.0):
-        sub_idx = np.where(p_arr[:, 2] == flag_val)[0].astype(np.int64)
-        if len(sub_idx) >= 3:
-            sub_coords = np.ascontiguousarray(p_arr[sub_idx, :2])
-            flag_trees[flag_val] = (sub_idx, sub_coords, cKDTree(sub_coords))
+    if boundary_components is not None and len(boundary_components) == m:
+        comp_arr = np.asarray(boundary_components)
+        boun_comps = comp_arr[boun_idx]
+        for comp_val in np.unique(boun_comps):
+            sub_idx = boun_idx[boun_comps == comp_val].astype(np.int64)
+            if len(sub_idx) >= 3:
+                sub_coords = np.ascontiguousarray(p_arr[sub_idx, :2])
+                flag_trees[("comp", int(comp_val))] = (sub_idx, sub_coords, cKDTree(sub_coords))
+    else:
+        outer_idx = np.where(p_arr[:, 2] == 1)[0].astype(np.int64)
+        if len(outer_idx) >= 3:
+            outer_coords = np.ascontiguousarray(p_arr[outer_idx, :2])
+            flag_trees[("flag", 1)] = (outer_idx, outer_coords, cKDTree(outer_coords))
+
+        island_idx = np.where(p_arr[:, 2] == 2)[0].astype(np.int64)
+        if len(island_idx) >= 6:
+            from mGFD.utils.core_utils import _extract_boundary_loops
+
+            isl_labels, _ = _extract_boundary_loops(p_arr[island_idx, :2], min_loop=3)
+            for lbl in np.unique(isl_labels):
+                sub_idx = island_idx[isl_labels == lbl].astype(np.int64)
+                if len(sub_idx) >= 3:
+                    sub_coords = np.ascontiguousarray(p_arr[sub_idx, :2])
+                    flag_trees[("isl", int(lbl))] = (sub_idx, sub_coords, cKDTree(sub_coords))
+        elif len(island_idx) >= 3:
+            isl_coords = np.ascontiguousarray(p_arr[island_idx, :2])
+            flag_trees[("flag", 2)] = (island_idx, isl_coords, cKDTree(isl_coords))
 
     has_interior = len(inne_idx) > 0
     if has_interior:

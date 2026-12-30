@@ -21,6 +21,8 @@ Public API:
     test_strongly_nonsymmetric_perturbation_amg         Validate UA-AMG on advection-dominated problems.
     test_operator_split_upwind_order2_and_order4_with_amg  Validate operator-split upwind with AMG.
     test_cpu_krylov_workspace_and_hybrid_gs_symmetry    Validate CPUKrylovWorkspace and hybrid GS symmetry.
+    test_amg_spd_guards_and_pcg_dispatch                Validate block-GS SPD, damping bound, and PCG+ILU guard.
+    test_cuda_ness_residual_and_cpu_parity              Validate CUDA vs CPU Ness residual and solution parity.
 
 Credits:
     All the codes presented below were developed by:
@@ -680,3 +682,67 @@ def test_cpu_krylov_workspace_and_hybrid_gs_symmetry() -> None:
             assert float(np.linalg.norm(b_brk - A_brk @ xg_host)) <= r0_brk + 1e-12
     except ImportError:
         pass
+
+
+def test_amg_spd_guards_and_pcg_dispatch() -> None:
+    """
+    Validate ``NativeAMG`` positivity and spectral damping safeguards against
+    the strongly coupled block SPD and alternating-mode counterexamples, and
+    confirm that ``cg+ilu`` delegates to ``bicgstab``.
+    """
+    from mGFD.solvers.linear_solvers import LinearSystemSolver
+
+    # 1. Strongly coupled cross-block SPD matrix must keep q^T M^{-1} q > 0
+    J8 = np.ones((8, 8))
+    J4 = np.ones((4, 4))
+    B = 0.25 * np.eye(8) + 0.65 * np.kron(np.eye(2), J4) + 0.10 * J8
+    A_bad = (
+        sp.kron(sp.csr_matrix(B), sp.eye(256, format="csr"))
+        + 1e-6 * sp.kron(sp.eye(8, format="csr"), sp.csr_matrix(np.ones((256, 256))))
+    ).tocsr()
+    amg_bad = NativeAMG(A_bad, device="cpu")
+    M_bad = amg_bad.aspreconditioner()
+    q = np.ones(2048, dtype=np.float64)
+    q[1024:] = -1.0
+    quad = float(np.dot(q, M_bad @ q) / np.dot(q, q))
+    assert quad > 0.0, f"NativeAMG lost positive definiteness: q^T M^-1 q = {quad:.6f}"
+    assert amg_bad.is_spd_compatible is True
+
+    # 2. Alternating-mode diagonal blocks must estimate lambda_max = 3.25 safely
+    v = np.array([1.0, -1.0, 1.0, -1.0], dtype=np.float64)
+    blk = 0.25 * np.eye(4) + 0.75 * np.outer(v, v)
+    A_alt = sp.kron(sp.eye(128, format="csr"), sp.csr_matrix(blk)).tocsr()
+    amg_alt = NativeAMG(A_alt, device="cpu")
+    om0 = amg_alt.levels[0][2]
+    assert 0.5 * om0 < (2.0 / 3.25), f"Damped Jacobi weight exceeds stability bound: {0.5 * om0}"
+
+    # 3. ILU is not SPD-guaranteed, so cg+ilu must delegate to bicgstab
+    ls = LinearSystemSolver(A_alt, method="cg", preconditioner="ilu", device="cpu")
+    assert ls.effective_method == "bicgstab"
+    assert ls.effective_preconditioner == "ilu"
+
+
+@pytest.mark.skipif(not HAS_CUPY, reason="CuPy / CUDA environment not available.")
+def test_cuda_ness_residual_and_cpu_parity() -> None:
+    """
+    Compare CUDA ``NativeAMG`` true residual and solution against CPU on Lake Ness.
+    """
+    from conftest import NESS_CLOUD_PATH
+
+    cloud = Cloud.from_file(str(NESS_CLOUD_PATH))
+    u_ex = lambda x, y: 2.0 * np.exp(2.0 * x + y)
+    f_src = lambda x, y: 10.0 * np.exp(2.0 * x + y)
+    dom = Domain(cloud, Dirichlet(u_ex))
+    pde = PDE.poisson(source=f_src)
+
+    r_cpu = Solver(
+        dom, pde, spatial_order=4, linear_solver="amg", amg_backend="native", device="cpu", tol=1e-10, verbose=False
+    ).solve()
+    r_gpu = Solver(
+        dom, pde, spatial_order=4, linear_solver="amg", amg_backend="native", device="cuda", tol=1e-10, verbose=False
+    ).solve()
+    assert r_cpu.converged and r_gpu.converged
+    assert r_cpu.residual is not None and r_cpu.residual < 1e-8
+    assert r_gpu.residual is not None and r_gpu.residual < 1e-8
+    assert float(np.max(np.abs(r_gpu.solution - r_cpu.solution))) < 1e-7
+    assert r_gpu.effective_preconditioner == "amg(native)"

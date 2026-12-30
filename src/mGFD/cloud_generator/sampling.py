@@ -807,7 +807,8 @@ def generate_region_cloud_with_holes(
     inside_regions: bool = False,
     preserve_boundary: bool = False,
     method: str = "regular",
-) -> Tuple[Any, Any, Any]:
+    return_hole_boundaries: bool = False,
+) -> Tuple[Any, ...]:
     """
     Generate boundary and interior points for a domain while subtracting interior holes.
 
@@ -825,15 +826,22 @@ def generate_region_cloud_with_holes(
         Keep original contour vertices without uniform resampling.
     method : {'regular', 'poisson'}, default='regular'
         Interior point sampling strategy.
+    return_hole_boundaries : bool, default=False
+        When ``True``, keep hole boundary arrays separate from ``boundary_points``
+        and return them as a fourth element.
 
     Returns
     -------
     boundary_points : ndarray of float, shape (m_bnd, 2) or None
-        Combined outer (and hole, when ``inside_regions=False``) boundary coordinates.
+        Outer boundary coordinates (plus holes when ``inside_regions=False`` and
+        ``return_hole_boundaries=False``).
     interior_points : ndarray of float, shape (m_int, 2) or None
         Strictly interior node coordinates outside all holes.
     cloud_size : float or None
         Effective spacing used, or ``None`` on failure.
+    hole_boundaries : list of ndarray, optional
+        Per-hole boundary coordinate arrays (returned only when
+        ``return_hole_boundaries=True``).
     """
     try:
         if cloud_size is None:
@@ -857,7 +865,7 @@ def generate_region_cloud_with_holes(
             )
             if len(hole_points) > 0:
                 all_hole_boundary_points.append(hole_points)
-                if not inside_regions:
+                if (not inside_regions) and (not return_hole_boundaries):
                     boundary_points = np.vstack((boundary_points, hole_points))
             hole_polygons.append(make_valid_polygon(hole_contour))
 
@@ -875,6 +883,8 @@ def generate_region_cloud_with_holes(
             polygon_with_holes, constraint_boundary, cloud_size, method=method
         )
         interior_points = filter_points_outside_holes(interior_points, hole_polygons)
+        if return_hole_boundaries:
+            return boundary_points, interior_points, cloud_size, all_hole_boundary_points
         return boundary_points, interior_points, cloud_size
 
     except Exception:
@@ -888,7 +898,10 @@ def generate_region_cloud_with_holes(
                 inside_regions,
                 preserve_boundary=preserve_boundary,
                 method="regular",
+                return_hole_boundaries=return_hole_boundaries,
             )
+        if return_hole_boundaries:
+            return None, None, None, []
         return None, None, None
 
 

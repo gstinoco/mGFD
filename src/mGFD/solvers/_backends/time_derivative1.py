@@ -304,6 +304,14 @@ def solve_time_derivative1(
 
     all_converged = True
     total_iters = 0
+    eff_method = cfg.method
+    eff_precond = str(cfg.preconditioner)
+    amg_engine: Optional[str] = None
+    graph_captured = False
+    graph_replays = 0
+    max_coarse_size: Optional[int] = None
+    last_rel_res: Optional[float] = None
+    active_scheme_used = "explicit"
 
     # 4. Time integration loop (shared across CPU and CUDA)
     if not implicit:
@@ -321,6 +329,7 @@ def solve_time_derivative1(
                     u_dev[:, k] = cp.asarray(u_curr)
     else:
         active_scheme = _resolve_time_scheme(time_scheme, spatial_order, lam, t)
+        active_scheme_used = active_scheme
         Id_pde = diags(is_pde.astype(float))
         Id_diri = diags(is_diri.astype(float))
         Id_fb = diags(is_fb.astype(float))
@@ -331,7 +340,11 @@ def solve_time_derivative1(
             A = (Id_pde @ (eye(m) - lam * K) + Id_diri + Id_fb @ K_spatial).tocsr()
             B_dev = to_csr(Id_pde @ (eye(m) + (1.0 - lam) * K))
             step_solve = make_step_solver(A, cfg)
+            eff_method = getattr(step_solve, "effective_method", cfg.method)
+            eff_precond = getattr(step_solve, "effective_preconditioner", str(cfg.preconditioner))
+            amg_engine = getattr(step_solve, "amg_engine", None)
             x_prev = u_dev[:, 0].copy()
+            last_rhs = None
 
             for k in range(1, t):
                 RHS = B_dev.dot(x_prev)
@@ -344,56 +357,102 @@ def solve_time_derivative1(
                 if g_N_dev is not None and len(fb_idx) > 0:
                     RHS[fb_dev] = g_N_dev[fb_dev, k]
 
+                last_rhs = RHS
                 x_prev, step_ok, n_it = step_solve(RHS, x_prev)
                 u_dev[:, k] = x_prev
                 all_converged = all_converged and step_ok
                 total_iters += n_it
+
+            g_stats_fn = getattr(step_solve, "get_graph_stats", None)
+            if g_stats_fn is not None:
+                graph_captured, graph_replays, max_coarse_size = g_stats_fn()
+            if last_rhs is not None:
+                x_h = cp.asnumpy(x_prev) if (is_cuda and cp is not None) else np.asarray(x_prev)
+                r_h = (
+                    cp.asnumpy(last_rhs)
+                    if (is_cuda and cp is not None)
+                    else np.asarray(last_rhs)
+                )
+                last_rel_res = float(
+                    np.linalg.norm(A @ x_h - r_h) / max(float(np.linalg.norm(r_h)), 1e-30)
+                )
         else:
             # High-order implicit BDF(p) (p in {2, 3, 4}): bootstrap steps 1..(p-1)
-            # via substepped Crank-Nicolson using Lagrange-interpolated boundary/source
-            # data, then advance all remaining steps with one fixed BDF matrix A_bdf.
+            # via substepped Crank-Nicolson (with Richardson extrapolation for p in {3, 4}
+            # to achieve O(dt^4) starting accuracy), then march with fixed A_bdf.
             order_t = int(active_scheme[3:])
             n_boot = order_t - 1
-            n_sub = 8 if order_t == 4 else 4
-            h_sub = dt / float(n_sub)
-            K_sub = h_sub * K_spatial
-            A_sub = (Id_pde @ (eye(m) - 0.5 * K_sub) + Id_diri + Id_fb @ K_spatial).tocsr()
-            B_sub_dev = to_csr(Id_pde @ (eye(m) + 0.5 * K_sub))
-            sub_solve = make_step_solver(A_sub, cfg)
-
             n_lag = min(order_t + 1, t)
             t_lag = T[:n_lag]
-            x_prev = u_dev[:, 0].copy()
+            u_lag_snap = u_dev[:, :n_lag].copy()
+            xp_zeros = cp.zeros if (is_cuda and cp is not None) else np.zeros
+
+            def _run_cn_bootstrap(n_sub: int) -> Tuple[Any, bool, int]:
+                """
+                March startup levels ``1..n_boot`` via ``n_sub`` Crank-Nicolson substeps per step.
+                """
+                h_sub = dt / float(n_sub)
+                K_sub = h_sub * K_spatial
+                A_sub = (Id_pde @ (eye(m) - 0.5 * K_sub) + Id_diri + Id_fb @ K_spatial).tocsr()
+                B_sub_dev = to_csr(Id_pde @ (eye(m) + 0.5 * K_sub))
+                sub_solve = make_step_solver(A_sub, cfg)
+
+                boot_cols = xp_zeros((m, n_boot), dtype=np.float64)
+                x_loc = u_lag_snap[:, 0].copy()
+                ok_loc = True
+                it_loc = 0
+                for k in range(1, n_boot + 1):
+                    t_sub = np.linspace(T[k - 1], T[k], n_sub + 1)
+                    W_sub_dev = to_arr(_lagrange_basis(t_lag, t_sub))
+                    gD_sub = u_lag_snap @ W_sub_dev.T if len(diri_idx) > 0 else None
+                    gN_sub = (
+                        g_N_dev[:, :n_lag] @ W_sub_dev.T
+                        if (g_N_dev is not None and len(fb_idx) > 0)
+                        else None
+                    )
+                    F_sub = F_dev[:, :n_lag] @ W_sub_dev.T if F_dev is not None else None
+                    for s_i in range(1, n_sub + 1):
+                        RHS = B_sub_dev.dot(x_loc)
+                        if F_sub is not None:
+                            RHS[pde_dev] = RHS[pde_dev] + 0.5 * h_sub * (
+                                F_sub[pde_dev, s_i] + F_sub[pde_dev, s_i - 1]
+                            )
+                        if gD_sub is not None and len(diri_idx) > 0:
+                            RHS[diri_dev] = gD_sub[diri_dev, s_i]
+                        if gN_sub is not None and len(fb_idx) > 0:
+                            RHS[fb_dev] = gN_sub[fb_dev, s_i]
+                        x_loc, step_ok, n_it = sub_solve(RHS, x_loc)
+                        ok_loc = ok_loc and step_ok
+                        it_loc += n_it
+                    boot_cols[:, k - 1] = x_loc
+                return boot_cols, ok_loc, it_loc
+
+            if order_t == 2:
+                boot_vals, ok_b, it_b = _run_cn_bootstrap(4)
+                all_converged = all_converged and ok_b
+                total_iters += it_b
+            else:
+                boot_coarse, ok_c, it_c = _run_cn_bootstrap(4)
+                boot_fine, ok_f, it_f = _run_cn_bootstrap(8)
+                boot_vals = (4.0 * boot_fine - boot_coarse) / 3.0
+                if len(diri_idx) > 0:
+                    for k in range(1, n_boot + 1):
+                        boot_vals[diri_dev, k - 1] = u_lag_snap[diri_dev, k]
+                all_converged = all_converged and ok_c and ok_f
+                total_iters += it_c + it_f
+
             for k in range(1, n_boot + 1):
-                t_sub = np.linspace(T[k - 1], T[k], n_sub + 1)
-                W_sub_dev = to_arr(_lagrange_basis(t_lag, t_sub))
-                gD_sub = u_dev[:, :n_lag] @ W_sub_dev.T if len(diri_idx) > 0 else None
-                gN_sub = (
-                    g_N_dev[:, :n_lag] @ W_sub_dev.T
-                    if (g_N_dev is not None and len(fb_idx) > 0)
-                    else None
-                )
-                F_sub = F_dev[:, :n_lag] @ W_sub_dev.T if F_dev is not None else None
-                for s_i in range(1, n_sub + 1):
-                    RHS = B_sub_dev.dot(x_prev)
-                    if F_sub is not None:
-                        RHS[pde_dev] = RHS[pde_dev] + 0.5 * h_sub * (
-                            F_sub[pde_dev, s_i] + F_sub[pde_dev, s_i - 1]
-                        )
-                    if gD_sub is not None and len(diri_idx) > 0:
-                        RHS[diri_dev] = gD_sub[diri_dev, s_i]
-                    if gN_sub is not None and len(fb_idx) > 0:
-                        RHS[fb_dev] = gN_sub[fb_dev, s_i]
-                    x_prev, step_ok, n_it = sub_solve(RHS, x_prev)
-                    all_converged = all_converged and step_ok
-                    total_iters += n_it
-                u_dev[:, k] = x_prev
+                u_dev[:, k] = boot_vals[:, k - 1]
+            x_prev = u_dev[:, n_boot].copy()
 
             # Main single-matrix BDF(p) loop (1 linear solve per step)
             beta, hist_coeffs = _BDF_COEFFS[order_t]
             A_bdf = (Id_pde @ (eye(m) - beta * K) + Id_diri + Id_fb @ K_spatial).tocsr()
             bdf_solve = make_step_solver(A_bdf, cfg)
-            xp_zeros = cp.zeros if (is_cuda and cp is not None) else np.zeros
+            eff_method = getattr(bdf_solve, "effective_method", cfg.method)
+            eff_precond = getattr(bdf_solve, "effective_preconditioner", str(cfg.preconditioner))
+            amg_engine = getattr(bdf_solve, "amg_engine", None)
+            last_rhs = None
 
             for k in range(order_t, t):
                 RHS = xp_zeros(m, dtype=np.float64)
@@ -408,14 +467,37 @@ def solve_time_derivative1(
                 if g_N_dev is not None and len(fb_idx) > 0:
                     RHS[fb_dev] = g_N_dev[fb_dev, k]
 
+                last_rhs = RHS
                 x_prev, step_ok, n_it = bdf_solve(RHS, x_prev)
                 u_dev[:, k] = x_prev
                 all_converged = all_converged and step_ok
                 total_iters += n_it
 
+            g_stats_fn = getattr(bdf_solve, "get_graph_stats", None)
+            if g_stats_fn is not None:
+                graph_captured, graph_replays, max_coarse_size = g_stats_fn()
+            if last_rhs is not None:
+                x_h = cp.asnumpy(x_prev) if (is_cuda and cp is not None) else np.asarray(x_prev)
+                r_h = (
+                    cp.asnumpy(last_rhs)
+                    if (is_cuda and cp is not None)
+                    else np.asarray(last_rhs)
+                )
+                last_rel_res = float(
+                    np.linalg.norm(A_bdf @ x_h - r_h) / max(float(np.linalg.norm(r_h)), 1e-30)
+                )
+
     # 5. Record solver telemetry and copy GPU solution back to host memory
     if stats is not None:
         stats["iterations"] = int(total_iters)
+        stats["effective_linear_solver"] = eff_method
+        stats["effective_preconditioner"] = eff_precond
+        stats["amg_engine"] = amg_engine
+        stats["time_scheme"] = active_scheme_used
+        stats["residual"] = last_rel_res
+        stats["cuda_graph_captured"] = graph_captured
+        stats["cuda_graph_replays"] = graph_replays
+        stats["max_coarse_size"] = max_coarse_size
 
     if is_cuda and cp is not None:
         u_ap = cp.asnumpy(u_dev)

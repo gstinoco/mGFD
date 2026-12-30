@@ -78,6 +78,15 @@ class SolverResult:
         Total Krylov/AMG iterations across all solves.
     t_span : tuple of (float, float), optional
         Physical time interval ``(t_start, t_end)`` for transient solves.
+    effective_linear_solver : str, optional
+        Linear solver that actually executed (after symmetry/SPD dispatch).
+    effective_preconditioner : str, optional
+        Preconditioner that actually executed (e.g., ``'amg(native)'``).
+    residual : float, optional
+        Relative residual recomputed on the original unpinned system (or final step).
+    solver_stats : dict, optional
+        Additional telemetry (gauge status, stencil degrees, filter iterations,
+        CUDA Graph capture/replay counts, and coarsest AMG size).
     """
 
     solution: np.ndarray
@@ -93,6 +102,10 @@ class SolverResult:
     preconditioner: Optional[str] = None
     iterations: Optional[int] = None
     t_span: Optional[Tuple[float, float]] = None
+    effective_linear_solver: Optional[str] = None
+    effective_preconditioner: Optional[str] = None
+    residual: Optional[float] = None
+    solver_stats: Optional[Dict[str, Any]] = None
 
     def __iter__(self) -> Iterator[np.ndarray]:
         """

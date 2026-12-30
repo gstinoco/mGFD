@@ -11,6 +11,7 @@ Public API:
     test_spatial_order_validation                   Validate spatial_order bounds, auto-nvec defaults, and fallback.
     test_quartic_polynomial_exactness               Validate quartic exactness across dense, sparse, and matvec.
     test_biharmonic_fourth_order_operator           Validate explicit 14- and 15-term 4th-order PDEs.
+    test_biharmonic_rank_deficient_and_expansion    Validate circle failure and 7x7 star expansion.
     test_fourth_order_convergence_rate              Validate O(h^4) empirical convergence rate.
     test_fourth_order_end_to_end_pdes               Validate O(h^4) on mixed Neumann, Heat, AdvDif, and Wave.
     test_fourth_order_cuda_parity                   Validate CPU/CUDA numerical parity at O(h^4).
@@ -577,3 +578,41 @@ def test_solve_adaptive_gaussian_peak_and_mixed_bc() -> None:
     assert r_h.p is not None and r_h.p.shape[0] <= 280 and r_h.p.shape[0] > p0.shape[0]
     assert r_h.solution.ndim == 2 and r_h.solution.shape[0] == r_h.p.shape[0]
     assert np.all(np.isfinite(r_h.solution))
+
+
+def test_biharmonic_rank_deficient_and_expansion() -> None:
+    """
+    Validate that direct 4th-order operators never silently drop to degree 2:
+    a rank-deficient circular star raises ``ValueError`` naming node 0, while
+    a 7x7 unit square expands deficient interior stars to attain degree 4.
+    """
+    L14 = np.zeros(14, dtype=np.float64)
+    L14[9], L14[11], L14[13] = 24.0, 8.0, 24.0
+
+    # 1. Equally spaced circle around origin has rank 9 < 14 and must raise ValueError
+    th = np.linspace(0.0, 2.0 * np.pi, 20, endpoint=False)
+    p_circ = np.vstack(
+        [[0.0, 0.0, 0.0], np.column_stack([np.cos(th), np.sin(th), np.ones(20)])]
+    )
+    vec_circ = compute_neighbors(p_circ, 20, min_neighbors=15)
+    with pytest.raises(ValueError, match=r"node\(s\) \[0\]"):
+        compute_sparse_matrix(p_circ, vec_circ, L14, spatial_order=4)
+
+    # 2. 7x7 square with Listing 3 settings expands deficient stars with zero null rows
+    p_sq = Cloud.unit_square(n=7).p
+    vec_sq = compute_neighbors(p_sq, 25, min_neighbors=20)
+    diag: dict = {}
+    K14 = compute_sparse_matrix(p_sq, vec_sq, L14, spatial_order=4, diagnostics=diag)
+    inner = p_sq[:, 2] == 0.0
+    assert int(np.min(np.diff(K14.indptr)[inner])) > 0
+    assert diag["degree_counts"] == {4: int(np.sum(inner))}
+    assert diag["expanded_nodes"] >= 1
+    u = p_sq[:, 0] ** 4 + 2.0
+    assert float(np.max(np.abs((K14 @ u)[inner] - 24.0))) < 1e-6
+
+    # 3. 15-term operator (Delta^2 u + 3u) preserves reaction and 4th derivatives
+    L15 = np.zeros(15, dtype=np.float64)
+    L15[:14] = L14
+    L15[14] = 3.0
+    K15 = compute_sparse_matrix(p_sq, vec_sq, L15, spatial_order=4)
+    assert float(np.max(np.abs((K15 @ u)[inner] - (24.0 + 3.0 * u[inner])))) < 1e-6

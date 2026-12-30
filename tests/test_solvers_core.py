@@ -18,6 +18,7 @@ Public API:
     test_wave_irregular_star_cloud_stability           Validate Wave stability on a star cloud.
     test_gpu_without_cupy_raises_importerror           Validate ImportError without CuPy on CUDA.
     test_bdf_time_schemes_and_fourth_order_heat        Validate BDF2/3/4 schemes and O(dt^4) order.
+    test_bdf4_startup_temporal_order                   Validate 4th-order BDF4 startup via Richardson CN.
 
 Credits:
     All the codes presented below were developed by:
@@ -469,3 +470,42 @@ def test_bdf_time_schemes_and_fourth_order_heat() -> None:
 
     with pytest.raises(ValueError, match="time_scheme"):
         Solver(dom, pde, time_scheme="rk99")
+
+
+def test_bdf4_startup_temporal_order() -> None:
+    """
+    Validate full 4th-order temporal convergence of automatic ``BDF4`` on the
+    spatially constant decay problem ``u(x, y, t) = exp(-t)`` using Richardson-
+    extrapolated Crank-Nicolson startup steps.
+    """
+    p7 = Cloud.unit_square(n=7)
+    u_ex = lambda x, y, t=0.0, c=None: np.exp(-t) * np.ones_like(x)
+    pde = PDE(
+        operator=[0.0, 0.0, 2.0, 0.0, 2.0, -1.0],
+        ic=lambda x, y, t=0.0, c=None: np.ones_like(x),
+        order=1,
+    )
+    dom = p7.set_boundary(Dirichlet(u_ex))
+    c_idx = int(np.argmin((p7.p[:, 0] - 0.5) ** 2 + (p7.p[:, 1] - 0.5) ** 2))
+
+    errs = []
+    for n_int in (64, 128, 256):
+        res = Solver(
+            dom,
+            pde,
+            spatial_order=4,
+            implicit=True,
+            lam=0.5,
+            time_scheme="auto",
+            verbose=False,
+        ).solve(t_span=(0.0, 1.0), dt=1.0 / n_int)
+        assert res.converged
+        assert res.solver_stats is not None and res.solver_stats["time_scheme"] == "bdf4"
+        assert res.effective_linear_solver == "spsolve"
+        assert res.residual is not None and res.residual < 1e-12
+        errs.append(abs(float(res.solution[c_idx, -1]) - float(np.exp(-1.0))))
+
+    order_1 = float(np.log2(errs[0] / errs[1]))
+    order_2 = float(np.log2(errs[1] / errs[2]))
+    assert 3.85 < order_1 < 4.15, f"Unexpected BDF4 order 64->128: {order_1:.3f}"
+    assert 3.85 < order_2 < 4.15, f"Unexpected BDF4 order 128->256: {order_2:.3f}"

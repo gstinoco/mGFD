@@ -398,6 +398,102 @@ def _block_locality_jit(indptr: np.ndarray, indices: np.ndarray, n: int, n_block
     return float(inside) / float(total) if total > 0 else 1.0
 
 
+@nb.njit(cache=True, fastmath=True, boundscheck=False)
+def _weighted_block_locality_jit(
+    indptr: np.ndarray,
+    indices: np.ndarray,
+    data: np.ndarray,
+    n: int,
+    n_blocks: int,
+) -> float:
+    """
+    Return the magnitude-weighted fraction of CSR off-diagonal entries inside row blocks.
+
+    Parameters
+    ----------
+    indptr : ndarray of int32, shape (n + 1,)
+        CSR row pointer array.
+    indices : ndarray of int32, shape (nnz,)
+        CSR column index array.
+    data : ndarray of float64, shape (nnz,)
+        CSR non-zero entry values.
+    n : int
+        Number of matrix rows.
+    n_blocks : int
+        Number of contiguous row blocks.
+
+    Returns
+    -------
+    locality : float
+        Ratio of intra-block off-diagonal ``|A_ij|`` sum to total off-diagonal ``|A_ij|`` sum.
+    """
+    blk = (n + n_blocks - 1) // n_blocks
+    inside_w = 0.0
+    total_w = 0.0
+    for i in range(n):
+        b_id = i // blk
+        r0 = b_id * blk
+        r1 = min(n, r0 + blk)
+        for p in range(indptr[i], indptr[i + 1]):
+            j = indices[p]
+            if j != i:
+                w_ij = abs(data[p])
+                total_w += w_ij
+                if r0 <= j < r1:
+                    inside_w += w_ij
+    return inside_w / total_w if total_w > 0.0 else 1.0
+
+
+@nb.njit(cache=True, fastmath=True, boundscheck=False)
+def _hybrid_gs_spd_safe_jit(
+    indptr: np.ndarray,
+    indices: np.ndarray,
+    data: np.ndarray,
+    n: int,
+    n_blocks: int,
+) -> bool:
+    """
+    Check Gershgorin positivity of ``D_B - A_cross`` for symmetric hybrid Gauss-Seidel.
+
+    For symmetric ``A``, the forward-backward hybrid block Gauss-Seidel preconditioner
+    is guaranteed SPD whenever ``D - A_cross`` is strictly diagonally dominant row-wise.
+
+    Parameters
+    ----------
+    indptr : ndarray of int32, shape (n + 1,)
+        CSR row pointer array.
+    indices : ndarray of int32, shape (nnz,)
+        CSR column index array.
+    data : ndarray of float64, shape (nnz,)
+        CSR non-zero entry values.
+    n : int
+        Number of matrix rows.
+    n_blocks : int
+        Number of contiguous row blocks.
+
+    Returns
+    -------
+    safe : bool
+        ``True`` if every row has positive diagonal strictly dominating cross-block couplings.
+    """
+    blk = (n + n_blocks - 1) // n_blocks
+    for i in range(n):
+        b_id = i // blk
+        r0 = b_id * blk
+        r1 = min(n, r0 + blk)
+        diag_val = 0.0
+        cross_sum = 0.0
+        for p in range(indptr[i], indptr[i + 1]):
+            j = indices[p]
+            if j == i:
+                diag_val = data[p]
+            elif j < r0 or j >= r1:
+                cross_sum += abs(data[p])
+        if diag_val <= 1e-15 or cross_sum >= 0.999999 * diag_val:
+            return False
+    return True
+
+
 @nb.njit(parallel=True, cache=True, fastmath=True, boundscheck=False)
 def _hybrid_gs_fwd_jit(
     indptr: np.ndarray,
@@ -665,6 +761,12 @@ class NativeAMG:
         ``None`` for automatic asymmetry-based selection.
     device : {'cpu', 'cuda'}, default='cpu'
         Execution backend.
+    allow_hybrid_gs : bool, default=True
+        Permit hybrid block-parallel symmetric Gauss-Seidel on large CPU levels
+        when weighted locality and SPD safety checks pass.
+    require_spd : bool, default=False
+        Disable hybrid block-parallel smoothing so CPU V-cycles stay strictly SPD
+        for PCG.
     """
 
     def __init__(
@@ -676,6 +778,8 @@ class NativeAMG:
         smooth_sweeps: int = 1,
         smooth_prolongator: Optional[bool] = None,
         device: str = "cpu",
+        allow_hybrid_gs: bool = True,
+        require_spd: bool = False,
     ) -> None:
         """
         Construct the multilevel aggregation hierarchy and smoother buffers.
@@ -688,6 +792,7 @@ class NativeAMG:
                 sp.csr_matrix, np.ndarray, float, Optional[sp.csr_matrix], Optional[sp.csr_matrix]
             ]
         ] = []
+        self._level_rho_gersh: List[float] = []
         self._coarse_solve: Optional[Callable[[np.ndarray], np.ndarray]] = None
         self._cpu_level_arrays: List[
             Tuple[
@@ -712,12 +817,24 @@ class NativeAMG:
         self._gpu_vcycle_graph: Any = None
         self._gpu_graph_b: Any = None
         self._gpu_graph_x: Any = None
+        self.cuda_graph_captured: bool = False
+        self.cuda_graph_replays: int = 0
+        self.is_spd_compatible: bool = False
+        self.max_coarse_size: int = 0
 
         # 2. Construct multilevel Galerkin hierarchy on CPU CSR matrices
         # Measure scale-invariant diagonal-normalized asymmetry to pick Smoothed
         # Aggregation (SA-AMG) for elliptic systems or Unsmoothed Aggregation
         # (UA-AMG) for strongly non-symmetric upwind transport.
         A_cur = A.tocsr().astype(np.float64)
+        self._input_pos_diag: bool = bool(np.all(np.asarray(A_cur.diagonal(), dtype=np.float64) > 1e-15))
+        diff_sym = A_cur - A_cur.T
+        if diff_sym.nnz == 0:
+            is_sym = True
+        else:
+            is_sym = float(spla.norm(diff_sym)) <= 1e-10 * max(float(spla.norm(A_cur)), 1e-30)
+        self.is_symmetric: bool = is_sym
+
         if smooth_prolongator is None:
             d0 = np.asarray(A_cur.diagonal(), dtype=np.float64)
             d0_inv = np.where(np.abs(d0) > 1e-15, 1.0 / d0, 0.0)
@@ -739,6 +856,7 @@ class NativeAMG:
 
             if n <= int(max_coarse):
                 self.levels.append((A_cur, diag_inv, 1.0, None, None))
+                self._level_rho_gersh.append(1.0)
                 break
 
             agg, n_agg = _greedy_aggregate_jit(
@@ -746,20 +864,30 @@ class NativeAMG:
             )
             if n_agg >= int(0.85 * n) or n_agg < 2:
                 self.levels.append((A_cur, diag_inv, 1.0, None, None))
+                self._level_rho_gersh.append(1.0)
                 break
 
             T = sp.csr_matrix((np.ones(n, dtype=np.float64), (np.arange(n), agg)), shape=(n, n_agg))
 
-            # Estimate spectral radius rho(D^{-1} A) via 8 power iterations for optimal damping
+            # Estimate spectral radius rho(D^{-1} A) using a non-constant deterministic
+            # start vector and safeguard with Gershgorin bound so damping stays stable.
+            row_abs_sum = np.asarray(np.abs(A_cur).sum(axis=1), dtype=np.float64).ravel()
+            rho_gersh = max(float(np.max(np.abs(diag_inv) * row_abs_sum)), 1.0)
             if use_smoothed or self.device != "cpu":
-                v = np.ones(n, dtype=np.float64) / np.sqrt(float(n))
-                for _p in range(8):
+                rng_p = np.random.default_rng(12345)
+                v = rng_p.standard_normal(n)
+                v /= max(nrm2_cpu(v), 1e-30)
+                for _p in range(16):
                     w = diag_inv * (A_cur @ v)
                     nw = nrm2_cpu(w)
                     if nw <= 1e-15:
                         break
                     v = w / nw
-                rho = max(nrm2_cpu(diag_inv * (A_cur @ v)), 1.0)
+                rho_pow = nrm2_cpu(diag_inv * (A_cur @ v))
+                if is_sym or require_spd:
+                    rho = max(rho_pow, 0.5 * rho_gersh, 1.0)
+                else:
+                    rho = max(rho_pow, 1.0)
                 omega = 4.0 / (3.0 * rho)
             else:
                 omega = 1.0
@@ -771,14 +899,17 @@ class NativeAMG:
                 P = T
             R = P.T.tocsr()
             self.levels.append((A_cur, diag_inv, omega, P, R))
+            self._level_rho_gersh.append(rho_gersh)
             A_cur = (R @ A_cur @ P).tocsr()
         else:
             diag_c = np.asarray(A_cur.diagonal(), dtype=np.float64)
             diag_inv_c = np.where(np.abs(diag_c) > 1e-15, 1.0 / diag_c, 0.0)
             self.levels.append((A_cur, diag_inv_c, 1.0, None, None))
+            self._level_rho_gersh.append(1.0)
 
         # 3. Prepare coarsest solver and pack CPU buffers or transfer hierarchy to CUDA
         A_coarsest = self.levels[-1][0]
+        self.max_coarse_size = int(A_coarsest.shape[0])
         if self.device == "cpu":
             n_c = int(A_coarsest.shape[0])
             if n_c <= 400:
@@ -816,10 +947,11 @@ class NativeAMG:
                     self._coarse_solve = lambda rhs: A_pinv @ rhs
 
             # Pre-pack contiguous int32/float64 CSR views and reusable level work buffers.
-            # Enable Hybrid Block-Parallel Symmetric Gauss-Seidel on large levels (>=300k nnz)
-            # whose node numbering has >=80% intra-block locality (preserves exact SPD symmetry
-            # and avoids divergence on randomly shuffled non-symmetric clouds).
+            # Enable Hybrid Block-Parallel Symmetric Gauss-Seidel only when allowed,
+            # weighted intra-block locality >= 80%, and (for symmetric A) Gershgorin
+            # dominance guarantees D - A_cross is SPD.
             n_blk_cap = min(max(1, int(nb.get_num_threads())), 8)
+            all_hyb_safe = True
             for A_l, dinv_l, _, P_l, R_l in self.levels:
                 n_l = int(A_l.shape[0])
                 a_ip = np.ascontiguousarray(A_l.indptr, dtype=np.int32)
@@ -828,12 +960,22 @@ class NativeAMG:
                 d_inv = np.ascontiguousarray(dinv_l, dtype=np.float64)
                 use_hyb = False
                 if (
-                    P_l is not None
+                    allow_hybrid_gs
+                    and (not require_spd)
+                    and P_l is not None
                     and R_l is not None
                     and a_dt.shape[0] >= _HYBRID_GS_NNZ_THRESHOLD
                     and n_blk_cap > 1
                 ):
-                    use_hyb = _block_locality_jit(a_ip, a_ix, n_l, n_blk_cap) >= 0.80
+                    loc_ok = _weighted_block_locality_jit(a_ip, a_ix, a_dt, n_l, n_blk_cap) >= 0.80
+                    spd_ok = (
+                        _hybrid_gs_spd_safe_jit(a_ip, a_ix, a_dt, n_l, n_blk_cap)
+                        if is_sym
+                        else True
+                    )
+                    use_hyb = bool(loc_ok and spd_ok)
+                    if use_hyb and is_sym and not spd_ok:
+                        all_hyb_safe = False
                 if P_l is not None and R_l is not None:
                     p_tup: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = (
                         np.ascontiguousarray(P_l.indptr, dtype=np.int32),
@@ -865,12 +1007,13 @@ class NativeAMG:
                         n_blk_cap,
                     )
                 )
+            self.is_spd_compatible = bool(is_sym and self._input_pos_diag and all_hyb_safe)
         else:
             import cupy as cp
             import cupyx.scipy.sparse as cpsp
 
             self._gpu_jacobi_fn = _get_gpu_jacobi_kernel()
-            for A_l, dinv_l, om_l, P_l, R_l in self.levels:
+            for (A_l, dinv_l, om_l, P_l, R_l), rho_g_l in zip(self.levels, self._level_rho_gersh):
                 if P_l is None or R_l is None:
                     A_dense = A_l.toarray()
                     try:
@@ -880,7 +1023,7 @@ class NativeAMG:
                     self._coarse_inv_gpu = cp.ascontiguousarray(cp.asarray(A_inv, dtype=cp.float64))
                     self._gpu_levels.append((cpsp.csr_matrix(A_l), None, None, None))
                 else:
-                    wj_l = 0.5 * om_l
+                    wj_l = min(0.5 * om_l, 1.5 / max(rho_g_l, 1.0))
                     w_dinv_gpu = cp.ascontiguousarray(cp.asarray(wj_l * dinv_l, dtype=cp.float64))
                     self._gpu_levels.append(
                         (
@@ -890,6 +1033,7 @@ class NativeAMG:
                             cpsp.csr_matrix(R_l),
                         )
                     )
+            self.is_spd_compatible = bool(is_sym and self._input_pos_diag)
 
             # Capture the entire multilevel GPU V-cycle into one CUDA Graph using fused
             # native CUDA C RawKernels (cuSPARSE does not support stream capture), cutting
@@ -948,8 +1092,15 @@ class NativeAMG:
                 self._gpu_graph_b = self._gpu_raw_levels[0][12]
                 self._gpu_graph_x = x_out_g
                 self._gpu_vcycle_graph = graph
-            except Exception:
+                self.cuda_graph_captured = True
+                logger.debug(
+                    f"\tNativeAMG CUDA Graph captured ({self.num_levels} levels, "
+                    f"coarse={self.max_coarse_size})."
+                )
+            except Exception as exc:
                 self._gpu_vcycle_graph = None
+                self.cuda_graph_captured = False
+                logger.debug(f"\tNativeAMG CUDA Graph capture fell back to eager mode: {exc}")
 
     @property
     def num_levels(self) -> int:
@@ -1145,6 +1296,7 @@ class NativeAMG:
         if lvl == 0 and self._gpu_vcycle_graph is not None:
             self._gpu_graph_b[:] = b
             self._gpu_vcycle_graph.launch()
+            self.cuda_graph_replays += 1
             return self._gpu_graph_x.copy()
         return self._vcycle_gpu_eager(lvl, b)
 
@@ -1219,7 +1371,11 @@ class NativeAMG:
 
 
 def _build_amg_preconditioner(
-    A: sp.csr_matrix, device: str = "cpu", amg_backend: str = "auto", verbose: bool = False
+    A: sp.csr_matrix,
+    device: str = "cpu",
+    amg_backend: str = "auto",
+    verbose: bool = False,
+    require_spd: bool = False,
 ) -> Tuple[Any, str]:
     """
     Build an Algebraic Multigrid V-cycle preconditioner on CPU or CUDA.
@@ -1237,6 +1393,8 @@ def _build_amg_preconditioner(
         AMG backend selector (``'auto'``, ``'pyamg'``, or ``'native'``).
     verbose : bool, default=False
         Enable structured logging of selected AMG engine.
+    require_spd : bool, default=False
+        Force strictly SPD-compatible smoothing inside ``NativeAMG`` for PCG.
 
     Returns
     -------
@@ -1271,10 +1429,12 @@ def _build_amg_preconditioner(
             logger.info("\tPyAMG is CPU-only; using VRAM-resident NativeAMG on CUDA.")
 
     # 3. Build NativeAMG hierarchy and wrap as LinearOperator
-    amg = NativeAMG(A, device=device)
+    amg = NativeAMG(A, device=device, require_spd=require_spd)
     if verbose:
         logger.info(
             f"\tAMG preconditioner initialized via NativeAMG on {device.upper()} "
             f"({amg.num_levels} levels, complexity={amg.operator_complexity:.2f})."
         )
-    return amg.aspreconditioner(), "native"
+    op = amg.aspreconditioner()
+    op._native_amg = amg
+    return op, "native"

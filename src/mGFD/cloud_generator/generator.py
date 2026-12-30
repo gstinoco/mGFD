@@ -150,13 +150,16 @@ def _generate_cloud_core(
             cloud_size = calculate_cloud_size(main_region) / density_multiplier
 
         # 2. Sample boundary and interior nodes for the main domain excluding holes
-        main_boundary, main_interior, actual_cloud_size = generate_region_cloud_with_holes(
-            main_region,
-            hole_regions,
-            cloud_size=cloud_size,
-            inside_regions=inside_regions,
-            preserve_boundary=preserve_boundary,
-            method=method,
+        main_boundary, main_interior, actual_cloud_size, hole_boundaries = (
+            generate_region_cloud_with_holes(
+                main_region,
+                hole_regions,
+                cloud_size=cloud_size,
+                inside_regions=inside_regions,
+                preserve_boundary=preserve_boundary,
+                method=method,
+                return_hole_boundaries=True,
+            )
         )
         if main_boundary is None or main_interior is None:
             return {"success": False, "error": "Failed to generate cloud for main region"}
@@ -165,11 +168,21 @@ def _generate_cloud_core(
         all_regions: List[int] = []
         all_classifications: List[str] = []
 
-        # 3. Collect main region boundary and interior nodes strictly outside island polygons
+        # 3. Collect main outer boundary, hole boundaries (flagged as 'hole'), and interior nodes
         hole_polys = [make_valid_polygon(create_closed_contour(hr)) for hr in hole_regions]
         _append_region_nodes(
             point_blocks, all_regions, all_classifications, main_boundary, 1, "boundary"
         )
+        if not inside_regions and hole_boundaries:
+            for h_idx, h_pts in enumerate(hole_boundaries):
+                _append_region_nodes(
+                    point_blocks,
+                    all_regions,
+                    all_classifications,
+                    h_pts,
+                    h_idx + 2,
+                    "hole",
+                )
 
         if len(main_interior) > 0:
             main_int_arr = filter_points_outside_holes(np.asarray(main_interior), hole_polys)

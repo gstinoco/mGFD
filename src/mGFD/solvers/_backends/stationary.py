@@ -47,6 +47,7 @@ from mGFD.solvers._backends._common import (
     apply_pure_neumann_gauge,
     classify_nodes,
     evaluate_stationary_dirichlet,
+    has_constant_nullspace,
     import_cupy,
 )
 from mGFD.solvers.linear_solvers import LinearSystemSolver, _parse_linear_solver
@@ -125,6 +126,7 @@ def solve_stationary(
     evaluate_stationary_dirichlet(p, is_diri, phi, u_ap)
 
     use_ghost = has_neumann and (normals is not None) and Gammas.supports_ghost_neumann(operator)
+    stencil_diag: Dict[str, Any] = {}
     K, vec = Gammas.assemble_operator_matrix(
         p,
         operator,
@@ -135,6 +137,7 @@ def solve_stationary(
         bc_types=None if use_ghost else bc_types,
         normals=None if use_ghost else normals,
         spatial_order=spatial_order,
+        diagnostics=stencil_diag,
     )
     c_neu = np.zeros(m, dtype=np.float64)
     is_ghost_pde = np.zeros(m, dtype=bool)
@@ -158,17 +161,38 @@ def solve_stationary(
         Gammas._assign_rhs_segment(f_ghost, is_ghost_pde, p, source)
         R[is_ghost_pde] = f_ghost[is_ghost_pde] - c_neu[is_ghost_pde] * g_n_ghost
 
-    K, R = apply_pure_neumann_gauge(K, R, has_neumann, is_diri, verbose=cfg.verbose, log=logger)
+    K_orig = K
+    R_orig = R.copy()
+    gauge_pinned = (
+        has_neumann and (not np.any(is_diri)) and has_constant_nullspace(K_orig, operator=operator)
+    )
+    K, R = apply_pure_neumann_gauge(
+        K, R, has_neumann, is_diri, verbose=cfg.verbose, log=logger, operator=operator
+    )
 
     # 2. Solve K u = R via direct sparse LU, preconditioned Krylov, or AMG
     solver_name = _parse_linear_solver(cfg.method)
+    eff_method = solver_name
+    eff_precond = "none" if solver_name == "spsolve" else str(cfg.preconditioner)
+    amg_engine: Optional[str] = None
+    cuda_graph_captured = False
+    cuda_graph_replays = 0
+    max_coarse_size: Optional[int] = None
+
     if solver_name == "spsolve":
         if is_cuda:
             assert cp is not None and cp_csr_matrix is not None and cp_spsolve is not None
             un = cp_spsolve(cp_csr_matrix(K), cp.asarray(R)).get()
         else:
             un = spsolve(K, R)
-        converged, n_iters = True, 1
+        n_iters = 1
+        un_arr = np.asarray(un, dtype=np.float64)
+        res_vec = K_orig @ un_arr - R_orig
+        r_norm = max(float(np.linalg.norm(R_orig)), 1e-30)
+        orig_rel_res = float(np.linalg.norm(res_vec) / r_norm)
+        converged = bool(
+            np.all(np.isfinite(un_arr)) and (gauge_pinned or orig_rel_res <= max(cfg.tol * 1e3, 1e-6))
+        )
     else:
         lin_solver = LinearSystemSolver(
             K,
@@ -181,15 +205,45 @@ def solve_stationary(
             verbose=cfg.verbose,
         )
         un, converged, n_iters = lin_solver.solve(R)
+        un_arr = np.asarray(un, dtype=np.float64)
+        eff_method = getattr(lin_solver, "effective_method", solver_name)
+        eff_precond = getattr(lin_solver, "effective_preconditioner", str(cfg.preconditioner))
+        amg_engine = getattr(lin_solver, "amg_engine", None)
+        cuda_graph_captured = bool(getattr(lin_solver, "cuda_graph_captured", False))
+        cuda_graph_replays = int(getattr(lin_solver, "cuda_graph_replays", 0))
+        max_coarse_size = getattr(lin_solver, "max_coarse_size", None)
+        res_vec = K_orig @ un_arr - R_orig
+        r_norm = max(float(np.linalg.norm(R_orig)), 1e-30)
+        orig_rel_res = float(np.linalg.norm(res_vec) / r_norm)
         if is_cuda and cp is not None:
             cp.get_default_memory_pool().free_all_blocks()
+
+    gauge_row0_res: Optional[float] = None
+    if gauge_pinned:
+        gauge_row0_res = float(abs(res_vec[0]) / r_norm)
+        if cfg.verbose and gauge_row0_res > 1e-4:
+            logger.warning(
+                f"\tPure Neumann compatibility residual on pinned row 0 is {gauge_row0_res:.3e}."
+            )
 
     # 3. Record solver telemetry and write active nodal values into u_ap
     if stats is not None:
         stats["iterations"] = int(n_iters)
+        stats["residual"] = orig_rel_res
+        stats["gauge_pinned"] = bool(gauge_pinned)
+        if gauge_row0_res is not None:
+            stats["gauge_row0_residual"] = gauge_row0_res
+        stats["effective_linear_solver"] = eff_method
+        stats["effective_preconditioner"] = eff_precond
+        stats["amg_engine"] = amg_engine
+        stats["stencil_degree_counts"] = stencil_diag.get("degree_counts", {})
+        stats["stencil_expanded_nodes"] = stencil_diag.get("expanded_nodes", 0)
+        stats["cuda_graph_captured"] = cuda_graph_captured
+        stats["cuda_graph_replays"] = cuda_graph_replays
+        stats["max_coarse_size"] = max_coarse_size
 
     active = (is_inner | is_neu) if has_neumann else inne_n
-    u_ap[active] = un[active]
+    u_ap[active] = un_arr[active]
 
     if cfg.verbose:
         logger.info(f"\t{cfg.device.upper()} Solver finished successfully.")

@@ -44,7 +44,7 @@ Last Modification:
     December, 2026.
 """
 
-from typing import Callable, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import numpy as np
 from scipy.sparse import csr_matrix, diags
@@ -55,7 +55,9 @@ from mGFD.spatial.stencils import (
     NEUMANN_SYMMETRIC_LEBESGUE_MAX,
     _compute_cloud_stencil_jit,
     _compute_K_matvec_numba,
+    _min_required_degree_jit,
     _parse_spatial_order,
+    _solve_taylor_stencil_jit,
 )
 
 
@@ -257,6 +259,40 @@ def RHS(
     return R
 
 
+def _record_stencil_diagnostics(
+    diagnostics: Optional[Dict[str, Any]],
+    row_degrees: np.ndarray,
+    expanded_nodes: int,
+    min_req: int,
+) -> None:
+    """
+    Populate an optional diagnostics dictionary with per-degree interior stencil counts.
+    """
+    if diagnostics is None:
+        return
+    counts: Dict[int, int] = {}
+    for deg in np.unique(row_degrees):
+        deg_i = int(deg)
+        if deg_i > 0:
+            counts[deg_i] = int(np.sum(row_degrees == deg))
+    diagnostics["degree_counts"] = counts
+    diagnostics["expanded_nodes"] = int(expanded_nodes)
+    diagnostics["min_required_degree"] = int(min_req)
+
+
+def _format_failed_nodes_error(failed_idx: np.ndarray, min_req: int, context: str) -> ValueError:
+    """
+    Build a clear ``ValueError`` listing nodes where the requested derivative degree failed.
+    """
+    sample = ", ".join(str(int(idx)) for idx in failed_idx[:10])
+    extra = f" (showing first 10 of {len(failed_idx)})" if len(failed_idx) > 10 else ""
+    return ValueError(
+        f"Cannot attain required polynomial degree {min_req} for {context} on node(s) "
+        f"[{sample}]{extra}: star geometry is rank-deficient or fails scaled moment "
+        f"reproduction."
+    )
+
+
 def CloudStencil(
     p: np.ndarray,
     vec: np.ndarray,
@@ -267,6 +303,7 @@ def CloudStencil(
     diag_sign_guard: int = 0,
     neumann_lebesgue_max: float = NEUMANN_LEBESGUE_MAX,
     allow_deg3_o2: bool = True,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Compute compact stencil coefficients ``(diag, w)`` without dense allocation.
@@ -292,6 +329,9 @@ def CloudStencil(
     allow_deg3_o2 : bool, default=True
         Allow degree-3 (9-monomial) cubic error cancellation on ``spatial_order=2``
         interior stars (disabled for conservatively symmetrized wave operators).
+    diagnostics : dict, optional
+        Mutable dictionary populated with ``degree_counts``, ``expanded_nodes``,
+        and ``min_required_degree``.
 
     Returns
     -------
@@ -304,8 +344,14 @@ def CloudStencil(
     vec_np = np.asarray(vec, dtype=np.int64)
     L_np = np.asarray(L, dtype=np.float64).flatten()
     order_val = _parse_spatial_order(spatial_order)
+    min_req = int(_min_required_degree_jit(L_np))
+    if order_val < min_req:
+        raise ValueError(
+            f"Operator requires polynomial degree {min_req}, which needs spatial_order=4 "
+            f"(got spatial_order={order_val})."
+        )
     bc_arr, norm_arr, has_neu = _prepare_bc_and_normals(p_np.shape[0], bc_types, normals)
-    return _compute_cloud_stencil_jit(
+    diag, w, row_degrees = _compute_cloud_stencil_jit(
         p_np,
         vec_np,
         L_np,
@@ -317,6 +363,11 @@ def CloudStencil(
         float(neumann_lebesgue_max),
         bool(allow_deg3_o2),
     )
+    failed_idx = np.where(row_degrees == -1)[0]
+    if failed_idx.size > 0:
+        raise _format_failed_nodes_error(failed_idx, min_req, "compact stencil assembly")
+    _record_stencil_diagnostics(diagnostics, row_degrees, expanded_nodes=0, min_req=min_req)
+    return diag, w
 
 
 def compute_K_matvec(
@@ -392,6 +443,7 @@ def compute_sparse_matrix(
     normals: Optional[np.ndarray] = None,
     spatial_order: int = 2,
     diag_sign_guard: int = 0,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> csr_matrix:
     """
     Assemble the sparse CSR operator matrix ``K`` from GFD stencils.
@@ -417,6 +469,9 @@ def compute_sparse_matrix(
         Spatial Taylor reconstruction order.
     diag_sign_guard : int, default=0
         Optional 4th-order diagonal sign guard (``0`` auto, ``-1`` negative, ``+1`` positive).
+    diagnostics : dict, optional
+        Mutable dictionary populated with ``degree_counts``, ``expanded_nodes``,
+        and ``min_required_degree``.
 
     Returns
     -------
@@ -427,29 +482,114 @@ def compute_sparse_matrix(
     # conservative symmetric wave matrices keep monotone Neumann coupling).
     order_val = _parse_spatial_order(spatial_order)
     p_np = np.asarray(p, dtype=np.float64)
+    L_np = np.asarray(L, dtype=np.float64).flatten()
+    min_req = int(_min_required_degree_jit(L_np))
+    if order_val < min_req:
+        raise ValueError(
+            f"Operator requires polynomial degree {min_req}, which needs spatial_order=4 "
+            f"(got spatial_order={order_val})."
+        )
     vec_eff = _populate_neumann_interior_stars(p_np, np.asarray(vec, dtype=np.int64), bc_types)
     neu_leb = NEUMANN_SYMMETRIC_LEBESGUE_MAX if symmetric else NEUMANN_LEBESGUE_MAX
-    diag, w = CloudStencil(
+    bc_arr, norm_arr, has_neu = _prepare_bc_and_normals(p_np.shape[0], bc_types, normals)
+    diag, w, row_degrees = _compute_cloud_stencil_jit(
         p_np,
         vec_eff,
-        L,
-        bc_types=bc_types,
-        normals=normals,
-        spatial_order=order_val,
-        diag_sign_guard=diag_sign_guard,
-        neumann_lebesgue_max=neu_leb,
-        allow_deg3_o2=not symmetric,
+        L_np,
+        bc_arr,
+        norm_arr,
+        has_neu,
+        order_val,
+        int(diag_sign_guard),
+        float(neu_leb),
+        bool(not symmetric),
     )
     m = p_np.shape[0]
+    nvec = vec_eff.shape[1]
+
+    # 1b. Expand stars for high-order interior rows that failed rank/residual checks
+    failed_idx = np.where(row_degrees == -1)[0]
+    expanded_rows: Dict[int, Tuple[np.ndarray, np.ndarray, float]] = {}
+    still_failed = []
+    if failed_idx.size > 0:
+        F_react = float(L_np[14]) if L_np.shape[0] >= 15 else (
+            float(L_np[5]) if L_np.shape[0] == 6 else 0.0
+        )
+        tree = cKDTree(p_np[:, :2])
+        k_targets = sorted(
+            {
+                min(m - 1, max(nvec + 16, 40)),
+                min(m - 1, max(2 * nvec, 64)),
+                min(m - 1, max(3 * nvec, 96)),
+            }
+        )
+        deg_candidates = (4, 3) if min_req == 3 else (4,)
+        for i_raw in failed_idx:
+            i_node = int(i_raw)
+            solved = False
+            for k_try in k_targets:
+                if k_try < 1:
+                    continue
+                _, nb_raw = tree.query(p_np[i_node, :2], k=min(k_try + 1, m))
+                nb_arr = np.atleast_1d(np.asarray(nb_raw, dtype=np.int64))
+                nb_arr = nb_arr[nb_arr != i_node][:k_try]
+                if nb_arr.size == 0:
+                    continue
+                dx_exp = np.ascontiguousarray(p_np[nb_arr, 0] - p_np[i_node, 0], dtype=np.float64)
+                dy_exp = np.ascontiguousarray(p_np[nb_arr, 1] - p_np[i_node, 1], dtype=np.float64)
+                for deg_try in deg_candidates:
+                    yy_exp, ok_exp = _solve_taylor_stencil_jit(dx_exp, dy_exp, L_np, deg_try)
+                    if ok_exp:
+                        expanded_rows[i_node] = (
+                            nb_arr,
+                            np.asarray(yy_exp, dtype=np.float64),
+                            float(-np.sum(yy_exp) + F_react),
+                        )
+                        row_degrees[i_node] = deg_try
+                        solved = True
+                        break
+                if solved:
+                    break
+            if not solved:
+                still_failed.append(i_node)
+
+        if still_failed:
+            raise _format_failed_nodes_error(
+                np.asarray(still_failed, dtype=np.int64), min_req, "sparse operator assembly"
+            )
+
+    _record_stencil_diagnostics(
+        diagnostics, row_degrees, expanded_nodes=len(expanded_rows), min_req=min_req
+    )
 
     # 2. Sparse CSR assembly
     valid = vec_eff != -1
-    rows = np.concatenate(
-        [np.repeat(np.arange(m), vec_eff.shape[1]).reshape(m, -1)[valid], np.arange(m)]
+    if expanded_rows:
+        for i_node in expanded_rows:
+            valid[i_node, :] = False
+    base_rows = np.repeat(np.arange(m), nvec).reshape(m, -1)[valid]
+    base_cols = vec_eff[valid]
+    base_data = w[valid]
+
+    diag_mask = np.ones(m, dtype=bool)
+    row_parts = [base_rows]
+    col_parts = [base_cols]
+    data_parts = [base_data]
+    if expanded_rows:
+        for i_node, (nb_arr, yy_exp, diag_val) in expanded_rows.items():
+            diag_mask[i_node] = False
+            row_parts.append(np.full(nb_arr.size + 1, i_node, dtype=np.int64))
+            col_parts.append(np.concatenate([nb_arr, np.array([i_node], dtype=np.int64)]))
+            data_parts.append(np.concatenate([yy_exp, np.array([diag_val], dtype=np.float64)]))
+
+    diag_idx = np.where(diag_mask)[0]
+    row_parts.append(diag_idx)
+    col_parts.append(diag_idx)
+    data_parts.append(diag[diag_idx])
+    K_mat = csr_matrix(
+        (np.concatenate(data_parts), (np.concatenate(row_parts), np.concatenate(col_parts))),
+        shape=(m, m),
     )
-    cols = np.concatenate([vec_eff[valid], np.arange(m)])
-    data = np.concatenate([w[valid], diag])
-    K_mat = csr_matrix((data, (rows, cols)), shape=(m, m))
 
     # 3. Conservative interior-block symmetrization (optional, used for O(h^2) waves).
     # Symmetrizing only K_{Omega,Omega} enforces real non-positive eigenvalues while
@@ -502,6 +642,7 @@ def assemble_operator_matrix(
     bc_types: Optional[np.ndarray] = None,
     normals: Optional[np.ndarray] = None,
     spatial_order: int = 2,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> Tuple[csr_matrix, np.ndarray]:
     """
     Assemble sparse GFD matrix ``K`` with optional operator-split upwinding.
@@ -532,6 +673,9 @@ def assemble_operator_matrix(
         Unit outward boundary normals.
     spatial_order : {2, 4}, default=2
         Spatial Taylor reconstruction order.
+    diagnostics : dict, optional
+        Mutable dictionary populated with ``degree_counts``, ``expanded_nodes``,
+        and ``min_required_degree``.
 
     Returns
     -------
@@ -563,6 +707,7 @@ def assemble_operator_matrix(
             bc_types=bc_types,
             normals=normals,
             spatial_order=order_v,
+            diagnostics=diagnostics,
         )
         return K_mat, vec_use
 
@@ -580,6 +725,7 @@ def assemble_operator_matrix(
             normals=normals,
             spatial_order=order_v,
             diag_sign_guard=adv_guard,
+            diagnostics=diagnostics,
         )
         return K_adv, vec_upw
 
@@ -601,6 +747,7 @@ def assemble_operator_matrix(
         bc_types=bc_types,
         normals=normals,
         spatial_order=order_v,
+        diagnostics=diagnostics,
     )
     K_adv = compute_sparse_matrix(
         p,
