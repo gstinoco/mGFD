@@ -541,3 +541,38 @@ def test_pure_neumann_helmholtz_no_gauge() -> None:
         assert res.solver_stats["gauge_pinned"] is False
         assert float(np.sqrt(np.mean((res.solution - 1.0) ** 2))) < 1e-13
         assert res.residual is not None and res.residual < 1e-12
+
+
+def test_pure_neumann_compatibility_separation() -> None:
+    """
+    Validate that incompatible pure-Neumann Poisson (``Delta u = 1``, ``du/dn = 0``)
+    keeps the pinned solve status while flagging ``compatible=False`` and warning
+    even when ``verbose=False``; compatible zero-source Poisson reports ``True``.
+    """
+    import warnings
+
+    import pytest
+
+    sq = Cloud.unit_square(n=11)
+    dom = Domain(sq, Neumann(0.0))
+
+    # Incompatible forcing (volume integral 1 != boundary flux integral 0)
+    pde_bad = PDE.poisson(source=1.0)
+    for order in (2, 4):
+        with pytest.warns(RuntimeWarning, match="incompatible"):
+            res_bad = Solver(dom, pde_bad, spatial_order=order, verbose=False).solve()
+        assert res_bad.converged is True
+        assert res_bad.compatible is False
+        assert res_bad.residual is not None and res_bad.residual > 1.0
+        assert res_bad.solver_stats is not None
+        assert res_bad.solver_stats["gauge_pinned"] is True
+        assert res_bad.solver_stats["gauge_row0_residual"] > 1.0
+
+    # Compatible homogeneous pure-Neumann problem
+    pde_ok = PDE.poisson(source=0.0)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        res_ok = Solver(dom, pde_ok, spatial_order=4, verbose=False).solve()
+    assert res_ok.converged is True
+    assert res_ok.compatible is True
+    assert not caught

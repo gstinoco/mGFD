@@ -1772,6 +1772,8 @@ class CUDAKrylovWorkspace:
         M_fn: Optional[Callable[[Any], Any]] = None,
         diag_inv_gpu: Optional[Any] = None,
         check_every: int = 2,
+        use_cuda_graph: bool = True,
+        raw_eager: bool = False,
     ) -> None:
         """
         Allocate reusable CUDA Krylov workspace buffers and graph state in VRAM.
@@ -1783,10 +1785,13 @@ class CUDAKrylovWorkspace:
         self.M_fn = M_fn
         self.diag_inv_gpu = diag_inv_gpu
         self.check_every = max(1, int(check_every))
+        self.use_cuda_graph = bool(use_cuda_graph)
+        self.raw_eager = bool(raw_eager)
         self._kernels = _get_gpu_krylov_kernels()
 
         # 2. Initialize CUDA Graph state and device buffer references
         self._bicg_graph: Any = None
+        self._bicg_launch_block: Optional[Callable[[], None]] = None
         self._bicg_kernels: Any = None
         self._g_ip: Any = None
         self._g_ix: Any = None
@@ -1934,22 +1939,25 @@ class CUDAKrylovWorkspace:
                             ),
                         )
 
-                cap_stream = cp.cuda.Stream(non_blocking=True)
-                with cap_stream:
-                    _launch_block()
+                self._bicg_launch_block = _launch_block
+                if self.use_cuda_graph and not self.raw_eager:
+                    cap_stream = cp.cuda.Stream(non_blocking=True)
+                    with cap_stream:
+                        _launch_block()
+                        cap_stream.synchronize()
+                        cap_stream.begin_capture()
+                        _launch_block()
+                        graph = cap_stream.end_capture()
                     cap_stream.synchronize()
-                    cap_stream.begin_capture()
-                    _launch_block()
-                    graph = cap_stream.end_capture()
-                cap_stream.synchronize()
-                self._bicg_graph = graph
-                self.cuda_graph_captured = True
-                logger.debug(
-                    f"\tCUDA BiCGSTAB graph captured (n={self.n}, stride={stride}, "
-                    f"precond={self.precond_kind})."
-                )
+                    self._bicg_graph = graph
+                    self.cuda_graph_captured = True
+                    logger.debug(
+                        f"\tCUDA BiCGSTAB graph captured (n={self.n}, stride={stride}, "
+                        f"precond={self.precond_kind})."
+                    )
             except Exception as exc:
                 self._bicg_graph = None
+                self._bicg_launch_block = None
                 self.cuda_graph_captured = False
                 logger.debug(f"\tCUDA BiCGSTAB graph capture fell back to eager mode: {exc}")
 
@@ -2001,8 +2009,10 @@ class CUDAKrylovWorkspace:
         """
         import cupy as cp
 
-        # 1. Replay captured multi-iteration CUDA Graph for Jacobi/unpreconditioned BiCGSTAB
-        if self._bicg_graph is not None and int(max_iter) >= self._g_stride:
+        # 1. Replay captured multi-iteration CUDA Graph (or identical raw-kernel eager path)
+        if self._bicg_launch_block is not None and (
+            self._bicg_graph is not None or self.raw_eager
+        ) and int(max_iter) >= self._g_stride:
             k_init_sc, k_init_res = self._bicg_kernels[0], self._bicg_kernels[1]
             b_c = cp.ascontiguousarray(b_gpu, dtype=cp.float64)
             has_x0 = 1 if x0_gpu is not None else 0
@@ -2045,8 +2055,11 @@ class CUDAKrylovWorkspace:
             best_rn2 = float(h0[7])
             x_best_g: Optional[Any] = self._g_x.copy() if track_best else None
             while it + stride <= max_it:
-                self._bicg_graph.launch()
-                self.cuda_graph_replays += 1
+                if self._bicg_graph is not None:
+                    self._bicg_graph.launch()
+                    self.cuda_graph_replays += 1
+                else:
+                    self._bicg_launch_block()
                 it += stride
                 h = self._g_sc.get()
                 rn2_host = float(h[7])

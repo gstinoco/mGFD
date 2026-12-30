@@ -36,6 +36,7 @@ Last Modification:
 """
 
 import logging
+import warnings
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
@@ -178,11 +179,17 @@ def solve_stationary(
     cuda_graph_captured = False
     cuda_graph_replays = 0
     max_coarse_size: Optional[int] = None
+    reduced_rel_res: Optional[float] = None
+    cuda_pool_peak_bytes: Optional[int] = None
+    cuda_pool_used_bytes: Optional[int] = None
 
     if solver_name == "spsolve":
         if is_cuda:
             assert cp is not None and cp_csr_matrix is not None and cp_spsolve is not None
             un = cp_spsolve(cp_csr_matrix(K), cp.asarray(R)).get()
+            pool = cp.get_default_memory_pool()
+            cuda_pool_peak_bytes = int(pool.total_bytes())
+            cuda_pool_used_bytes = int(pool.used_bytes())
         else:
             un = spsolve(K, R)
         n_iters = 1
@@ -190,8 +197,12 @@ def solve_stationary(
         res_vec = K_orig @ un_arr - R_orig
         r_norm = max(float(np.linalg.norm(R_orig)), 1e-30)
         orig_rel_res = float(np.linalg.norm(res_vec) / r_norm)
+        pinned_rel_res = float(
+            np.linalg.norm(K @ un_arr - R) / max(float(np.linalg.norm(R)), 1e-30)
+        )
+        reduced_rel_res = pinned_rel_res
         converged = bool(
-            np.all(np.isfinite(un_arr)) and (gauge_pinned or orig_rel_res <= max(cfg.tol * 1e3, 1e-6))
+            np.all(np.isfinite(un_arr)) and (pinned_rel_res <= max(cfg.tol * 1e3, 1e-6))
         )
     else:
         lin_solver = LinearSystemSolver(
@@ -212,24 +223,42 @@ def solve_stationary(
         cuda_graph_captured = bool(getattr(lin_solver, "cuda_graph_captured", False))
         cuda_graph_replays = int(getattr(lin_solver, "cuda_graph_replays", 0))
         max_coarse_size = getattr(lin_solver, "max_coarse_size", None)
+        reduced_rel_res = getattr(lin_solver, "last_reduced_residual", None)
         res_vec = K_orig @ un_arr - R_orig
         r_norm = max(float(np.linalg.norm(R_orig)), 1e-30)
         orig_rel_res = float(np.linalg.norm(res_vec) / r_norm)
+        pinned_rel_res = float(
+            np.linalg.norm(K @ un_arr - R) / max(float(np.linalg.norm(R)), 1e-30)
+        )
         if is_cuda and cp is not None:
-            cp.get_default_memory_pool().free_all_blocks()
+            pool = cp.get_default_memory_pool()
+            cuda_pool_peak_bytes = int(pool.total_bytes())
+            cuda_pool_used_bytes = int(pool.used_bytes())
+            pool.free_all_blocks()
 
+    compat_tol = max(float(cfg.tol) * 1e4, 1e-4)
+    is_compatible = True
     gauge_row0_res: Optional[float] = None
     if gauge_pinned:
         gauge_row0_res = float(abs(res_vec[0]) / r_norm)
-        if cfg.verbose and gauge_row0_res > 1e-4:
-            logger.warning(
-                f"\tPure Neumann compatibility residual on pinned row 0 is {gauge_row0_res:.3e}."
+        is_compatible = bool(orig_rel_res <= compat_tol)
+        if not is_compatible:
+            warnings.warn(
+                f"Pure-Neumann system appears incompatible: original relative residual "
+                f"{orig_rel_res:.3e} (pinned row-0 residual {gauge_row0_res:.3e}) exceeds "
+                f"compatibility tolerance {compat_tol:.1e}.",
+                RuntimeWarning,
+                stacklevel=2,
             )
 
     # 3. Record solver telemetry and write active nodal values into u_ap
     if stats is not None:
         stats["iterations"] = int(n_iters)
         stats["residual"] = orig_rel_res
+        stats["pinned_residual"] = pinned_rel_res
+        stats["reduced_residual"] = reduced_rel_res
+        stats["compatible"] = is_compatible
+        stats["compatibility_tolerance"] = compat_tol
         stats["gauge_pinned"] = bool(gauge_pinned)
         if gauge_row0_res is not None:
             stats["gauge_row0_residual"] = gauge_row0_res
@@ -238,9 +267,19 @@ def solve_stationary(
         stats["amg_engine"] = amg_engine
         stats["stencil_degree_counts"] = stencil_diag.get("degree_counts", {})
         stats["stencil_expanded_nodes"] = stencil_diag.get("expanded_nodes", 0)
+        stats["weight_expanded_nodes"] = stencil_diag.get("weight_expanded_nodes", 0)
+        if "max_scaled_weight_norm" in stencil_diag:
+            stats["max_scaled_weight_norm"] = stencil_diag["max_scaled_weight_norm"]
+        if "max_normalized_weight_norm" in stencil_diag:
+            stats["max_normalized_weight_norm"] = stencil_diag["max_normalized_weight_norm"]
+        if "max_scaled_weight_node" in stencil_diag:
+            stats["max_scaled_weight_node"] = stencil_diag["max_scaled_weight_node"]
         stats["cuda_graph_captured"] = cuda_graph_captured
         stats["cuda_graph_replays"] = cuda_graph_replays
         stats["max_coarse_size"] = max_coarse_size
+        if cuda_pool_peak_bytes is not None:
+            stats["cuda_pool_peak_bytes"] = cuda_pool_peak_bytes
+            stats["cuda_pool_used_bytes"] = cuda_pool_used_bytes
 
     active = (is_inner | is_neu) if has_neumann else inne_n
     u_ap[active] = un_arr[active]

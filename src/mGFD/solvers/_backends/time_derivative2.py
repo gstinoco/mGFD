@@ -509,6 +509,10 @@ def solve_time_derivative2(
             fg_fn = getattr(filt_solve, "get_graph_stats", None)
             if fg_fn is not None:
                 filt_graph_captured, filt_graph_replays, _ = fg_fn()
+        last_red_res: Optional[float] = None
+        red_fn = getattr(step_solve, "get_reduced_residual", None)
+        if red_fn is not None:
+            last_red_res = red_fn()
         if last_rhs is not None:
             x_h = cp.asnumpy(x_prev) if (is_cuda and cp is not None) else np.asarray(x_prev)
             r_h = cp.asnumpy(last_rhs) if (is_cuda and cp is not None) else np.asarray(last_rhs)
@@ -517,6 +521,15 @@ def solve_time_derivative2(
             )
 
     # 5. Record solver telemetry and copy GPU solution back to host memory
+    cuda_pool_peak_bytes: Optional[int] = None
+    cuda_pool_used_bytes: Optional[int] = None
+    if is_cuda and cp is not None:
+        u_ap = cp.asnumpy(u_dev)
+        pool = cp.get_default_memory_pool()
+        cuda_pool_peak_bytes = int(pool.total_bytes())
+        cuda_pool_used_bytes = int(pool.used_bytes())
+        pool.free_all_blocks()
+
     if stats is not None:
         stats["iterations"] = int(total_iters)
         if implicit:
@@ -525,15 +538,15 @@ def solve_time_derivative2(
             stats["amg_engine"] = amg_engine
             stats["filter_iterations"] = int(filter_iters)
             stats["residual"] = last_rel_res
+            stats["reduced_residual"] = last_red_res
             stats["cuda_graph_captured"] = graph_captured
             stats["cuda_graph_replays"] = graph_replays
             stats["filter_cuda_graph_captured"] = filt_graph_captured
             stats["filter_cuda_graph_replays"] = filt_graph_replays
             stats["max_coarse_size"] = max_coarse_size
-
-    if is_cuda and cp is not None:
-        u_ap = cp.asnumpy(u_dev)
-        cp.get_default_memory_pool().free_all_blocks()
+        if cuda_pool_peak_bytes is not None:
+            stats["cuda_pool_peak_bytes"] = cuda_pool_peak_bytes
+            stats["cuda_pool_used_bytes"] = cuda_pool_used_bytes
 
     if cfg.verbose:
         logger.info(f"\t{cfg.device.upper()} Solver finished successfully.")

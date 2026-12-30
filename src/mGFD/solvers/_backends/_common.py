@@ -189,6 +189,7 @@ def make_step_solver(
         setattr(_cpu_iter_step, "effective_method", lin_cpu.effective_method)
         setattr(_cpu_iter_step, "effective_preconditioner", lin_cpu.effective_preconditioner)
         setattr(_cpu_iter_step, "amg_engine", lin_cpu.amg_engine)
+        setattr(_cpu_iter_step, "get_reduced_residual", lambda: lin_cpu.last_reduced_residual)
         setattr(
             _cpu_iter_step,
             "get_graph_stats",
@@ -262,6 +263,7 @@ def make_step_solver(
     setattr(_gpu_iter_step, "effective_method", lin_gpu.effective_method)
     setattr(_gpu_iter_step, "effective_preconditioner", lin_gpu.effective_preconditioner)
     setattr(_gpu_iter_step, "amg_engine", lin_gpu.amg_engine)
+    setattr(_gpu_iter_step, "get_reduced_residual", lambda: lin_gpu.last_reduced_residual)
     setattr(
         _gpu_iter_step,
         "get_graph_stats",

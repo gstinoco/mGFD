@@ -36,7 +36,7 @@ $$
 \boldsymbol{\Gamma} = \hat{M}^+ \hat{\boldsymbol{\beta}} = \arg\min_{\hat{M}\boldsymbol{\Gamma} = \hat{\boldsymbol{\beta}}} \|\boldsymbol{\Gamma}\|_2.
 $$
 
-This formulation has zero user-tuned shape parameters, is strictly invariant under coordinate scaling across arbitrary physical units, and reproduces quadratic polynomials at `spatial_order=2` (with cubic cancellation on non-symmetric interior stars) and quartic polynomials at `spatial_order=4` to machine precision.
+This formulation uses no radial shape parameter and is invariant under uniform coordinate dilation. Accepted full-degree rows verify a scaled moment reproduction residual $\le 10^{-6}$; on smooth data with bounded scaled weight norms $R^r \sum_j |\Gamma_j|$ (where $r$ is the derivative order), exact reproduction through polynomial degree $q$ leaves an $O(h^{q+1-r})$ local defect. Downgraded rows do not preserve quartic reproduction, and stars that fail moment checks at every eligible degree are enlarged or raise a `ValueError` naming the offending nodes.
 
 ## 3. Fourth-order Lebesgue stability cascade
 
@@ -46,7 +46,7 @@ $$
 \Lambda_i = \frac{1}{|\Gamma_0|} \sum_{j=1}^{n_i} |\Gamma_j| \le \Lambda_{\max},
 $$
 
-using $\Lambda_{\max} = 6.0$ in the interior and $\Lambda_{\max} = 1.5$ on stars touching Neumann boundary nodes to prevent Schur-complement feedback. Any row exceeding this ceiling steps down individually to a 9-monomial cubic stencil ($O(h^3)$) and, if required, to the second-order SVD stencil ($O(h^2)$), preserving fourth-order convergence across the interior while keeping $\max \operatorname{Re}(\lambda) < 0$.
+using $\Lambda_{\max} = 6.0$ in the interior and $\Lambda_{\max} = 1.5$ on stars touching Neumann boundary nodes to reduce Schur-complement feedback. When no third- or fourth-derivative terms appear in the operator, any row exceeding this ceiling steps down individually to a 9-monomial cubic stencil and, if required, to the second-order SVD stencil. Because $\Lambda_{\max} > 1$ still permits Gershgorin disks to cross the imaginary axis, this guard filters extreme oscillatory weights; it does not guarantee $\max \operatorname{Re}(\lambda) < 0$ or universal fourth-order global accuracy on every geometry.
 
 ## 4. Ghost-node Neumann elimination
 
@@ -64,7 +64,7 @@ $$
 L_0 u(p_i) = (g_0 - c_i a_0) u_i + \sum_{j \in \mathcal{S}_i} (g_j - c_i a_j) u_j + c_i g_N(p_i), \qquad c_i = \frac{g_*}{a_*}.
 $$
 
-Each row checks physical flux signs, Lebesgue ratio ($\Lambda_i \le 2.5$), and Gershgorin dominance on the Neumann subblock, falling back per row to a zero-sum directional flux stencil on rare extreme tips. Pure-Neumann stationary systems automatically pin one gauge reference node ($u(p_0) = 0$).
+Each row checks physical flux signs, Lebesgue ratio ($\Lambda_i \le 2.5$), and Gershgorin dominance on the Neumann subblock, falling back per row to a zero-sum directional flux stencil on extreme tips. On pure-Neumann stationary systems with a constant nullspace (such as a pure-Neumann Laplacian, which has a zero mode before gauge fixing), `mGFD` pins one reference node ($u(p_0) = 0$) and checks the original unpinned residual separately to flag incompatible flux data (reaction-damped operators such as $\Delta u - u = f$ stay unpinned).
 
 ## 5. Operator-split upwinding
 

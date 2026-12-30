@@ -36,7 +36,7 @@ $$
 \boldsymbol{\Gamma} = \hat{M}^+ \hat{\boldsymbol{\beta}} = \arg\min_{\hat{M}\boldsymbol{\Gamma} = \hat{\boldsymbol{\beta}}} \|\boldsymbol{\Gamma}\|_2.
 $$
 
-Esta formulación no lleva parámetros de forma ajustables, es invariante ante cambios de escala de coordenadas y reproduce polinomios cuadráticos en `spatial_order=2` (con cancelación cúbica en estrellas interiores no simétricas) y polinomios cuárticos en `spatial_order=4` hasta precisión de máquina.
+Esta formulación no emplea parámetros de forma radial y es invariante ante dilataciones uniformes de coordenadas. Toda fila aceptada verifica un residuo escalado de momentos $\le 10^{-6}$; sobre datos suaves con norma escalada de pesos $R^r \sum_j |\Gamma_j|$ acotada ($r$ es el orden de la derivada), la reproducción exacta hasta grado polinomial $q$ deja un defecto local $O(h^{q+1-r})$. Las filas degradadas no reproducen polinomios cuárticos, y cualquier estrella que falle los momentos en todos los grados admisibles se amplía o lanza un `ValueError` con los índices fallidos.
 
 ## 3. Cascada de estabilidad de Lebesgue en cuarto orden
 
@@ -46,7 +46,7 @@ $$
 \Lambda_i = \frac{1}{|\Gamma_0|} \sum_{j=1}^{n_i} |\Gamma_j| \le \Lambda_{\max},
 $$
 
-con $\Lambda_{\max} = 6.0$ en el interior y $\Lambda_{\max} = 1.5$ en estrellas que tocan nodos de Neumann para evitar retroalimentación espectral en el complemento de Schur. Toda fila que rebasa esta cota desciende de manera individual a un operador cúbico de 9 monomios ($O(h^3)$) y, si hace falta, al operador SVD de segundo orden ($O(h^2)$); así el interior conserva convergencia de cuarto orden con $\max \operatorname{Re}(\lambda) < 0$.
+con $\Lambda_{\max} = 6.0$ en el interior y $\Lambda_{\max} = 1.5$ en estrellas que tocan nodos de Neumann para reducir la retroalimentación en el complemento de Schur. Cuando el operador no contiene derivadas de tercer ni cuarto orden, toda fila que rebasa esta cota desciende de manera individual a un operador cúbico de 9 monomios y, si hace falta, al operador SVD de segundo orden. Como $\Lambda_{\max} > 1$ todavía permite que un disco de Gershgorin cruce el eje imaginario, esta guarda descarta pesos extremos sin garantizar $\max \operatorname{Re}(\lambda) < 0$ ni exactitud global de cuarto orden en toda geometría.
 
 ## 4. Eliminación de nodo fantasma para fronteras de Neumann
 
@@ -64,7 +64,7 @@ $$
 L_0 u(p_i) = (g_0 - c_i a_0) u_i + \sum_{j \in \mathcal{S}_i} (g_j - c_i a_j) u_j + c_i g_N(p_i), \qquad c_i = \frac{g_*}{a_*}.
 $$
 
-Cada fila verifica signos físicos de flujo, razón de Lebesgue ($\Lambda_i \le 2.5$) y dominancia de Gershgorin en el subbloque de Neumann; en puntas extremas cae por fila a un operador direccional de suma cero. En problemas estacionarios de Neumann puro, el sistema fija automáticamente un nodo de referencia ($u(p_0) = 0$).
+Cada fila verifica signos físicos de flujo, razón de Lebesgue ($\Lambda_i \le 2.5$) y dominancia de Gershgorin en el subbloque de Neumann; en puntas extremas cae por fila a un operador direccional de suma cero. En problemas estacionarios de Neumann puro con espacio nulo constante (como un laplaciano con flujo puro, que tiene modo cero antes de fijar la norma), `mGFD` fija un nodo de referencia ($u(p_0) = 0$) y reporta por separado el residuo original sin fijar para detectar datos incompatibles (los operadores con reacción como $\Delta u - u = f$ quedan sin fijar).
 
 ## 5. Advección upwind por separación de operadores
 

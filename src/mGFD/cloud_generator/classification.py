@@ -6,7 +6,8 @@ Overview:
     Shapely distance checks against region contours and the global bounding box.
 
 Public API:
-    classify_nodes      Classify nodes as 'boundary' or 'interior' using Shapely contours.
+    classify_nodes                Classify nodes as 'boundary', 'hole', or 'interior'.
+    classify_nodes_with_regions   Classify nodes and keep island component IDs consistent.
 
 Credits:
     All the codes presented below were developed by:
@@ -40,22 +41,26 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 from mGFD.cloud_generator.geometry import (
+    _point_to_polyline_sq_jit,
     _points_within_contour_tol_jit,
     calculate_dynamic_boundary_refinement,
 )
 
 
-def classify_nodes(
+def classify_nodes_with_regions(
     points: np.ndarray,
     regions_list: List[int],
     original_regions_contours: Optional[List[List[Tuple[float, float]]]] = None,
     cloud_size: Optional[float] = None,
     inside_regions: bool = False,
-) -> List[str]:
+) -> Tuple[List[str], List[int]]:
     """
-    Classify generated nodes as 'boundary' or 'interior'.
+    Classify generated nodes and synchronize hole component identifiers.
 
-    Computes distances from each node to the domain bounding box and input region contours.
+    Computes distances from each node to the domain bounding box and input
+    region contours. When ``inside_regions=False``, any node promoted to
+    ``'hole'`` receives the region identifier (``>= 2``) of its nearest island
+    contour so ``flag = 2`` nodes never retain ``region = 1``.
 
     Parameters
     ----------
@@ -73,13 +78,15 @@ def classify_nodes(
     Returns
     -------
     classifications : list of str
-        ``'boundary'`` or ``'interior'`` label per node.
+        ``'boundary'``, ``'hole'``, or ``'interior'`` label per node.
+    updated_regions : list of int
+        Region identifiers consistent with the returned boundary labels.
     """
     # 1. Estimate proximity tolerance and extract closed contour polylines
     points_array = np.ascontiguousarray(points, dtype=np.float64)
     if len(points_array) == 0:
-        return []
-    regions_array = np.asarray(regions_list)
+        return [], []
+    regions_array = np.asarray(regions_list, dtype=np.int32).copy()
     boundary_tolerance = calculate_dynamic_boundary_refinement(points_array, cloud_size)
 
     global_min_x = float(np.min(points_array[:, 0]))
@@ -96,6 +103,8 @@ def classify_nodes(
     )
     is_boundary_mask = bbox_dist <= boundary_tolerance
     is_hole_mask = np.zeros(len(points_array), dtype=bool)
+    best_hole_dist_sq = np.full(len(points_array), np.inf, dtype=np.float64)
+    best_hole_region = np.zeros(len(points_array), dtype=np.int32)
 
     # 2. Parallel Numba exact point-to-segment distance check for each region contour
     if original_regions_contours:
@@ -122,9 +131,52 @@ def classify_nodes(
             elif idx == 0:
                 is_boundary_mask |= near_contour
             else:
+                hole_reg = idx + 1
                 is_hole_mask |= near_contour
+                near_idx = np.where(near_contour)[0]
+                tol_sq = boundary_tolerance * boundary_tolerance
+                for i_pt in near_idx:
+                    d2 = float(
+                        _point_to_polyline_sq_jit(
+                            float(points_array[i_pt, 0]),
+                            float(points_array[i_pt, 1]),
+                            c_arr,
+                            tol_sq,
+                        )
+                    )
+                    if d2 < best_hole_dist_sq[i_pt]:
+                        best_hole_dist_sq[i_pt] = d2
+                        best_hole_region[i_pt] = hole_reg
 
     labels = np.full(len(points_array), "interior", dtype=object)
     labels[is_hole_mask] = "hole"
     labels[is_boundary_mask] = "boundary"
-    return labels.tolist()
+
+    # Synchronize region IDs for every node promoted to a hole boundary
+    if not inside_regions:
+        promoted_hole = is_hole_mask & (~is_boundary_mask) & (best_hole_region >= 2)
+        regions_array[promoted_hole] = best_hole_region[promoted_hole]
+
+    return labels.tolist(), regions_array.astype(int).tolist()
+
+
+def classify_nodes(
+    points: np.ndarray,
+    regions_list: List[int],
+    original_regions_contours: Optional[List[List[Tuple[float, float]]]] = None,
+    cloud_size: Optional[float] = None,
+    inside_regions: bool = False,
+) -> List[str]:
+    """
+    Classify generated nodes as 'boundary', 'hole', or 'interior'.
+
+    Wrapper around :func:`classify_nodes_with_regions` returning only labels.
+    """
+    labels, _ = classify_nodes_with_regions(
+        points,
+        regions_list,
+        original_regions_contours=original_regions_contours,
+        cloud_size=cloud_size,
+        inside_regions=inside_regions,
+    )
+    return labels

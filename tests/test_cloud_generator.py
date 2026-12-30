@@ -363,3 +363,32 @@ def test_hole_identity_reload_and_notch_triangulation(tmp_path: Path) -> None:
     centroids = p_n[tris, :2].mean(axis=1)
     outside = int(np.sum(~shapely.contains_xy(notch_poly, centroids[:, 0], centroids[:, 1])))
     assert outside == 0, f"Retained {outside} triangles with centroids outside notch polygon"
+
+
+def test_patzcuaro_regular_island_component_ids(tmp_path: Path) -> None:
+    """
+    Validate that every ``flag == 2`` island node on regular Lake Patzcuaro
+    carries an island component identifier in ``{2, 3, 4, 5}`` (never ``1``).
+    """
+    from mGFD import Cloud
+
+    contour = Path(
+        "/home/gtinoco/Documentos/Codes/mGFD-research/data/Patzcuaro/Patzcuaro_contours.csv"
+    )
+    if not contour.exists():
+        pytest.skip("Lake Patzcuaro contour CSV not present in sibling research workspace.")
+    csv_out = str(tmp_path / "patzcuaro_reg.csv")
+    res = generate_cloud_regular(
+        str(contour),
+        csv_out,
+        cloud_size=0.005,
+        inside_regions=False,
+        preserve_boundary=False,
+        save=False,
+        show=False,
+    )
+    assert res["success"] is True
+    cloud = Cloud.from_file(csv_out)
+    assert cloud.boundary_components is not None
+    hole_ids = set(np.unique(cloud.boundary_components[cloud.p[:, 2] == 2.0]).tolist())
+    assert hole_ids == {2, 3, 4, 5}, f"Unexpected island component IDs: {hole_ids}"

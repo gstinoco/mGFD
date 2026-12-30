@@ -309,8 +309,11 @@ def solve_time_derivative1(
     amg_engine: Optional[str] = None
     graph_captured = False
     graph_replays = 0
+    startup_graph_captured = False
+    startup_graph_replays = 0
     max_coarse_size: Optional[int] = None
     last_rel_res: Optional[float] = None
+    last_red_res: Optional[float] = None
     active_scheme_used = "explicit"
 
     # 4. Time integration loop (shared across CPU and CUDA)
@@ -366,6 +369,9 @@ def solve_time_derivative1(
             g_stats_fn = getattr(step_solve, "get_graph_stats", None)
             if g_stats_fn is not None:
                 graph_captured, graph_replays, max_coarse_size = g_stats_fn()
+            red_fn = getattr(step_solve, "get_reduced_residual", None)
+            if red_fn is not None:
+                last_red_res = red_fn()
             if last_rhs is not None:
                 x_h = cp.asnumpy(x_prev) if (is_cuda and cp is not None) else np.asarray(x_prev)
                 r_h = (
@@ -387,7 +393,7 @@ def solve_time_derivative1(
             u_lag_snap = u_dev[:, :n_lag].copy()
             xp_zeros = cp.zeros if (is_cuda and cp is not None) else np.zeros
 
-            def _run_cn_bootstrap(n_sub: int) -> Tuple[Any, bool, int]:
+            def _run_cn_bootstrap(n_sub: int) -> Tuple[Any, bool, int, bool, int, Optional[int]]:
                 """
                 March startup levels ``1..n_boot`` via ``n_sub`` Crank-Nicolson substeps per step.
                 """
@@ -425,21 +431,38 @@ def solve_time_derivative1(
                         ok_loc = ok_loc and step_ok
                         it_loc += n_it
                     boot_cols[:, k - 1] = x_loc
-                return boot_cols, ok_loc, it_loc
+                sg_cap = False
+                sg_rep = 0
+                sg_coarse: Optional[int] = None
+                sg_fn = getattr(sub_solve, "get_graph_stats", None)
+                if sg_fn is not None:
+                    sg_cap, sg_rep, sg_coarse = sg_fn()
+                return boot_cols, ok_loc, it_loc, bool(sg_cap), int(sg_rep), sg_coarse
 
+            boot_coarse_sz: List[int] = []
             if order_t == 2:
-                boot_vals, ok_b, it_b = _run_cn_bootstrap(4)
+                boot_vals, ok_b, it_b, bc_cap, bc_rep, bc_csz = _run_cn_bootstrap(4)
                 all_converged = all_converged and ok_b
                 total_iters += it_b
+                startup_graph_captured = bc_cap
+                startup_graph_replays = bc_rep
+                if bc_csz is not None:
+                    boot_coarse_sz.append(int(bc_csz))
             else:
-                boot_coarse, ok_c, it_c = _run_cn_bootstrap(4)
-                boot_fine, ok_f, it_f = _run_cn_bootstrap(8)
+                boot_coarse, ok_c, it_c, cc_cap, cc_rep, cc_csz = _run_cn_bootstrap(4)
+                boot_fine, ok_f, it_f, cf_cap, cf_rep, cf_csz = _run_cn_bootstrap(8)
                 boot_vals = (4.0 * boot_fine - boot_coarse) / 3.0
                 if len(diri_idx) > 0:
                     for k in range(1, n_boot + 1):
                         boot_vals[diri_dev, k - 1] = u_lag_snap[diri_dev, k]
                 all_converged = all_converged and ok_c and ok_f
                 total_iters += it_c + it_f
+                startup_graph_captured = cc_cap or cf_cap
+                startup_graph_replays = cc_rep + cf_rep
+                if cc_csz is not None:
+                    boot_coarse_sz.append(int(cc_csz))
+                if cf_csz is not None:
+                    boot_coarse_sz.append(int(cf_csz))
 
             for k in range(1, n_boot + 1):
                 u_dev[:, k] = boot_vals[:, k - 1]
@@ -476,6 +499,14 @@ def solve_time_derivative1(
             g_stats_fn = getattr(bdf_solve, "get_graph_stats", None)
             if g_stats_fn is not None:
                 graph_captured, graph_replays, max_coarse_size = g_stats_fn()
+            if boot_coarse_sz:
+                csz_list = list(boot_coarse_sz)
+                if max_coarse_size is not None:
+                    csz_list.append(int(max_coarse_size))
+                max_coarse_size = max(csz_list)
+            red_fn = getattr(bdf_solve, "get_reduced_residual", None)
+            if red_fn is not None:
+                last_red_res = red_fn()
             if last_rhs is not None:
                 x_h = cp.asnumpy(x_prev) if (is_cuda and cp is not None) else np.asarray(x_prev)
                 r_h = (
@@ -488,6 +519,15 @@ def solve_time_derivative1(
                 )
 
     # 5. Record solver telemetry and copy GPU solution back to host memory
+    cuda_pool_peak_bytes: Optional[int] = None
+    cuda_pool_used_bytes: Optional[int] = None
+    if is_cuda and cp is not None:
+        u_ap = cp.asnumpy(u_dev)
+        pool = cp.get_default_memory_pool()
+        cuda_pool_peak_bytes = int(pool.total_bytes())
+        cuda_pool_used_bytes = int(pool.used_bytes())
+        pool.free_all_blocks()
+
     if stats is not None:
         stats["iterations"] = int(total_iters)
         stats["effective_linear_solver"] = eff_method
@@ -495,13 +535,15 @@ def solve_time_derivative1(
         stats["amg_engine"] = amg_engine
         stats["time_scheme"] = active_scheme_used
         stats["residual"] = last_rel_res
+        stats["reduced_residual"] = last_red_res
         stats["cuda_graph_captured"] = graph_captured
         stats["cuda_graph_replays"] = graph_replays
+        stats["startup_cuda_graph_captured"] = startup_graph_captured
+        stats["startup_cuda_graph_replays"] = startup_graph_replays
         stats["max_coarse_size"] = max_coarse_size
-
-    if is_cuda and cp is not None:
-        u_ap = cp.asnumpy(u_dev)
-        cp.get_default_memory_pool().free_all_blocks()
+        if cuda_pool_peak_bytes is not None:
+            stats["cuda_pool_peak_bytes"] = cuda_pool_peak_bytes
+            stats["cuda_pool_used_bytes"] = cuda_pool_used_bytes
 
     if cfg.verbose:
         logger.info(f"\t{cfg.device.upper()} Solver finished successfully.")

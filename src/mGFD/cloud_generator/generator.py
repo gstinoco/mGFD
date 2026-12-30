@@ -43,7 +43,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import shapely
 
-from mGFD.cloud_generator.classification import classify_nodes
+from mGFD.cloud_generator.classification import classify_nodes_with_regions
 from mGFD.cloud_generator.geometry import (
     calculate_cloud_size,
     create_closed_contour,
@@ -226,8 +226,9 @@ def _generate_cloud_core(
         )
         if preserve_boundary:
             classifications = all_classifications
+            export_regions = all_regions
         else:
-            classifications = classify_nodes(
+            classifications, export_regions = classify_nodes_with_regions(
                 all_points_arr,
                 all_regions,
                 regions,
@@ -235,12 +236,12 @@ def _generate_cloud_core(
                 inside_regions=inside_regions,
             )
 
-        if not export_to_csv(all_points_arr, classifications, all_regions, output_file):
+        if not export_to_csv(all_points_arr, classifications, export_regions, output_file):
             return {"success": False, "error": "Failed to export CSV"}
 
         output_base = os.path.splitext(output_file)[0]
         create_visualization(
-            all_points_arr, all_regions, output_base, classifications, save=save, show=show
+            all_points_arr, export_regions, output_base, classifications, save=save, show=show
         )
 
         return {

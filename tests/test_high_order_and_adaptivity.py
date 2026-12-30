@@ -616,3 +616,65 @@ def test_biharmonic_rank_deficient_and_expansion() -> None:
     L15[14] = 3.0
     K15 = compute_sparse_matrix(p_sq, vec_sq, L15, spatial_order=4)
     assert float(np.max(np.abs((K15 @ u)[inner] - (24.0 + 3.0 * u[inner])))) < 1e-6
+
+
+def test_collinear_interior_moment_check_and_weight_diagnostics() -> None:
+    """
+    Validate scaled moment checks at degree 2 (three-row collinear-interior cloud),
+    failure handling on strictly 1D collinear clouds, and Biharmonic scaled
+    weight-norm diagnostics with selective enlargement.
+    """
+    from mGFD.spatial.assembly import CloudStencil, compute_K_matvec
+
+    # 1. Three-row cloud: 33 points at x = j/20, y in {-1, 0, 1}.
+    # Nearest 15 neighbors of (0, 0) lie on y = 0, so degree-2 y^2 moment is unattainable.
+    xs = np.arange(-16, 17, dtype=np.float64) / 20.0
+    pts = []
+    for y in (-1.0, 0.0, 1.0):
+        for x in xs:
+            is_bnd = (abs(y) == 1.0) or (abs(x) >= 16.0 / 20.0 - 1e-12)
+            pts.append([x, y, 1.0 if is_bnd else 0.0])
+    p_3row = np.asarray(pts, dtype=np.float64)
+    L_lap = np.array([0.0, 0.0, 2.0, 0.0, 2.0, 0.0], dtype=np.float64)
+    u_y2 = p_3row[:, 1] ** 2
+
+    # Fixed-width CloudStencil must raise ValueError instead of returning wrong projection
+    vec15 = compute_neighbors(p_3row, 15, min_neighbors=10)
+    with pytest.raises(ValueError, match="Cannot attain required polynomial degree"):
+        CloudStencil(p_3row, vec15, L_lap, spatial_order=2)
+
+    # Sparse solver and compact matvec must enlarge stars and recover exact u = y^2
+    for order, nvec in ((2, 15), (4, 25)):
+        dom = Domain(Cloud.from_array(p_3row.copy()), Dirichlet(lambda x, y: y**2))
+        pde = PDE.poisson(source=2.0)
+        res = Solver(dom, pde, spatial_order=order, nvec=nvec, verbose=False).solve()
+        assert res.converged
+        assert float(np.max(np.abs(res.solution - u_y2))) < 1e-10
+        assert res.solver_stats is not None
+        assert res.solver_stats["stencil_expanded_nodes"] >= 1
+
+        vec_o = compute_neighbors(p_3row, nvec, min_neighbors=min(nvec, 14))
+        diag_mv: dict = {}
+        mv = compute_K_matvec(p_3row, vec_o, L_lap, spatial_order=order, diagnostics=diag_mv)
+        inner = p_3row[:, 2] == 0.0
+        assert float(np.max(np.abs(mv(u_y2)[inner] - 2.0))) < 1e-10
+        assert diag_mv["expanded_nodes"] >= 1
+
+    # 2. Strictly collinear cloud cannot attain 2D Laplacian at any star width
+    p_1d = np.column_stack([xs, np.zeros_like(xs), np.where(np.abs(xs) > 0.79, 1.0, 0.0)])
+    vec_1d = compute_neighbors(p_1d, 10, min_neighbors=6)
+    with pytest.raises(ValueError, match="Cannot attain required polynomial degree 2"):
+        compute_sparse_matrix(p_1d, vec_1d, L_lap, spatial_order=2)
+
+    # 3. Biharmonic weight-growth diagnostics populated on valid 7x7 square
+    L14 = np.zeros(14, dtype=np.float64)
+    L14[9], L14[11], L14[13] = 24.0, 8.0, 24.0
+    p_sq = Cloud.unit_square(n=7).p
+    vec_sq = compute_neighbors(p_sq, 25, min_neighbors=20)
+    diag_w: dict = {}
+    compute_sparse_matrix(p_sq, vec_sq, L14, spatial_order=4, diagnostics=diag_w)
+    assert "max_scaled_weight_norm" in diag_w
+    assert "max_normalized_weight_norm" in diag_w
+    assert "max_scaled_weight_node" in diag_w
+    assert "weight_expanded_nodes" in diag_w
+    assert diag_w["max_scaled_weight_norm"] > 0.0

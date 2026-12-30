@@ -231,20 +231,19 @@ def _solve_taylor_stencil_jit(
         if not np.isfinite(YY_raw[j]):
             return YY_out, False
 
-    # 5. Verify scaled moment reproduction residual for high-order fits
-    if degree >= 3:
-        lh_sq = 0.0
-        res_sq = 0.0
-        for k in range(n_terms):
-            lh_sq += Lh[k] * Lh[k]
-            mk = 0.0
-            for j in range(nvec_i):
-                mk += Mh[k, j] * YY_raw[j]
-            diff = mk - Lh[k]
-            res_sq += diff * diff
-        lh_norm = np.sqrt(lh_sq)
-        if np.sqrt(res_sq) > 1e-6 * max(lh_norm, 1e-30):
-            return YY_out, False
+    # 5. Verify scaled moment reproduction residual for all accepted degrees
+    lh_sq = 0.0
+    res_sq = 0.0
+    for k in range(n_terms):
+        lh_sq += Lh[k] * Lh[k]
+        mk = 0.0
+        for j in range(nvec_i):
+            mk += Mh[k, j] * YY_raw[j]
+        diff = mk - Lh[k]
+        res_sq += diff * diff
+    lh_norm = np.sqrt(lh_sq)
+    if np.sqrt(res_sq) > 1e-6 * max(lh_norm, 1e-30):
+        return YY_out, False
 
     for j in range(nvec_i):
         YY_out[j] = YY_raw[j]
@@ -636,12 +635,12 @@ def _compute_cloud_stencil_jit(
                     YY_o2, ok_o2 = _solve_taylor_stencil_jit(dx, dy, L, 2)
                     if ok_o2:
                         YY, valid_YY, row_deg = YY_o2, True, 2
+                if (not valid_YY) and (min_req == 1):
+                    YY_o1, ok_o1 = _solve_taylor_stencil_jit(dx, dy, L, 1)
+                    if ok_o1:
+                        YY, valid_YY, row_deg = YY_o1, True, 1
                 row_degrees[i] = row_deg
-                diag_val = (
-                    (-np.sum(YY) + F_react)
-                    if valid_YY
-                    else (0.0 if min_req >= 3 else 1.0)
-                )
+                diag_val = (-np.sum(YY) + F_react) if valid_YY else 0.0
 
             # 5. Scatter compact neighbor coefficients back into the padded (m, nvec) layout
             diag[i] = diag_val

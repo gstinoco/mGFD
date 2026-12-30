@@ -721,6 +721,27 @@ def test_amg_spd_guards_and_pcg_dispatch() -> None:
     assert ls.effective_method == "bicgstab"
     assert ls.effective_preconditioner == "ilu"
 
+    # 4. Symmetric indefinite 2x2 matrix [[1, 2], [2, 1]] (eigenvalues 3 and -1)
+    # must not be dispatched to PCG or marked SPD-compatible in NativeAMG.
+    A_indef = sp.csr_matrix(np.array([[1.0, 2.0], [2.0, 1.0]], dtype=np.float64))
+    amg_indef = NativeAMG(A_indef, device="cpu", require_spd=True)
+    assert amg_indef.is_spd_compatible is False
+    assert amg_indef.is_certified_spd is False
+    for req_method in ("amg", "cg"):
+        ls_ind = LinearSystemSolver(A_indef, method=req_method, device="cpu")
+        assert ls_ind.effective_method == "bicgstab"
+        x_ind, ok_ind, _ = ls_ind.solve(np.array([3.0, 3.0], dtype=np.float64))
+        assert ok_ind and np.allclose(x_ind, [1.0, 1.0], atol=1e-10)
+        assert ls_ind.last_reduced_residual is not None and ls_ind.last_reduced_residual < 1e-9
+
+    # 5. Symmetric 2D 5-point Dirichlet Laplacian satisfies Taussky SPD theorem
+    m5 = 10
+    d1 = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(m5, m5), format="csr")
+    eye_m = sp.eye(m5, format="csr")
+    A_5pt = (sp.kron(eye_m, d1) + sp.kron(d1, eye_m)).tocsr()
+    assert NativeAMG(A_5pt, device="cpu").is_certified_spd is True
+    assert LinearSystemSolver(A_5pt, method="amg", device="cpu").effective_method == "cg"
+
 
 @pytest.mark.skipif(not HAS_CUPY, reason="CuPy / CUDA environment not available.")
 def test_cuda_ness_residual_and_cpu_parity() -> None:

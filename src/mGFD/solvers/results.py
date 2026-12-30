@@ -87,6 +87,11 @@ class SolverResult:
     solver_stats : dict, optional
         Additional telemetry (gauge status, stencil degrees, filter iterations,
         CUDA Graph capture/replay counts, and coarsest AMG size).
+    reduced_residual : float, optional
+        Relative residual on the Dirichlet-reduced active system (iterative solves).
+    compatible : bool, optional
+        Compatibility outcome for gauge-pinned pure-Neumann systems (``True``
+        when the original unpinned residual satisfies the compatibility tolerance).
     """
 
     solution: np.ndarray
@@ -106,6 +111,8 @@ class SolverResult:
     effective_preconditioner: Optional[str] = None
     residual: Optional[float] = None
     solver_stats: Optional[Dict[str, Any]] = None
+    reduced_residual: Optional[float] = None
+    compatible: Optional[bool] = None
 
     def __iter__(self) -> Iterator[np.ndarray]:
         """

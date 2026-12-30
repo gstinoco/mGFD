@@ -65,6 +65,7 @@ from mGFD.solvers.amg import (  # noqa: F401
     SUPPORTED_AMG_BACKENDS,
     NativeAMG,
     _build_amg_preconditioner,
+    _is_taussky_spd,
     _parse_amg_backend,
 )
 
@@ -268,9 +269,18 @@ class LinearSystemSolver:
         gmres_restart: int = 50,
         verbose: bool = False,
         allow_parallel_spmv: bool = True,
+        use_cuda_graph: bool = True,
+        gpu_vcycle_mode: str = "graph",
     ) -> None:
         """
         Initialize and build the direct factorization or preconditioner for ``A``.
+
+        PCG (``method='cg'``) requires both the reduced operator ``A_pos`` and
+        its preconditioner ``M`` to be symmetric positive definite (matching
+        ``scipy.sparse.linalg.cg`` assumptions). Automatic ``method='amg'``
+        selects PCG only when a sufficient SPD test succeeds (Taussky diagonal
+        dominance or dense Cholesky for ``n_active <= 400``), and otherwise
+        dispatches to ``bicgstab``.
 
         Parameters
         ----------
@@ -330,6 +340,9 @@ class LinearSystemSolver:
         self.effective_method: str = self.method
         self.effective_preconditioner: str = "none" if self.method == "spsolve" else self.preconditioner
         self._require_spd_amg: bool = False
+        self.use_cuda_graph: bool = bool(use_cuda_graph)
+        self.gpu_vcycle_mode: str = str(gpu_vcycle_mode).strip().lower()
+        self.last_reduced_residual: Optional[float] = None
 
         # 2. Direct sparse LU path
         if self.method == "spsolve":
@@ -371,16 +384,36 @@ class LinearSystemSolver:
             norm_a = float(spla.norm(A_pos))
             is_sym = float(spla.norm(diff_sym)) <= 1e-10 * max(norm_a, 1e-30)
         has_pos_diag = bool(np.all(np.asarray(A_pos.diagonal(), dtype=np.float64) > 1e-15))
+        small_chol_spd: Optional[bool] = None
+        if is_sym and has_pos_diag and n_active <= 400:
+            A_sym_chk = A_pos.toarray()
+            try:
+                np.linalg.cholesky(0.5 * (A_sym_chk + A_sym_chk.T))
+                small_chol_spd = True
+            except np.linalg.LinAlgError:
+                small_chol_spd = False
+        is_proven_spd = bool(
+            is_sym
+            and has_pos_diag
+            and (_is_taussky_spd(A_pos) or (small_chol_spd is True))
+        )
 
         if self.method == "amg":
-            self._effective_krylov = "cg" if (is_sym and has_pos_diag) else "bicgstab"
+            self._effective_krylov = "cg" if is_proven_spd else "bicgstab"
         elif self.method == "cg":
-            if (not is_sym) or (not has_pos_diag) or (self.preconditioner == "ilu"):
+            if (
+                (not is_sym)
+                or (not has_pos_diag)
+                or (self.preconditioner == "ilu")
+                or (small_chol_spd is False)
+            ):
                 if self.verbose:
                     if self.preconditioner == "ilu":
                         reason = "ILU preconditioner is not guaranteed SPD"
                     elif not is_sym:
                         reason = "reduced system is non-symmetric"
+                    elif small_chol_spd is False:
+                        reason = "reduced system failed Cholesky positive-definiteness check"
                     else:
                         reason = "reduced system has non-positive diagonal"
                     logger.warning(
@@ -456,6 +489,8 @@ class LinearSystemSolver:
                     M_fn=m_fn_gpu,
                     diag_inv_gpu=diag_inv_gpu,
                     check_every=stride,
+                    use_cuda_graph=self.use_cuda_graph,
+                    raw_eager=(not self.use_cuda_graph),
                 )
 
         self.effective_method = self._effective_krylov
@@ -599,6 +634,7 @@ class LinearSystemSolver:
                 amg_backend=self.amg_backend,
                 verbose=self.verbose,
                 require_spd=self._require_spd_amg,
+                gpu_vcycle_mode=self.gpu_vcycle_mode,
             )
             self.amg_engine = engine
             return M_amg
@@ -665,6 +701,7 @@ class LinearSystemSolver:
             x0_in = np.asarray(x0, dtype=np.float64)[self._active_mask] if x0 is not None else None
 
             if nrm2_cpu(b_pos) == 0.0:
+                self.last_reduced_residual = 0.0
                 return u_out, True, 0
 
             if self._cpu_krylov is not None:
@@ -694,7 +731,12 @@ class LinearSystemSolver:
                     self.max_iter,
                     restart=restart,
                 )
-            u_out[self._active_mask] = np.asarray(x_act, dtype=np.float64)
+            x_act_np = np.asarray(x_act, dtype=np.float64)
+            r_red = self._A_pos_cpu @ x_act_np - b_pos
+            self.last_reduced_residual = float(
+                nrm2_cpu(r_red) / max(float(nrm2_cpu(b_pos)), 1e-30)
+            )
+            u_out[self._active_mask] = x_act_np
             return u_out, (info == 0), iters
 
         # 3. Iterative Krylov / AMG solve on CUDA GPU (VRAM-resident)
@@ -715,6 +757,7 @@ class LinearSystemSolver:
         b_pos_gpu = self._row_sign_gpu * b_act_gpu
 
         if self._cuda_krylov is None and float(cp.linalg.norm(b_pos_gpu)) == 0.0:
+            self.last_reduced_residual = 0.0
             return (u_gpu if is_gpu_in else u_gpu.get()), True, 0
 
         x0_gpu = None
@@ -748,6 +791,13 @@ class LinearSystemSolver:
                 self.tol,
                 self.max_iter,
                 restart=restart,
+            )
+        b_pos_norm = float(cp.linalg.norm(b_pos_gpu))
+        if b_pos_norm == 0.0:
+            self.last_reduced_residual = 0.0
+        else:
+            self.last_reduced_residual = float(
+                cp.linalg.norm(self._A_pos_gpu @ x_act_gpu - b_pos_gpu) / max(b_pos_norm, 1e-30)
             )
         u_gpu[self._active_idx_gpu] = x_act_gpu
         return (u_gpu if is_gpu_in else u_gpu.get()), (info == 0), iters

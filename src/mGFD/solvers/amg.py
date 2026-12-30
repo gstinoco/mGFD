@@ -97,6 +97,52 @@ def _parse_amg_backend(amg_backend: Optional[str]) -> str:
     return key
 
 
+def _is_taussky_spd(A: sp.csr_matrix) -> bool:
+    """
+    Sufficient ``O(nnz)`` SPD test via Taussky's theorem (irreducibly diagonally dominant).
+
+    Returns ``True`` only when ``A`` has strictly positive diagonals, weak row
+    diagonal dominance on every row, and at least one strictly diagonally
+    dominant row in every connected component of the nonzero graph. Assumes
+    ``A`` has already passed the symmetry check.
+    """
+    A_csr = A.tocsr()
+    n = int(A_csr.shape[0])
+    if n == 0:
+        return True
+    indptr = A_csr.indptr
+    indices = A_csr.indices
+    data = A_csr.data
+    diag = np.asarray(A_csr.diagonal(), dtype=np.float64)
+    if not np.all(diag > 1e-15):
+        return False
+
+    off_sum = np.zeros(n, dtype=np.float64)
+    for i in range(n):
+        s_off = 0.0
+        for p in range(indptr[i], indptr[i + 1]):
+            if indices[p] != i:
+                s_off += abs(float(data[p]))
+        off_sum[i] = s_off
+
+    if np.any(diag < off_sum - 1e-12 * diag):
+        return False
+    strict = diag > off_sum + 1e-12 * diag
+    if not np.any(strict):
+        return False
+
+    visited = strict.copy()
+    stack = [int(i) for i in np.where(strict)[0]]
+    while stack:
+        u = stack.pop()
+        for p in range(indptr[u], indptr[u + 1]):
+            v = int(indices[p])
+            if v != u and (not visited[v]) and abs(float(data[p])) > 0.0:
+                visited[v] = True
+                stack.append(v)
+    return bool(np.all(visited))
+
+
 @nb.njit(cache=True, fastmath=True)
 def _greedy_aggregate_jit(
     indptr: np.ndarray, indices: np.ndarray, data: np.ndarray, n: int, theta: float
@@ -780,12 +826,25 @@ class NativeAMG:
         device: str = "cpu",
         allow_hybrid_gs: bool = True,
         require_spd: bool = False,
+        gpu_vcycle_mode: str = "graph",
     ) -> None:
         """
         Construct the multilevel aggregation hierarchy and smoother buffers.
+
+        ``is_spd_compatible`` checks smoother and coarse-level compatibility
+        under the assumption of an SPD input matrix ``A`` (not an arbitrary
+        eigenvalue proof). ``is_certified_spd`` additionally requires a
+        sufficient test (Taussky dominance or dense Cholesky for single-level
+        systems with ``n <= 400``).
         """
         # 1. Initialize solver configuration and level containers
         self.device = device.lower()
+        self.gpu_vcycle_mode = str(gpu_vcycle_mode).strip().lower()
+        if self.gpu_vcycle_mode not in ("graph", "raw_eager", "cupy_eager"):
+            raise ValueError(
+                f"Unsupported gpu_vcycle_mode '{gpu_vcycle_mode}'. "
+                "Expected 'graph', 'raw_eager', or 'cupy_eager'."
+            )
         self.smooth_sweeps = max(1, int(smooth_sweeps))
         self.levels: List[
             Tuple[
@@ -820,6 +879,7 @@ class NativeAMG:
         self.cuda_graph_captured: bool = False
         self.cuda_graph_replays: int = 0
         self.is_spd_compatible: bool = False
+        self.is_certified_spd: bool = False
         self.max_coarse_size: int = 0
 
         # 2. Construct multilevel Galerkin hierarchy on CPU CSR matrices
@@ -827,6 +887,7 @@ class NativeAMG:
         # Aggregation (SA-AMG) for elliptic systems or Unsmoothed Aggregation
         # (UA-AMG) for strongly non-symmetric upwind transport.
         A_cur = A.tocsr().astype(np.float64)
+        A_input = A_cur
         self._input_pos_diag: bool = bool(np.all(np.asarray(A_cur.diagonal(), dtype=np.float64) > 1e-15))
         diff_sym = A_cur - A_cur.T
         if diff_sym.nnz == 0:
@@ -910,6 +971,14 @@ class NativeAMG:
         # 3. Prepare coarsest solver and pack CPU buffers or transfer hierarchy to CUDA
         A_coarsest = self.levels[-1][0]
         self.max_coarse_size = int(A_coarsest.shape[0])
+        coarse_spd = True
+        if is_sym and self._input_pos_diag and int(A_coarsest.shape[0]) <= 400:
+            A_c_chk = A_coarsest.toarray()
+            try:
+                np.linalg.cholesky(0.5 * (A_c_chk + A_c_chk.T))
+            except np.linalg.LinAlgError:
+                coarse_spd = False
+        input_taussky_spd = bool(is_sym and self._input_pos_diag and _is_taussky_spd(A_input))
         if self.device == "cpu":
             n_c = int(A_coarsest.shape[0])
             if n_c <= 400:
@@ -1007,7 +1076,13 @@ class NativeAMG:
                         n_blk_cap,
                     )
                 )
-            self.is_spd_compatible = bool(is_sym and self._input_pos_diag and all_hyb_safe)
+            self.is_spd_compatible = bool(
+                is_sym and self._input_pos_diag and all_hyb_safe and coarse_spd
+            )
+            self.is_certified_spd = bool(
+                self.is_spd_compatible
+                and (input_taussky_spd or (int(A_input.shape[0]) <= 400 and coarse_spd and len(self.levels) == 1))
+            )
         else:
             import cupy as cp
             import cupyx.scipy.sparse as cpsp
@@ -1033,74 +1108,80 @@ class NativeAMG:
                             cpsp.csr_matrix(R_l),
                         )
                     )
-            self.is_spd_compatible = bool(is_sym and self._input_pos_diag)
+            self.is_spd_compatible = bool(is_sym and self._input_pos_diag and coarse_spd)
+            self.is_certified_spd = bool(
+                self.is_spd_compatible
+                and (input_taussky_spd or (int(A_input.shape[0]) <= 400 and coarse_spd and len(self.levels) == 1))
+            )
 
-            # Capture the entire multilevel GPU V-cycle into one CUDA Graph using fused
-            # native CUDA C RawKernels (cuSPARSE does not support stream capture), cutting
-            # ~40-60 per-V-cycle launches down to a single driver call.
-            try:
-                self._gpu_raw_kernels = _get_gpu_amg_kernels()
-                for A_g, w_dinv_g, P_g, R_g in self._gpu_levels:
-                    n_g = int(A_g.shape[0])
-                    a_ip_g = cp.ascontiguousarray(A_g.indptr, dtype=cp.int32)
-                    a_ix_g = cp.ascontiguousarray(A_g.indices, dtype=cp.int32)
-                    a_dt_g = cp.ascontiguousarray(A_g.data, dtype=cp.float64)
-                    b_buf = cp.zeros(n_g, dtype=cp.float64)
-                    xa = cp.zeros(n_g, dtype=cp.float64)
-                    xb = cp.zeros(n_g, dtype=cp.float64)
-                    r_buf = cp.zeros(n_g, dtype=cp.float64)
-                    if P_g is not None and R_g is not None:
-                        p_ip_g = cp.ascontiguousarray(P_g.indptr, dtype=cp.int32)
-                        p_ix_g = cp.ascontiguousarray(P_g.indices, dtype=cp.int32)
-                        p_dt_g = cp.ascontiguousarray(P_g.data, dtype=cp.float64)
-                        r_ip_g = cp.ascontiguousarray(R_g.indptr, dtype=cp.int32)
-                        r_ix_g = cp.ascontiguousarray(R_g.indices, dtype=cp.int32)
-                        r_dt_g = cp.ascontiguousarray(R_g.data, dtype=cp.float64)
-                        nc_g = int(R_g.shape[0])
-                    else:
-                        p_ip_g = p_ix_g = p_dt_g = None
-                        r_ip_g = r_ix_g = r_dt_g = None
-                        nc_g = 0
-                    self._gpu_raw_levels.append(
-                        (
-                            n_g,
-                            a_ip_g,
-                            a_ix_g,
-                            a_dt_g,
-                            w_dinv_g,
-                            p_ip_g,
-                            p_ix_g,
-                            p_dt_g,
-                            r_ip_g,
-                            r_ix_g,
-                            r_dt_g,
-                            nc_g,
-                            b_buf,
-                            xa,
-                            xb,
-                            r_buf,
+            # Build fused native CUDA C RawKernel levels (for both graph replay and
+            # matched raw_eager baselines), skipping only when cupy_eager is forced.
+            if self.gpu_vcycle_mode != "cupy_eager":
+                try:
+                    self._gpu_raw_kernels = _get_gpu_amg_kernels()
+                    for A_g, w_dinv_g, P_g, R_g in self._gpu_levels:
+                        n_g = int(A_g.shape[0])
+                        a_ip_g = cp.ascontiguousarray(A_g.indptr, dtype=cp.int32)
+                        a_ix_g = cp.ascontiguousarray(A_g.indices, dtype=cp.int32)
+                        a_dt_g = cp.ascontiguousarray(A_g.data, dtype=cp.float64)
+                        b_buf = cp.zeros(n_g, dtype=cp.float64)
+                        xa = cp.zeros(n_g, dtype=cp.float64)
+                        xb = cp.zeros(n_g, dtype=cp.float64)
+                        r_buf = cp.zeros(n_g, dtype=cp.float64)
+                        if P_g is not None and R_g is not None:
+                            p_ip_g = cp.ascontiguousarray(P_g.indptr, dtype=cp.int32)
+                            p_ix_g = cp.ascontiguousarray(P_g.indices, dtype=cp.int32)
+                            p_dt_g = cp.ascontiguousarray(P_g.data, dtype=cp.float64)
+                            r_ip_g = cp.ascontiguousarray(R_g.indptr, dtype=cp.int32)
+                            r_ix_g = cp.ascontiguousarray(R_g.indices, dtype=cp.int32)
+                            r_dt_g = cp.ascontiguousarray(R_g.data, dtype=cp.float64)
+                            nc_g = int(R_g.shape[0])
+                        else:
+                            p_ip_g = p_ix_g = p_dt_g = None
+                            r_ip_g = r_ix_g = r_dt_g = None
+                            nc_g = 0
+                        self._gpu_raw_levels.append(
+                            (
+                                n_g,
+                                a_ip_g,
+                                a_ix_g,
+                                a_dt_g,
+                                w_dinv_g,
+                                p_ip_g,
+                                p_ix_g,
+                                p_dt_g,
+                                r_ip_g,
+                                r_ix_g,
+                                r_dt_g,
+                                nc_g,
+                                b_buf,
+                                xa,
+                                xb,
+                                r_buf,
+                            )
                         )
-                    )
-                cap_stream = cp.cuda.Stream(non_blocking=True)
-                with cap_stream:
-                    _ = self._run_gpu_raw_vcycle(0)
-                    cap_stream.synchronize()
-                    cap_stream.begin_capture()
-                    x_out_g = self._run_gpu_raw_vcycle(0)
-                    graph = cap_stream.end_capture()
-                cap_stream.synchronize()
-                self._gpu_graph_b = self._gpu_raw_levels[0][12]
-                self._gpu_graph_x = x_out_g
-                self._gpu_vcycle_graph = graph
-                self.cuda_graph_captured = True
-                logger.debug(
-                    f"\tNativeAMG CUDA Graph captured ({self.num_levels} levels, "
-                    f"coarse={self.max_coarse_size})."
-                )
-            except Exception as exc:
-                self._gpu_vcycle_graph = None
-                self.cuda_graph_captured = False
-                logger.debug(f"\tNativeAMG CUDA Graph capture fell back to eager mode: {exc}")
+                    self._gpu_graph_b = self._gpu_raw_levels[0][12]
+                    if self.gpu_vcycle_mode == "graph":
+                        cap_stream = cp.cuda.Stream(non_blocking=True)
+                        with cap_stream:
+                            _ = self._run_gpu_raw_vcycle(0)
+                            cap_stream.synchronize()
+                            cap_stream.begin_capture()
+                            x_out_g = self._run_gpu_raw_vcycle(0)
+                            graph = cap_stream.end_capture()
+                        cap_stream.synchronize()
+                        self._gpu_graph_x = x_out_g
+                        self._gpu_vcycle_graph = graph
+                        self.cuda_graph_captured = True
+                        logger.debug(
+                            f"\tNativeAMG CUDA Graph captured ({self.num_levels} levels, "
+                            f"coarse={self.max_coarse_size})."
+                        )
+                except Exception as exc:
+                    self._gpu_vcycle_graph = None
+                    self._gpu_raw_levels = []
+                    self.cuda_graph_captured = False
+                    logger.debug(f"\tNativeAMG CUDA Graph capture fell back to eager mode: {exc}")
 
     @property
     def num_levels(self) -> int:
@@ -1277,6 +1358,14 @@ class NativeAMG:
             x = j_fn(x, w_dinv, b, A @ x)
         return x
 
+    def _vcycle_gpu_raw_eager(self, b: Any) -> Any:
+        """
+        Execute one RawKernel GPU V-cycle eagerly on the same buffers used by CUDA Graphs.
+        """
+        self._gpu_raw_levels[0][12][:] = b
+        x_out = self._run_gpu_raw_vcycle(0)
+        return x_out.copy()
+
     def _vcycle_gpu(self, lvl: int, b: Any) -> Any:
         """
         Apply one VRAM-resident AMG V-cycle and replay the captured CUDA Graph at level 0.
@@ -1293,11 +1382,14 @@ class NativeAMG:
         x : cupy.ndarray of float64, shape (n_l,)
             Device correction vector at level ``lvl``.
         """
-        if lvl == 0 and self._gpu_vcycle_graph is not None:
-            self._gpu_graph_b[:] = b
-            self._gpu_vcycle_graph.launch()
-            self.cuda_graph_replays += 1
-            return self._gpu_graph_x.copy()
+        if lvl == 0:
+            if self.gpu_vcycle_mode == "graph" and self._gpu_vcycle_graph is not None:
+                self._gpu_graph_b[:] = b
+                self._gpu_vcycle_graph.launch()
+                self.cuda_graph_replays += 1
+                return self._gpu_graph_x.copy()
+            if self.gpu_vcycle_mode == "raw_eager" and self._gpu_raw_levels:
+                return self._vcycle_gpu_raw_eager(b)
         return self._vcycle_gpu_eager(lvl, b)
 
     def aspreconditioner(self) -> Any:
@@ -1376,6 +1468,7 @@ def _build_amg_preconditioner(
     amg_backend: str = "auto",
     verbose: bool = False,
     require_spd: bool = False,
+    gpu_vcycle_mode: str = "graph",
 ) -> Tuple[Any, str]:
     """
     Build an Algebraic Multigrid V-cycle preconditioner on CPU or CUDA.
@@ -1429,7 +1522,9 @@ def _build_amg_preconditioner(
             logger.info("\tPyAMG is CPU-only; using VRAM-resident NativeAMG on CUDA.")
 
     # 3. Build NativeAMG hierarchy and wrap as LinearOperator
-    amg = NativeAMG(A, device=device, require_spd=require_spd)
+    amg = NativeAMG(
+        A, device=device, require_spd=require_spd, gpu_vcycle_mode=gpu_vcycle_mode
+    )
     if verbose:
         logger.info(
             f"\tAMG preconditioner initialized via NativeAMG on {device.upper()} "
