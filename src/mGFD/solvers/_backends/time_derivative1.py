@@ -410,23 +410,23 @@ def solve_time_derivative1(
                 for k in range(1, n_boot + 1):
                     t_sub = np.linspace(T[k - 1], T[k], n_sub + 1)
                     W_sub_dev = to_arr(_lagrange_basis(t_lag, t_sub))
-                    gD_sub = u_lag_snap @ W_sub_dev.T if len(diri_idx) > 0 else None
+                    gD_sub = u_lag_snap[diri_dev, :] @ W_sub_dev.T if len(diri_idx) > 0 else None
                     gN_sub = (
-                        g_N_dev[:, :n_lag] @ W_sub_dev.T
+                        g_N_dev[fb_dev, :n_lag] @ W_sub_dev.T
                         if (g_N_dev is not None and len(fb_idx) > 0)
                         else None
                     )
-                    F_sub = F_dev[:, :n_lag] @ W_sub_dev.T if F_dev is not None else None
+                    F_sub = F_dev[pde_dev, :n_lag] @ W_sub_dev.T if F_dev is not None else None
                     for s_i in range(1, n_sub + 1):
                         RHS = B_sub_dev.dot(x_loc)
                         if F_sub is not None:
                             RHS[pde_dev] = RHS[pde_dev] + 0.5 * h_sub * (
-                                F_sub[pde_dev, s_i] + F_sub[pde_dev, s_i - 1]
+                                F_sub[:, s_i] + F_sub[:, s_i - 1]
                             )
                         if gD_sub is not None and len(diri_idx) > 0:
-                            RHS[diri_dev] = gD_sub[diri_dev, s_i]
+                            RHS[diri_dev] = gD_sub[:, s_i]
                         if gN_sub is not None and len(fb_idx) > 0:
-                            RHS[fb_dev] = gN_sub[fb_dev, s_i]
+                            RHS[fb_dev] = gN_sub[:, s_i]
                         x_loc, step_ok, n_it = sub_solve(RHS, x_loc)
                         ok_loc = ok_loc and step_ok
                         it_loc += n_it

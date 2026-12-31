@@ -19,6 +19,7 @@ Public API:
     test_gpu_without_cupy_raises_importerror           Validate ImportError without CuPy on CUDA.
     test_bdf_time_schemes_and_fourth_order_heat        Validate BDF2/3/4 schemes and O(dt^4) order.
     test_bdf4_startup_temporal_order                   Validate 4th-order BDF4 startup via Richardson CN.
+    test_explicit_dt_grid_and_cfl_consistency          Validate reported dt, CFL scaling, and grid endpoints.
 
 Credits:
     All the codes presented below were developed by:
@@ -509,3 +510,55 @@ def test_bdf4_startup_temporal_order() -> None:
     order_2 = float(np.log2(errs[1] / errs[2]))
     assert 3.85 < order_1 < 4.15, f"Unexpected BDF4 order 64->128: {order_1:.3f}"
     assert 3.85 < order_2 < 4.15, f"Unexpected BDF4 order 128->256: {order_2:.3f}"
+
+
+def test_explicit_dt_grid_and_cfl_consistency() -> None:
+    """
+    Validate that an explicit ``dt`` not dividing ``t_span`` reports the actual
+    uniform step spacing, linearly scaled ``cfl``, and matching solutions for
+    both heat and unfiltered wave solvers.
+    """
+    cloud = Cloud.unit_square(n=11)
+    c_idx = int(np.argmin((cloud.x - 0.5) ** 2 + (cloud.y - 0.5) ** 2))
+
+    # 1. Heat: u(x, y, t) = t with unit forcing over [0, 1]
+    dom_h = cloud.set_boundary(Dirichlet(lambda x, y, t=0.0: t * np.ones_like(x)))
+    pde_h = PDE.heat(nu=1.0, ic=0.0, source=1.0)
+    res_h_030 = Solver(dom_h, pde_h, verbose=False).solve(t_span=(0.0, 1.0), dt=0.30)
+    res_h_third = Solver(dom_h, pde_h, verbose=False).solve(t_span=(0.0, 1.0), dt=1.0 / 3.0)
+    res_h_025 = Solver(dom_h, pde_h, verbose=False).solve(t_span=(0.0, 1.0), dt=0.25)
+
+    assert res_h_030.t_steps == 4
+    assert res_h_030.dt == pytest.approx(1.0 / 3.0, abs=1e-15)
+    assert res_h_030.cfl is not None and res_h_third.cfl is not None and res_h_025.cfl is not None
+    assert res_h_030.cfl == pytest.approx(res_h_third.cfl, rel=1e-14)
+    assert res_h_025.cfl / res_h_third.cfl == pytest.approx(0.75, rel=1e-14)
+    assert np.allclose(res_h_030.solution, res_h_third.solution, atol=1e-14)
+    assert np.allclose(res_h_030.solution[c_idx, :], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], atol=1e-12)
+
+    # 2. Undamped unfiltered wave: u(x, y, t) = t^2 with forcing 2 over [0, 1]
+    dom_w = cloud.set_boundary(Dirichlet(lambda x, y, t=0.0: (t**2) * np.ones_like(x)))
+    pde_w = PDE.wave(c=1.0, ic=0.0, g=0.0, source=2.0)
+    res_w_030 = Solver(dom_w, pde_w, wave_filter=False, verbose=False).solve(
+        t_span=(0.0, 1.0), dt=0.30
+    )
+    res_w_third = Solver(dom_w, pde_w, wave_filter=False, verbose=False).solve(
+        t_span=(0.0, 1.0), dt=1.0 / 3.0
+    )
+    res_w_025 = Solver(dom_w, pde_w, wave_filter=False, verbose=False).solve(
+        t_span=(0.0, 1.0), dt=0.25
+    )
+
+    assert res_w_030.t_steps == 4
+    assert res_w_030.dt == pytest.approx(1.0 / 3.0, abs=1e-15)
+    assert res_w_030.cfl is not None and res_w_third.cfl is not None and res_w_025.cfl is not None
+    assert res_w_030.cfl == pytest.approx(res_w_third.cfl, rel=1e-14)
+    assert res_w_025.cfl / res_w_third.cfl == pytest.approx(0.75, rel=1e-14)
+    assert np.allclose(res_w_030.solution, res_w_third.solution, atol=1e-14)
+    assert np.allclose(res_w_030.solution[c_idx, :], [0.0, 1.0 / 9.0, 4.0 / 9.0, 1.0], atol=1e-12)
+
+    # 3. Non-positive explicit dt raises ValueError
+    with pytest.raises(ValueError, match="positive"):
+        Solver(dom_h, pde_h, verbose=False).solve(t_span=(0.0, 1.0), dt=0.0)
+    with pytest.raises(ValueError, match="positive"):
+        Solver(dom_h, pde_h, verbose=False).solve(t_span=(0.0, 1.0), dt=-0.1)

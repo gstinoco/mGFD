@@ -102,10 +102,12 @@ class Solver:
     linear_solver : {'spsolve', 'cg', 'pcg', 'bicgstab', 'gmres', 'amg'}, default='spsolve'
         Linear algebra solver used to invert sparse systems. Stationary ``'spsolve'``
         computes both full and Dirichlet-reduced residuals and checks finiteness plus
-        pinned residual ``<= max(1e3 * tol, 1e-6)``; transient CPU ``'spsolve'`` checks
-        finiteness only (``reduced_residual=None``). On transient CUDA runs
-        (``order in {1, 2}``), requesting ``'spsolve'`` with ``preconditioner='none'``
-        selects full-system Jacobi-preconditioned ``'bicgstab'``.
+        pinned residual ``<= max(1e3 * tol, 1e-6)``; transient CPU ``'spsolve'`` reuses
+        one LU factorization per distinct system matrix and checks finiteness only
+        (``reduced_residual=None``). On transient CUDA runs (``order in {1, 2}``),
+        requesting ``'spsolve'`` with ``preconditioner='none'`` selects full-system
+        Jacobi-preconditioned ``'bicgstab'`` outside ``LinearSystemSolver``
+        (``reduced_residual=None``).
     preconditioner : {'none', 'jacobi', 'ilu', 'amg'}, optional
         Preconditioner paired with Krylov solvers (set automatically for ``'amg'``).
     tol : float, default=1e-10
@@ -273,32 +275,47 @@ class Solver:
         t_span : tuple of (float, float)
             Physical time interval ``(t_start, t_end)``.
         dt : float, optional
-            Explicit time step override, or ``None`` for CFL estimation.
+            Explicit time step override, or ``None`` for CFL estimation. When supplied,
+            both endpoints of ``t_span`` are preserved by rounding the interval count
+            ``n_intervals = max(1, round((t_end - t_start) / dt))``, integrating with
+            spacing ``(t_end - t_start) / n_intervals``, and scaling ``actual_cfl``
+            linearly with the actual step size.
         order : {1, 2}
             Temporal derivative order of the PDE.
 
         Returns
         -------
         dt_use : float
-            Selected uniform discrete time step.
+            Actual uniform discrete time step used in integration.
         t_use : int
-            Number of discrete time levels.
+            Number of discrete time levels (``n_intervals + 1``).
         actual_cfl : float
             Effective CFL number associated with ``dt_use``.
         coef_val : list of float
             Float-converted PDE parameters forwarded to backend callables.
+
+        Raises
+        ------
+        ValueError
+            If an explicit ``dt`` is non-positive.
         """
-        t_len = t_span[1] - t_span[0]
-        dt_est, t_est, actual_cfl = estimate_cfl_dt(
+        t_len = float(t_span[1] - t_span[0])
+        dt_est, t_est, cfl_est = estimate_cfl_dt(
             p, op, cfl=self.cfl, order=order, vec=vec, t_end=t_len, implicit=self.implicit
         )
         self.domain.boundary.t_span = t_span
         if dt is not None:
-            dt_use = dt
-            t_use = max(2, round(t_len / dt_use) + 1)
+            dt_req = float(dt)
+            if dt_req <= 0.0:
+                raise ValueError("Time step 'dt' must be positive.")
+            n_intervals = max(1, int(round(t_len / dt_req)))
+            t_use = n_intervals + 1
+            dt_use = t_len / float(n_intervals)
+            actual_cfl = float(cfl_est * (dt_use / dt_est)) if dt_est > 0.0 else float(cfl_est)
         else:
-            dt_use = dt_est
-            t_use = t_est
+            dt_use = float(dt_est)
+            t_use = int(t_est)
+            actual_cfl = float(cfl_est)
         coef_val = (
             [float(x) for x in self.pde.coef] if isinstance(self.pde.coef, (list, tuple)) else []
         )
@@ -318,6 +335,10 @@ class Solver:
             Physical time interval ``(t_start, t_end)`` for transient problems.
         dt : float, optional
             Explicit time step override. Estimated automatically via CFL when ``None``.
+            To preserve both endpoints of ``t_span``, the interval count is rounded to
+            ``n_intervals = max(1, round((t_end - t_start) / dt))``; integration uses
+            spacing ``(t_end - t_start) / n_intervals``, and ``SolverResult`` returns
+            that actual ``dt`` and the linearly scaled ``cfl``.
 
         Returns
         -------

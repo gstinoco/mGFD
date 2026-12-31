@@ -77,7 +77,7 @@ By default (`symmetric=False`, `wave_filter=True`, `lam=0.25`), `mGFD` runs ener
 
 ## Setting `dt` manually vs automatic `cfl`
 
-If you pass `dt` directly to `solver.solve(t_span=(0.0, 1.0), dt=0.01)`, `mGFD` uses that exact step size. When `dt=None` (default), `estimate_cfl_dt` computes a spacing-aware increment automatically from `cfl`:
+If you pass `dt` directly to `solver.solve(t_span=(0.0, 1.0), dt=0.01)`, `mGFD` keeps both endpoints of `t_span` by rounding the interval count to `n_intervals = max(1, round((t_end - t_start) / dt))` and integrating with the uniform spacing `(t_end - t_start) / n_intervals`. For steps that divide the duration evenly, the spacing equals the requested value; otherwise `SolverResult.dt` reports the actual spacing used and `SolverResult.cfl` scales linearly to match it. When `dt=None` (default), `estimate_cfl_dt` computes a spacing-aware increment automatically from `cfl`:
 
 - Smaller `cfl` (such as `0.25` to `0.5`) buys finer temporal resolution at the price of extra steps.
 - Larger `cfl` (such as `0.8` to `1.5`) runs faster on implicit parabolic PDEs. Crank-Nicolson ($\theta = 0.5$) and backward Euler ($\theta = 1.0$) are $A$-stable for dissipative operators, while `BDF4` has a stability sector of about $73.35^\circ$ (Hairer and Wanner, Section V.2), so moderate step sizes remain advisable for advection-dominated problems.
@@ -91,4 +91,4 @@ Next step: focus extra nodes only where your solution changes sharply in [Adapti
 
 ## Linear solver behavior on transient runs
 
-For stationary solves (`order=0`), `spsolve` verifies finiteness plus a pinned residual threshold of $\max(10^3\,\text{tol}, 10^{-6})$ and computes both `residual` and `reduced_residual`. On transient CPU solves (`order=1` or `2`), `spsolve` reuses one LU factorization and checks finiteness only (`reduced_residual=None`), while iterative solvers return the last main solve's `reduced_residual`. Requesting `linear_solver="spsolve"` with `preconditioner="none"` on transient CUDA runs automatically selects full-system Jacobi-preconditioned `bicgstab` to avoid repeated host/device synchronization and direct-factor fill-in.
+For stationary solves (`order=0`), `spsolve` verifies finiteness plus a pinned residual threshold of $\max(10^3\,\text{tol}, 10^{-6})$ and computes both `residual` and `reduced_residual`. On transient CPU solves (`order=1` or `2`), `spsolve` reuses one LU factorization per distinct system matrix (one for $\theta$, three for `BDF4` with its Richardson startup, and two on small wave clouds using a direct CPU filter) and checks finiteness only (`reduced_residual=None`). Paths routed through `LinearSystemSolver` report `reduced_residual` from the last main solve; both transient CPU `spsolve` and the full-system CUDA Jacobi-`bicgstab` fallback (selected automatically when requesting `linear_solver="spsolve"` with `preconditioner="none"` on transient CUDA runs) leave `reduced_residual=None`.

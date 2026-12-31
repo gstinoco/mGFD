@@ -57,15 +57,18 @@ class SolverResult:
     neighbors : ndarray of int, shape (m, nvec)
         Spatial neighbor index matrix.
     converged : bool, default=True
-        ``True`` if every linear solve converged within tolerance.
+        Solver-specific acceptance flag: iterative solvers check relative tolerance,
+        stationary ``spsolve`` checks finiteness plus pinned residual
+        ``<= max(1e3 * tol, 1e-6)``, and transient CPU ``spsolve`` checks finiteness.
     compute_time : float, default=0.0
         Wall-clock execution time in seconds.
     dt : float, optional
-        Effective discrete time step size.
+        Actual uniform discrete time step ``(t_end - t_start) / (t_steps - 1)``
+        used during integration.
     cfl : float, optional
-        Effective Courant-Friedrichs-Lewy number.
+        Effective Courant-Friedrichs-Lewy number corresponding to ``dt``.
     t_steps : int, optional
-        Number of discrete time levels.
+        Number of discrete time levels (``n_intervals + 1``).
     p : ndarray of float, shape (m, 3), optional
         Point cloud coordinates ``[x, y, flag]`` associated with ``solution``.
     adaptive_history : list of dict, optional
@@ -88,7 +91,10 @@ class SolverResult:
         Additional telemetry (gauge status, stencil degrees, filter iterations,
         CUDA Graph capture/replay counts, and coarsest AMG size).
     reduced_residual : float, optional
-        Relative residual on the Dirichlet-reduced active system (iterative solves).
+        Relative residual on the Dirichlet-reduced active system for paths routed
+        through ``LinearSystemSolver`` (stationary ``spsolve``, iterative solves,
+        and the last main solve of transient iterative runs). ``None`` for transient
+        CPU ``spsolve`` and the full-system CUDA Jacobi-``bicgstab`` fallback.
     compatible : bool, optional
         Compatibility outcome for gauge-pinned pure-Neumann systems (``True``
         when the original unpinned residual satisfies the compatibility tolerance).
