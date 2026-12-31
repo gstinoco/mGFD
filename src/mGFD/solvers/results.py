@@ -59,7 +59,9 @@ class SolverResult:
     converged : bool, default=True
         Solver-specific acceptance flag: iterative solvers check relative tolerance,
         stationary ``spsolve`` checks finiteness plus pinned residual
-        ``<= max(1e3 * tol, 1e-6)``, and transient CPU ``spsolve`` checks finiteness.
+        ``<= max(1e3 * tol, 1e-6)``, transient CPU ``spsolve`` checks finiteness,
+        and explicit schemes (``implicit=False``) check only that every computed
+        sample is finite (without bounding temporal discretization error).
     compute_time : float, default=0.0
         Wall-clock execution time in seconds.
     dt : float, optional
@@ -82,9 +84,11 @@ class SolverResult:
     t_span : tuple of (float, float), optional
         Physical time interval ``(t_start, t_end)`` for transient solves.
     effective_linear_solver : str, optional
-        Linear solver that actually executed (after symmetry/SPD dispatch).
+        Linear solver that actually executed (after symmetry/SPD dispatch), or
+        ``None`` when no linear solve ran (explicit schemes).
     effective_preconditioner : str, optional
-        Preconditioner that actually executed (e.g., ``'amg(native)'``).
+        Preconditioner that actually executed (e.g., ``'amg(native)'``), or
+        ``None`` when no linear solve ran (explicit schemes).
     residual : float, optional
         Relative residual recomputed on the original unpinned system (or final step).
     solver_stats : dict, optional

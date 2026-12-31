@@ -312,21 +312,28 @@ def solve_time_derivative2(
 
     # 4. Time integration loop (shared across CPU and CUDA)
     if not implicit:
-        # Explicit central-difference leapfrog with Taylor half-step startup at k = 1
+        # Explicit central-difference leapfrog with centered velocity damping and
+        # second-order Taylor startup (q = 0.5 * damping * dt).
+        q = 0.5 * damp_scale
+        if abs(1.0 + q) < 1e-15:
+            raise ValueError(
+                "Invalid explicit wave damping: 1 + 0.5 * damping * dt must be nonzero."
+            )
+        inv_1pq = 1.0 / (1.0 + q)
         K2_dev = to_csr(eye(m) + 0.5 * K)
-        K4_dev = to_csr((2.0 - damp_scale) * eye(m) + K)
-        K_prev_dev = to_csr((damp_scale - 1.0) * eye(m))
+        K4_dev = to_csr(inv_1pq * (2.0 * eye(m) + K))
+        K_prev_dev = to_csr(inv_1pq * (q - 1.0) * eye(m))
         g_dev = to_arr(g_eval)
 
         for k in range(1, t):
             if k == 1:
-                un = K2_dev.dot(u_dev[:, 0]) + dt * g_dev
+                un = K2_dev.dot(u_dev[:, 0]) + dt * (1.0 - q) * g_dev
                 if F_dev is not None:
                     un[pde_dev] = un[pde_dev] + (0.5 * dt**2) * F_dev[pde_dev, 0]
             else:
                 un = K4_dev.dot(u_dev[:, k - 1]) + K_prev_dev.dot(u_dev[:, k - 2])
                 if F_dev is not None:
-                    un[pde_dev] = un[pde_dev] + (dt**2) * F_dev[pde_dev, k - 1]
+                    un[pde_dev] = un[pde_dev] + (inv_1pq * dt**2) * F_dev[pde_dev, k - 1]
             u_dev[pde_dev, k] = un[pde_dev]
             if len(fb_idx) > 0:
                 u_curr = cp.asnumpy(u_dev[:, k]) if (is_cuda and cp is not None) else u_dev[:, k]
@@ -529,6 +536,8 @@ def solve_time_derivative2(
         cuda_pool_peak_bytes = int(pool.total_bytes())
         cuda_pool_used_bytes = int(pool.used_bytes())
         pool.free_all_blocks()
+
+    all_converged = bool(all_converged and np.all(np.isfinite(u_ap)))
 
     if stats is not None:
         stats["iterations"] = int(total_iters)

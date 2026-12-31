@@ -304,8 +304,8 @@ def solve_time_derivative1(
 
     all_converged = True
     total_iters = 0
-    eff_method = cfg.method
-    eff_precond = str(cfg.preconditioner)
+    eff_method: Optional[str] = None
+    eff_precond: Optional[str] = None
     amg_engine: Optional[str] = None
     graph_captured = False
     graph_replays = 0
@@ -528,19 +528,22 @@ def solve_time_derivative1(
         cuda_pool_used_bytes = int(pool.used_bytes())
         pool.free_all_blocks()
 
+    all_converged = bool(all_converged and np.all(np.isfinite(u_ap)))
+
     if stats is not None:
         stats["iterations"] = int(total_iters)
-        stats["effective_linear_solver"] = eff_method
-        stats["effective_preconditioner"] = eff_precond
-        stats["amg_engine"] = amg_engine
         stats["time_scheme"] = active_scheme_used
-        stats["residual"] = last_rel_res
-        stats["reduced_residual"] = last_red_res
-        stats["cuda_graph_captured"] = graph_captured
-        stats["cuda_graph_replays"] = graph_replays
-        stats["startup_cuda_graph_captured"] = startup_graph_captured
-        stats["startup_cuda_graph_replays"] = startup_graph_replays
-        stats["max_coarse_size"] = max_coarse_size
+        if implicit:
+            stats["effective_linear_solver"] = eff_method
+            stats["effective_preconditioner"] = eff_precond
+            stats["amg_engine"] = amg_engine
+            stats["residual"] = last_rel_res
+            stats["reduced_residual"] = last_red_res
+            stats["cuda_graph_captured"] = graph_captured
+            stats["cuda_graph_replays"] = graph_replays
+            stats["startup_cuda_graph_captured"] = startup_graph_captured
+            stats["startup_cuda_graph_replays"] = startup_graph_replays
+            stats["max_coarse_size"] = max_coarse_size
         if cuda_pool_peak_bytes is not None:
             stats["cuda_pool_peak_bytes"] = cuda_pool_peak_bytes
             stats["cuda_pool_used_bytes"] = cuda_pool_used_bytes

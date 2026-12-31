@@ -20,6 +20,9 @@ Public API:
     test_bdf_time_schemes_and_fourth_order_heat        Validate BDF2/3/4 schemes and O(dt^4) order.
     test_bdf4_startup_temporal_order                   Validate 4th-order BDF4 startup via Richardson CN.
     test_explicit_dt_grid_and_cfl_consistency          Validate reported dt, CFL scaling, and grid endpoints.
+    test_explicit_wave_damping_linear_startup          Validate damped explicit wave startup on u = t.
+    test_explicit_wave_damping_second_order            Validate 2nd-order centered explicit wave damping.
+    test_explicit_overflow_status_and_unset_linear_solver  Validate explicit overflow flags and unset solver fields.
 
 Credits:
     All the codes presented below were developed by:
@@ -562,3 +565,92 @@ def test_explicit_dt_grid_and_cfl_consistency() -> None:
         Solver(dom_h, pde_h, verbose=False).solve(t_span=(0.0, 1.0), dt=0.0)
     with pytest.raises(ValueError, match="positive"):
         Solver(dom_h, pde_h, verbose=False).solve(t_span=(0.0, 1.0), dt=-0.1)
+
+
+def test_explicit_wave_damping_linear_startup() -> None:
+    """
+    Validate that damped explicit leapfrog reproduces ``u(x, y, t) = t`` with
+    ``c = 0.5``, ``damping = 1.0``, ``g = 1.0``, and ``source = 1.0``, including
+    the exact ``-0.5 * damping * dt^2 * g`` acceleration term at step 1.
+    """
+    cloud = Cloud.unit_square(n=11)
+    c_idx = int(np.argmin((cloud.x - 0.5) ** 2 + (cloud.y - 0.5) ** 2))
+    dom = cloud.set_boundary(Dirichlet(lambda x, y, t=0.0: t * np.ones_like(x)))
+    pde = PDE.wave(c=0.5, ic=0.0, g=1.0, source=1.0, damping=1.0)
+    res = Solver(dom, pde, implicit=False, wave_filter=False, verbose=False).solve(
+        t_span=(0.0, 1.0), dt=1.0 / 16.0
+    )
+    t_grid = np.linspace(0.0, 1.0, 17)
+    assert res.converged is True
+    assert res.effective_linear_solver is None
+    assert res.effective_preconditioner is None
+    assert res.solution[c_idx, 1] == pytest.approx(1.0 / 16.0, abs=1e-13)
+    assert np.allclose(res.solution[c_idx, :], t_grid, atol=1e-12)
+
+
+def test_explicit_wave_damping_second_order() -> None:
+    """
+    Validate second-order temporal convergence of centered velocity damping in
+    explicit leapfrog on ``u(x, y, t) = 1 - exp(-t)`` with ``damping = 1.0``.
+    """
+    cloud = Cloud.unit_square(n=11)
+    dom = cloud.set_boundary(Dirichlet(lambda x, y, t=0.0: (1.0 - np.exp(-t)) * np.ones_like(x)))
+    pde = PDE.wave(c=0.5, ic=0.0, g=1.0, source=0.0, damping=1.0)
+    errs = []
+    for n_int in (32, 64, 128):
+        res = Solver(
+            dom, pde, spatial_order=2, implicit=False, wave_filter=False, verbose=False
+        ).solve(t_span=(0.0, 1.0), dt=1.0 / n_int)
+        assert res.converged is True
+        exact_end = 1.0 - np.exp(-1.0)
+        errs.append(float(np.max(np.abs(res.solution[:, -1] - exact_end))))
+    order_1 = float(np.log2(errs[0] / errs[1]))
+    order_2 = float(np.log2(errs[1] / errs[2]))
+    assert 1.95 < order_1 < 2.05, f"Unexpected explicit damping order 32->64: {order_1:.3f}"
+    assert 1.95 < order_2 < 2.05, f"Unexpected explicit damping order 64->128: {order_2:.3f}"
+    assert errs[2] < 1e-5
+
+
+def test_explicit_overflow_status_and_unset_linear_solver() -> None:
+    """
+    Validate that explicit Euler and leapfrog leave ``effective_linear_solver`` and
+    ``effective_preconditioner`` unset, produce identical arrays regardless of the
+    requested linear solver, and return ``converged=False`` after overflow.
+    """
+    # 1. Stable explicit Euler ignores linear_solver/preconditioner selection
+    sq11 = Cloud.unit_square(n=11)
+    u_ex_sin = lambda x, y: np.sin(np.pi * x) * np.sin(np.pi * y)
+    dom11 = sq11.set_boundary(Dirichlet(0.0))
+    pde11_h = PDE.heat(nu=1.0, ic=u_ex_sin)
+    res_sp = Solver(
+        dom11, pde11_h, implicit=False, linear_solver="spsolve", verbose=False
+    ).solve(t_span=(0.0, 0.02), dt=0.001)
+    res_amg = Solver(
+        dom11, pde11_h, implicit=False, linear_solver="amg", verbose=False
+    ).solve(t_span=(0.0, 0.02), dt=0.001)
+    assert res_sp.converged is True and res_amg.converged is True
+    assert res_sp.iterations == 0 and res_amg.iterations == 0
+    assert res_sp.effective_linear_solver is None and res_sp.effective_preconditioner is None
+    assert res_amg.effective_linear_solver is None and res_amg.effective_preconditioner is None
+    assert np.allclose(res_sp.solution, res_amg.solution, atol=1e-15)
+
+    pde11_w = PDE.wave(c=1.0, ic=u_ex_sin, g=0.0)
+    res_w_ok = Solver(
+        dom11, pde11_w, implicit=False, wave_filter=False, linear_solver="amg", verbose=False
+    ).solve(t_span=(0.0, 0.05), dt=0.005)
+    assert res_w_ok.converged is True and res_w_ok.iterations == 0
+    assert res_w_ok.effective_linear_solver is None and res_w_ok.effective_preconditioner is None
+
+    # 2. Unstable explicit Euler and leapfrog return converged=False on overflow
+    sq21 = Cloud.unit_square(n=21)
+    dom21 = sq21.set_boundary(Dirichlet(0.0))
+    res_h_ovf = Solver(
+        dom21, PDE.heat(nu=1.0, ic=u_ex_sin), implicit=False, verbose=False
+    ).solve(t_span=(0.0, 60.0), dt=0.1)
+    res_w_ovf = Solver(
+        dom21, PDE.wave(c=1.0, ic=u_ex_sin, g=0.0), implicit=False, wave_filter=False, verbose=False
+    ).solve(t_span=(0.0, 60.0), dt=0.1)
+    assert res_h_ovf.converged is False and not np.all(np.isfinite(res_h_ovf.solution))
+    assert res_w_ovf.converged is False and not np.all(np.isfinite(res_w_ovf.solution))
+    assert res_h_ovf.effective_linear_solver is None and res_h_ovf.effective_preconditioner is None
+    assert res_w_ovf.effective_linear_solver is None and res_w_ovf.effective_preconditioner is None
