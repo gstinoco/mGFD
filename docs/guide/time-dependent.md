@@ -88,3 +88,7 @@ If you pass `dt` directly to `solver.solve(t_span=(0.0, 1.0), dt=0.01)`, `mGFD` 
     3. **Third-order real resolvent filter $F_3$:** applying $F_3(\mathbf{v}) = 3 R \mathbf{v} - 3 R^2 \mathbf{v} + R^3 \mathbf{v}$ with $R = (I - \tau_f K)^{-1}$ and $\tau_f = h_{\text{avg}}^2 / c^2$ gives modal response $F_3(\lambda) = 1 + (\tau_f \lambda)^3 / (1 - \tau_f \lambda)^3 = 1 - O((k h_{\text{avg}})^6)$ per step. Physical waves accumulate only $O(h^5)$ global filter error (below $O(h^2)$ and $O(h^4)$), while grid modes decay at rate $O(c/h)$. On GPU, $I - \tau_f K$ has $O(1)$ conditioning independent of $N$ and needs no second AMG hierarchy.
 
 Next step: focus extra nodes only where your solution changes sharply in [Adaptive Refinement](adaptivity.md).
+
+## Linear solver behavior on transient runs
+
+For stationary solves (`order=0`), `spsolve` verifies finiteness plus a pinned residual threshold of $\max(10^3\,\text{tol}, 10^{-6})$ and computes both `residual` and `reduced_residual`. On transient CPU solves (`order=1` or `2`), `spsolve` reuses one LU factorization and checks finiteness only (`reduced_residual=None`), while iterative solvers return the last main solve's `reduced_residual`. Requesting `linear_solver="spsolve"` with `preconditioner="none"` on transient CUDA runs automatically selects full-system Jacobi-preconditioned `bicgstab` to avoid repeated host/device synchronization and direct-factor fill-in.

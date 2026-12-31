@@ -100,7 +100,12 @@ class Solver:
     spatial_order : {2, 4}, default=2
         Spatial Taylor reconstruction order.
     linear_solver : {'spsolve', 'cg', 'pcg', 'bicgstab', 'gmres', 'amg'}, default='spsolve'
-        Linear algebra solver used to invert sparse systems.
+        Linear algebra solver used to invert sparse systems. Stationary ``'spsolve'``
+        computes both full and Dirichlet-reduced residuals and checks finiteness plus
+        pinned residual ``<= max(1e3 * tol, 1e-6)``; transient CPU ``'spsolve'`` checks
+        finiteness only (``reduced_residual=None``). On transient CUDA runs
+        (``order in {1, 2}``), requesting ``'spsolve'`` with ``preconditioner='none'``
+        selects full-system Jacobi-preconditioned ``'bicgstab'``.
     preconditioner : {'none', 'jacobi', 'ilu', 'amg'}, optional
         Preconditioner paired with Krylov solvers (set automatically for ``'amg'``).
     tol : float, default=1e-10

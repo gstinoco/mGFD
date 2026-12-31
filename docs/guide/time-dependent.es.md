@@ -88,3 +88,7 @@ Si pasas `dt` a `solver.solve(t_span=(0.0, 1.0), dt=0.01)`, `mGFD` usa exactamen
     3. **Filtro resolvente real $F_3$:** aplicar $F_3(\mathbf{v}) = 3 R \mathbf{v} - 3 R^2 \mathbf{v} + R^3 \mathbf{v}$ con $R = (I - \tau_f K)^{-1}$ y $\tau_f = h_{\text{avg}}^2 / c^2$ da respuesta modal $F_3(\lambda) = 1 + (\tau_f \lambda)^3 / (1 - \tau_f \lambda)^3 = 1 - O((k h_{\text{avg}})^6)$ por paso. El error global acumulado en ondas suaves es $O(h^5)$ (por debajo del error espacial $O(h^2)$ y $O(h^4)$), mientras los modos de malla decaen a ritmo $O(c/h)$. La matriz $I - \tau_f K$ tiene número de condición constante $O(1)$ independiente de $N$ y no requiere una segunda jerarquía AMG en GPU.
 
 Siguiente paso: concentra nodos solo donde cambia la solución con [Refinamiento adaptativo](adaptivity.md).
+
+## Comportamiento del solucionador lineal en corridas transitorias
+
+En problemas estacionarios (`order=0`), `spsolve` comprueba finitud y un umbral de residuo fijado de $\max(10^3\,\text{tol}, 10^{-6})$, y calcula tanto `residual` como `reduced_residual`. En corridas transitorias en CPU (`order=1` o `2`), `spsolve` reutiliza una factorización LU y verifica únicamente finitud (`reduced_residual=None`), mientras que los métodos iterativos reportan el `reduced_residual` del último paso principal. Pedir `linear_solver="spsolve"` con `preconditioner="none"` en corridas transitorias sobre CUDA selecciona automáticamente `bicgstab` con precondicionador de Jacobi sobre el sistema completo para evitar sincronizaciones repetidas CPU/GPU y relleno en la factorización directa.
