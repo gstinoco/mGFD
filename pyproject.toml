@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mGFD"
-version = "0.13.3"
+version = "0.13.4"
 description = "mGFD (Meshless Generalized Finite Differences) is a Python library for solving Partial Differential Equations (PDEs) directly on unstructured point clouds without mesh generation."
 readme = "README.md"
 requires-python = ">=3.10"

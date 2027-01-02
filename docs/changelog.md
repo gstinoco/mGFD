@@ -2,6 +2,13 @@
 
 Summary of API and numerical changes in recent `mGFD` releases. The complete repository changelog lives in [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), and cross-version numerical benchmark comparisons live in the [`mGFD-research` Version History](https://gstinoco.github.io/mGFD-research/results/version-history/).
 
+## v0.13.4 (2027-01-01)
+
+- Enforced full-degree scaled moment residual checks (degrees 1–4) with selective star enlargement before raising `ValueError`, unified weight-growth guards across matrix and matrix-free operators, canonicalized zero-eliminating CSR Dirichlet reduction, and keyed `Cloud` neighbor caches by geometry and solver settings.
+- Upgraded `BDF3` and `BDF4` startup to fourth-order Richardson-extrapolated Crank-Nicolson substeps on active rows, centered damped explicit leapfrog updates, flagged nonfinite explicit histories, and aligned effective `dt` and scaled CFL reporting in `SolverResult`.
+- Hardened `NativeAMG` and linear dispatch with numerical symmetry, Taussky SPD, and Cholesky checks; weighted block locality and Gershgorin guards for CPU Block-Parallel Symmetric Gauss-Seidel; deterministic spectral radius estimation; automatic `cg+ilu` delegation to `bicgstab`; and three-path GPU AMG dispatch with CUDA Graph and filter telemetry.
+- Preserved island boundaries as `flag=2` with component-wise normal fitting, added constant-nullspace checks before pure-Neumann pinning, filtered exterior centroids in `get_valid_triangulation`, added `xlrd` to `mGFD[io]`, and expanded the `pytest` suite to 93 passing tests.
+
 ## v0.13.3 (2026-12-15)
 
 - Added pre-allocated CPU and CUDA Krylov workspaces (`mGFD.solvers._krylov`) with parallel Numba CSR SpMV on large matrices (`nnz >= 250,000`), zero-allocation C++ SciPy `csr_matvec` on medium matrices, serial SIMD vector reductions without OpenBLAS thread contention, and CUDA Graph Jacobi-BiCGSTAB blocks for the GPU wave velocity filter.

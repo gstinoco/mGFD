@@ -32,7 +32,7 @@ body:
     id: version
     attributes:
       label: mGFD version
-      placeholder: "0.13.3"
+      placeholder: "0.13.4"
     validations:
       required: true
   - type: input

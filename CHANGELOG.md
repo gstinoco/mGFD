@@ -5,6 +5,22 @@ All notable changes to the `mGFD` core Python library are documented in this fil
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.4] - 2027-01-01
+
+### Fixed
+- Stencil and assembly guards (`mGFD.spatial.stencils`, `mGFD.spatial.assembly`, `mGFD.oop.cloud`):
+  - Enforced full-degree scaled moment residual checks across degrees 1–4 with selective neighbor-ring expansion before raising `ValueError` on deficient layouts.
+  - Unified weight-growth guards across matrix and matrix-free operators, canonicalized zero-eliminating CSR Dirichlet reduction, and keyed `Cloud` neighbor caches by coordinate fingerprint and solver settings.
+- Temporal integration and explicit waves (`mGFD.solvers._backends.time_derivative1`, `mGFD.solvers._backends.time_derivative2`, `mGFD.solvers.results`):
+  - Replaced `BDF3`/`BDF4` startup with fourth-order Richardson-extrapolated Crank-Nicolson substeps slicing active rows.
+  - Centered damped explicit leapfrog updates and startup, flagged nonfinite explicit histories, and reported consistent effective `dt` and scaled CFL values in `SolverResult`.
+- Linear solvers and `NativeAMG` (`mGFD.solvers.amg`, `mGFD.solvers.linear_solvers`, `mGFD.solvers._krylov`, `mGFD.solvers._backends.stationary`):
+  - Added numerical symmetry, Taussky SPD, and Cholesky checks for automatic `amg` dispatch, plus weighted block locality and Gershgorin guards for CPU Block-Parallel Symmetric Gauss-Seidel.
+  - Added deterministic spectral radius estimation, automatic `cg+ilu` delegation to `bicgstab`, three-path GPU AMG dispatch with CUDA Graph and wave-filter telemetry, and clarified stationary and transient residual semantics.
+- Geometry, boundaries, and packaging (`mGFD.cloud_generator`, `mGFD.spatial.normals`, `mGFD.spatial.ghost`, `mGFD.utils.core_utils`, `pyproject.toml`):
+  - Preserved island boundaries as `flag=2` with distinct `region` IDs and component-wise normal fitting, guarded pure-Neumann gauge pinning with constant-nullspace checks, filtered exterior centroids in `get_valid_triangulation`, and added `xlrd` to the `io` extra.
+  - Expanded the regression suite from 76 to 93 passing `pytest` tests.
+
 ## [0.13.3] - 2026-12-15
 
 ### Changed
@@ -226,6 +242,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mGFD.solvers.results` module defining the `SolverResult` dataclass.
 - `mGFD.utils.adapters` for native Pandas DataFrames and Xarray DataArrays support.
 
+[0.13.4]: https://github.com/gstinoco/mGFD/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/gstinoco/mGFD/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/gstinoco/mGFD/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/gstinoco/mGFD/compare/v0.13.0...v0.13.1

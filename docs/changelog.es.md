@@ -2,6 +2,13 @@
 
 Cambios recientes en la API y los métodos numéricos de `mGFD`. El registro completo vive en [`CHANGELOG.md`](https://github.com/gstinoco/mGFD/blob/main/CHANGELOG.md), y las comparativas experimentales entre versiones se consultan en el [Historial de `mGFD-research`](https://gstinoco.github.io/mGFD-research/es/results/version-history/).
 
+## v0.13.4 (2027-01-01)
+
+- Se agregaron verificaciones completas de residuos de momentos escalados (grados 1 a 4) con ampliación selectiva de estrellas antes de lanzar `ValueError`, guardas unificadas de crecimiento de pesos en operadores matriciales y libres de matriz, reducción CSR canónica que elimina ceros y llaves de caché de vecinos en `Cloud` por geometría y configuración.
+- Se actualizó el arranque de `BDF3` y `BDF4` a subpasos Crank-Nicolson con extrapolación de Richardson de cuarto orden sobre filas activas; también se centraron las actualizaciones de onda explícita amortiguada, se detectan historiales no finitos y se reportan `dt` efectivo y CFL escalado en `SolverResult`.
+- Se reforzó el despacho de `NativeAMG` y solucionadores lineales con pruebas numéricas de simetría, Taussky SPD y Cholesky; verificaciones de localidad ponderada y Gershgorin en Gauss-Seidel simétrico por bloques; estimación determinista del radio espectral; delegación automática de `cg+ilu` a `bicgstab`; y despacho GPU AMG de tres rutas con telemetría de CUDA Graphs y filtros.
+- Se conservaron las islas como `flag=2` con normales por componente, se añadieron pruebas de espacio nulo constante antes del anclaje de Neumann puro, se filtraron centroides exteriores en `get_valid_triangulation`, se incluyó `xlrd` en `mGFD[io]` y la suite `pytest` subió a 93 pruebas aprobadas.
+
 ## v0.13.3 (2026-12-15)
 
 - Se agregaron espacios de trabajo Krylov preasignados en CPU y CUDA (`mGFD.solvers._krylov`) con multiplicación matriz-vector CSR paralela en Numba para matrices grandes (`nnz >= 250,000`), `csr_matvec` de SciPy sin asignaciones en matrices medianas, reducciones vectoriales SIMD sin contención con OpenBLAS y bloques Jacobi-BiCGSTAB en CUDA Graph para el filtro de velocidad en GPU.

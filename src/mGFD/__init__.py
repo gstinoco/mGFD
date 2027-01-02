@@ -53,7 +53,7 @@ Credits:
 Date:
     May, 2024.
 Last Modification:
-    December, 2026.
+    January, 2027.
 """
 
 from mGFD.cloud_generator import (
@@ -70,7 +70,7 @@ from mGFD.spatial.neighbors import compute_neighbors, compute_node_spacing
 from mGFD.temporal.cfl import estimate_cfl_dt
 
 # Semantic version.
-__version__ = "0.13.3"
+__version__ = "0.13.4"
 
 __all__ = [
     "__version__",
